@@ -209,8 +209,23 @@ export const displayLyricLines = computed(() => {
 })
 export const coverStyle = ref('disc')
 export const visualizerEnabled = ref(true)
+/** 频谱风格：classic=经典彩色连续条；ambient=彩虹分格（方块堆叠+镜像） */
+export const visualizerStyle = ref('classic')
 /** 关闭频谱时自动启用后台播放（与 visualizerEnabled 互斥） */
 export const backgroundPlayEnabled = computed(() => !visualizerEnabled.value)
+const VISUALIZER_STYLE_KEY = 'player.visualizerStyle'
+
+export function normalizeVisualizerStyle(raw) {
+  return raw === 'ambient' ? 'ambient' : 'classic'
+}
+
+export async function setVisualizerStyle(style) {
+  const next = normalizeVisualizerStyle(style)
+  visualizerStyle.value = next
+  try {
+    await api.settings.update({ [VISUALIZER_STYLE_KEY]: next })
+  } catch {}
+}
 /**
  * 本地流畅转码：开启后本地 FLAC 等才转 AAC 再播（弱网/车机更稳）。
  * 关闭时一律直出原文件；播不动只提示并可跳下一曲，不会偷偷转码。
@@ -4269,6 +4284,7 @@ export async function applyPlayerSettingsFromMap(settings = {}) {
   }
 
   visualizerEnabled.value = s['player.visualizer'] !== 'false'
+  visualizerStyle.value = normalizeVisualizerStyle(s[VISUALIZER_STYLE_KEY])
   playQuality.value = normalizePlayQuality(s[PLAYER_PLAY_QUALITY_KEY])
   crossPlatformSupplement.value = s['download.isUseOtherSource'] !== 'false'
 
@@ -4329,6 +4345,7 @@ export async function loadVisualizerSetting() {
   try {
     const settings = await api.settings.get()
     visualizerEnabled.value = settings['player.visualizer'] !== 'false'
+    visualizerStyle.value = normalizeVisualizerStyle(settings[VISUALIZER_STYLE_KEY])
   } catch {
     visualizerEnabled.value = true
   }

@@ -1211,6 +1211,20 @@
             <span class="slider"></span>
           </label>
         </div>
+        <div v-if="settings['player.visualizer'] === 'true'" class="setting-item">
+          <div class="setting-item-info">
+            <div class="setting-item-label">频谱风格</div>
+            <div class="setting-item-desc">经典彩色：蓝青渐变连续条；彩虹分格：紫到蓝的方块堆叠彩条（带镜像）</div>
+          </div>
+          <div class="setting-item-action">
+            <AppSelect
+              v-model="settings['player.visualizerStyle']"
+              :options="visualizerStyleOptions"
+              min-width="180px"
+              @change="saveVisualizerStyle"
+            />
+          </div>
+        </div>
       </div>
 
       <!-- 试听 / 下载 -->
@@ -1556,6 +1570,7 @@ import { api } from '../api.js'
 import {
   loadCoverStyle,
   loadPlayerSettings,
+  setVisualizerStyle,
   setAutoMatchOnPlay,
   PLAYER_AUTO_MATCH_ON_PLAY_KEY,
   PLAYER_PLAY_QUALITY_KEY,
@@ -1651,6 +1666,10 @@ const themeOptions = [
 const coverStyleOptions = [
   { value: 'disc', label: '圆形（播放时旋转）' },
   { value: 'card', label: '圆角方形（固定不转）' },
+]
+const visualizerStyleOptions = [
+  { value: 'classic', label: '经典彩色' },
+  { value: 'ambient', label: '彩虹分格' },
 ]
 const fileNameOptions = [
   { value: '{name} - {singer}', label: '歌名 - 歌手' },
@@ -3287,6 +3306,7 @@ onMounted(async () => {
     if (settings['tag.matchRejectForeignArtist'] == null) settings['tag.matchRejectForeignArtist'] = 'true'
     if (!settings['player.coverStyle']) settings['player.coverStyle'] = 'disc'
     if (settings['player.visualizer'] == null) settings['player.visualizer'] = 'true'
+    if (settings['player.visualizerStyle'] !== 'ambient') settings['player.visualizerStyle'] = 'classic'
     if (settings['download.lyricStyle'] !== 'word') settings['download.lyricStyle'] = 'line'
     if (!settings['download.lrcFormat']) settings['download.lrcFormat'] = 'utf8'
     if (settings[PLAYER_SMOOTH_STREAM_KEY] == null) {
@@ -3939,7 +3959,7 @@ async function saveSetting(key) {
   try {
     await api.settings.update({ [key]: settings[key] })
     if (key === 'player.coverStyle') loadCoverStyle()
-    if (key === 'player.visualizer') loadPlayerSettings()
+    if (key === 'player.visualizer' || key === 'player.visualizerStyle') loadPlayerSettings()
     if (key === PLAYER_SMOOTH_STREAM_KEY) loadPlayerSettings()
     if (key === PLAY_QUALITY_KEY) loadPlayerSettings()
     if (key === AUDIO_CACHE_ENABLED_KEY || key === AUDIO_CACHE_MAX_MB_KEY) loadPlayerSettings()
@@ -4118,6 +4138,16 @@ async function toggleVisualizerSetting() {
     await loadPlayerSettings()
   } catch (e) {
     showToast(e.message, 'error')
+  }
+}
+
+async function saveVisualizerStyle(value) {
+  const next = value === 'ambient' ? 'ambient' : 'classic'
+  settings['player.visualizerStyle'] = next
+  try {
+    await setVisualizerStyle(next)
+  } catch (e) {
+    showToast(e.message || '保存失败', 'error')
   }
 }
 

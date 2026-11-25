@@ -138,6 +138,7 @@ export function initDB(configPath) {
     'source.fault': '',
     'player.coverStyle': 'disc',
     'player.visualizer': 'true',
+    'player.visualizerStyle': 'classic',
     'player.playQuality': '128k',
     'ui.theme': 'dark',
     'ui.librarySongColumns': '2',

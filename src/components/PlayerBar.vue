@@ -6,7 +6,11 @@
     :class="{ compact: isCompact, casting: !!dlnaCastingUdn || !!hasDlnaCastActivity }"
   >
     <div v-if="visualizerEnabled" class="bar-spectrum">
-      <SpectrumVisualizer mode="bar" :active="visualizerEnabled && !!currentPlaying && !showFullscreenPlayer" />
+      <SpectrumVisualizer
+        mode="bar"
+        :viz-style="visualizerStyle"
+        :active="visualizerEnabled && !!currentPlaying && !showFullscreenPlayer"
+      />
     </div>
     <div
       class="bar-left"
@@ -576,7 +580,7 @@
 import {
   currentPlaying, isPaused, isBuffering, currentTime, displayDuration, volume, isMuted,
   dlnaCastingUdn, dlnaCastingDeviceName, dlnaServerCast, hasDlnaCastActivity,
-  coverUrl, coverStyle, currentLyricText, visualizerEnabled, showFullscreenPlayer,
+  coverUrl, coverStyle, currentLyricText, visualizerEnabled, visualizerStyle, showFullscreenPlayer,
   playQueue, currentQueueIndex, playMode, playModeLabel, showQueuePanel, playerError, playerNotice,
   queueSource, queuePanelTitle,
   sleepTimerMinutes, sleepTimerLeftLabel, setSleepTimer, clearSleepTimer,
@@ -1176,7 +1180,6 @@ async function onQueuePlayClick(index) {
   mask-image: linear-gradient(to top, #000 20%, transparent 95%);
   -webkit-mask-image: linear-gradient(to top, #000 20%, transparent 95%);
 }
-
 .bar-left,
 .bar-center,
 .bar-right {

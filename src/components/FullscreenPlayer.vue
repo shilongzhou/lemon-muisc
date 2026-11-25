@@ -19,6 +19,7 @@
           <SpectrumVisualizer
             v-if="visualizerEnabled"
             mode="full"
+            :viz-style="visualizerStyle"
             :active="showFullscreenPlayer && visualizerEnabled"
           />
         </div>
@@ -469,7 +470,7 @@ import {
   displayLyricLines, activeLyricIdx, hasWordLyrics, canShowWordLyrics,
   lyricDisplayMode, effectiveLyricDisplayMode, setLyricDisplayMode, refreshLyricsPreferWords,
   playQueue, currentQueueIndex, playMode, playModeLabel,
-  showFullscreenPlayer, visualizerEnabled, volume, isMuted, playerError,
+  showFullscreenPlayer, visualizerEnabled, visualizerStyle, volume, isMuted, playerError,
   currentPlaySourceMetaLabel,
   togglePause, seekTo, previewSeek, commitSeek, setVolume, toggleMute, fmtTime, playNext, playPrev, togglePlayMode,
   closeFullscreenPlayer, showQueuePanel, playTrackAt, removeFromQueue, clearQueue,

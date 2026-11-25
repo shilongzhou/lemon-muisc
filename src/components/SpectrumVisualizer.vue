@@ -2,7 +2,7 @@
   <canvas
     ref="canvasRef"
     class="spectrum-canvas"
-    :class="[`mode-${mode}`]"
+    :class="[`mode-${mode}`, `style-${vizStyle}`]"
     aria-hidden="true"
   />
 </template>
@@ -14,6 +14,8 @@ import { getAnalyser, getFrequencyData, isPaused, scheduleAudioAnalyserRefresh }
 const props = defineProps({
   /** @type {'full' | 'bar'} */
   mode: { type: String, default: 'full' },
+  /** @type {'classic' | 'ambient'} ambient = 分段彩虹彩条 */
+  vizStyle: { type: String, default: 'classic' },
   active: { type: Boolean, default: true },
 })
 
@@ -27,6 +29,10 @@ let prevHeights = null
 /** @type {Uint8Array | null} */
 let freqBuf = null
 let resizeObserver = null
+
+function isBlocks() {
+  return props.vizStyle === 'ambient'
+}
 
 function resizeCanvas() {
   const canvas = canvasRef.value
@@ -44,12 +50,23 @@ function resizeCanvas() {
   if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 }
 
-function barCountForMode() {
+function barCountForMode(width = 0) {
+  if (isBlocks()) {
+    const isBar = props.mode === 'bar'
+    // 参考图块较宽（约 2.5:1），条数不宜过密
+    const targetBar = isBar ? 6 : 10
+    const gap = isBar ? 2 : 4
+    if (width > 0) {
+      const n = Math.floor((width + gap) / (targetBar + gap))
+      return Math.max(isBar ? 32 : 24, Math.min(isBar ? 96 : 64, n))
+    }
+    return isBar ? 48 : 40
+  }
   return props.mode === 'bar' ? 96 : 64
 }
 
 function buildIdleHeights(count) {
-  idlePhase += 0.045
+  idlePhase += isBlocks() ? 0.038 : 0.045
   const heights = new Array(count)
   for (let i = 0; i < count; i++) {
     const t = i / count
@@ -57,7 +74,8 @@ function buildIdleHeights(count) {
       0.35 * Math.sin(idlePhase + t * Math.PI * 2.2) +
       0.22 * Math.sin(idlePhase * 1.4 + t * Math.PI * 4.1) +
       0.18 * Math.sin(idlePhase * 0.7 + t * Math.PI * 1.3)
-    heights[i] = Math.max(0.06, 0.28 + wave * 0.35)
+    const base = isBlocks() ? 0.32 : 0.28
+    heights[i] = Math.max(0.06, base + wave * (isBlocks() ? 0.4 : 0.35))
   }
   return heights
 }
@@ -67,19 +85,21 @@ function smoothHeights(next, count) {
     prevHeights = next.slice()
     return next
   }
+  const keep = isBlocks() ? 0.18 : 0.22
+  const take = 1 - keep
   for (let i = 0; i < count; i++) {
-    prevHeights[i] = prevHeights[i] * 0.22 + next[i] * 0.78
+    prevHeights[i] = prevHeights[i] * keep + next[i] * take
   }
   return prevHeights
 }
 
 function decayHeights(count) {
   if (!prevHeights || prevHeights.length !== count) {
-    return new Array(count).fill(0.06)
+    return new Array(count).fill(0.05)
   }
   for (let i = 0; i < count; i++) {
     prevHeights[i] *= 0.88
-    if (prevHeights[i] < 0.05) prevHeights[i] = 0.05
+    if (prevHeights[i] < 0.04) prevHeights[i] = 0.04
   }
   return prevHeights
 }
@@ -116,7 +136,7 @@ function sampleHeights(count) {
   }
   silentAnalyserFrames = 0
 
-  const usable = Math.floor(freqBuf.length * 0.82)
+  const usable = Math.floor(freqBuf.length * (isBlocks() ? 0.78 : 0.82))
   const heights = new Array(count)
   for (let i = 0; i < count; i++) {
     const start = Math.floor((i / count) * usable)
@@ -132,8 +152,9 @@ function sampleHeights(count) {
     const avg = (sum / Math.max(n, 1)) / 255
     const peakNorm = max / 255
     const mixed = avg * 0.55 + peakNorm * 0.45
-    const boost = 0.72 + 0.28 * Math.sin((i / (count - 1)) * Math.PI)
-    heights[i] = Math.max(0.04, Math.min(1, mixed * 1.35 * boost))
+    const boost = 0.72 + 0.28 * Math.sin((i / Math.max(count - 1, 1)) * Math.PI)
+    const gain = isBlocks() ? 1.45 : 1.35
+    heights[i] = Math.max(0.04, Math.min(1, mixed * gain * boost))
   }
   return smoothHeights(heights, count)
 }
@@ -154,6 +175,16 @@ function drawFrame() {
   const h = canvas.clientHeight || 1
   ctx.clearRect(0, 0, w, h)
 
+  if (isBlocks()) {
+    drawBlocks(ctx, w, h)
+  } else {
+    drawClassic(ctx, w, h)
+  }
+
+  rafId = requestAnimationFrame(drawFrame)
+}
+
+function drawClassic(ctx, w, h) {
   const count = barCountForMode()
   const heights = sampleHeights(count)
   const gap = props.mode === 'bar' ? 1 : 3
@@ -171,7 +202,7 @@ function drawFrame() {
     const amp = heights[i]
     const upH = Math.max(radius * 2, amp * maxUp)
     const t = i / Math.max(count - 1, 1)
-    const color = barColor(t, props.mode === 'bar' ? 0.55 : 0.95)
+    const color = classicBarColor(t, props.mode === 'bar' ? 0.55 : 0.95)
 
     ctx.fillStyle = color
     roundRect(ctx, x, baseline - upH, barW, upH, radius)
@@ -179,17 +210,125 @@ function drawFrame() {
 
     if (mirror && maxDown > 0) {
       const downH = Math.max(radius, upH * (maxDown / maxUp))
-      ctx.fillStyle = barColor(t, 0.28)
+      ctx.fillStyle = classicBarColor(t, 0.28)
       roundRect(ctx, x, baseline + 2, barW, downH, radius)
       ctx.fill()
     }
   }
-
-  rafId = requestAnimationFrame(drawFrame)
 }
 
-function barColor(t, alpha) {
-  // 蓝 → 青 → 绿 → 亮绿
+/**
+ * 分段彩虹彩条（参照 LED 均衡器图）：
+ * 紫→品红→粉→红→橙→黄→绿→青→蓝→靛蓝；每格圆角小块，底部更亮；下方镜像
+ */
+function drawBlocks(ctx, w, h) {
+  const isBar = props.mode === 'bar'
+  const gap = isBar ? 2 : 4
+  const count = barCountForMode(w)
+  const heights = sampleHeights(count)
+  const barW = Math.max(2, (w - gap * (count - 1)) / count)
+  const mirror = !isBar
+  const baseline = mirror ? h * 0.58 : h * 0.94
+  const maxUp = mirror ? h * 0.5 : h * 0.82
+  const maxDown = mirror ? h * 0.26 : 0
+  // 块宽高比约 2.5:1（横扁方块）
+  const blockH = Math.max(2.2, Math.min(isBar ? 3.2 : 4.8, barW / 2.4))
+  const blockGap = Math.max(1.2, blockH * 0.35)
+  const radius = Math.min(barW * 0.22, blockH * 0.45, 2.2)
+
+  for (let i = 0; i < count; i++) {
+    const x = i * (barW + gap)
+    const t = i / Math.max(count - 1, 1)
+    const amp = heights[i]
+    const upH = Math.max(blockH, amp * maxUp)
+    const blocks = Math.max(1, Math.floor(upH / (blockH + blockGap)))
+    const base = rainbowRgb(t)
+
+    for (let b = 0; b < blocks; b++) {
+      const y = baseline - (b + 1) * blockH - b * blockGap
+      // 越靠近底部越亮、越饱和（参考图灯光感）
+      const lit = 1 - (b / Math.max(blocks - 1, 1)) * 0.28
+      drawLedBlock(ctx, x, y, barW, blockH, radius, base, lit, 1)
+    }
+
+    if (mirror && maxDown > 0) {
+      const downBlocks = Math.max(1, Math.floor((upH * (maxDown / maxUp)) / (blockH + blockGap)))
+      for (let b = 0; b < downBlocks; b++) {
+        const fade = 0.28 * (1 - b / Math.max(downBlocks, 1))
+        const y = baseline + 4 + b * (blockH + blockGap)
+        const lit = 0.85 - b * 0.06
+        drawLedBlock(ctx, x, y, barW, blockH, radius, base, lit, fade)
+      }
+    }
+  }
+}
+
+function drawLedBlock(ctx, x, y, w, h, r, rgb, lit, alpha) {
+  const c = shadeRgb(rgb, lit)
+  const hi = shadeRgb(rgb, Math.min(1.35, lit * 1.18))
+  const lo = shadeRgb(rgb, lit * 0.72)
+  const grad = ctx.createLinearGradient(x, y, x, y + h)
+  grad.addColorStop(0, `rgba(${hi.r}, ${hi.g}, ${hi.b}, ${alpha})`)
+  grad.addColorStop(0.45, `rgba(${c.r}, ${c.g}, ${c.b}, ${alpha})`)
+  grad.addColorStop(1, `rgba(${lo.r}, ${lo.g}, ${lo.b}, ${alpha})`)
+  ctx.fillStyle = grad
+  roundRect(ctx, x, y, w, h, r)
+  ctx.fill()
+}
+
+function shadeRgb(rgb, factor) {
+  if (factor >= 1) {
+    const t = factor - 1
+    return {
+      r: Math.min(255, Math.round(rgb.r + (255 - rgb.r) * t)),
+      g: Math.min(255, Math.round(rgb.g + (255 - rgb.g) * t)),
+      b: Math.min(255, Math.round(rgb.b + (255 - rgb.b) * t)),
+    }
+  }
+  return {
+    r: Math.max(0, Math.round(rgb.r * factor)),
+    g: Math.max(0, Math.round(rgb.g * factor)),
+    b: Math.max(0, Math.round(rgb.b * factor)),
+  }
+}
+
+/** 参考图配色：紫 → 品红 → 粉 → 红 → 橙 → 黄 → 绿 → 青 → 蓝 → 靛蓝 */
+function rainbowRgb(t) {
+  const stops = [
+    { t: 0, r: 148, g: 58, b: 255 },
+    { t: 0.08, r: 186, g: 48, b: 255 },
+    { t: 0.16, r: 232, g: 40, b: 220 },
+    { t: 0.24, r: 255, g: 40, b: 160 },
+    { t: 0.32, r: 255, g: 36, b: 90 },
+    { t: 0.4, r: 255, g: 64, b: 48 },
+    { t: 0.48, r: 255, g: 120, b: 28 },
+    { t: 0.55, r: 255, g: 186, b: 24 },
+    { t: 0.62, r: 250, g: 230, b: 40 },
+    { t: 0.7, r: 120, g: 230, b: 40 },
+    { t: 0.78, r: 40, g: 220, b: 70 },
+    { t: 0.86, r: 32, g: 210, b: 220 },
+    { t: 0.93, r: 40, g: 130, b: 255 },
+    { t: 1, r: 36, g: 48, b: 210 },
+  ]
+  let a = stops[0]
+  let b = stops[stops.length - 1]
+  for (let i = 0; i < stops.length - 1; i++) {
+    if (t >= stops[i].t && t <= stops[i + 1].t) {
+      a = stops[i]
+      b = stops[i + 1]
+      break
+    }
+  }
+  const span = Math.max(b.t - a.t, 1e-6)
+  const u = Math.max(0, Math.min(1, (t - a.t) / span))
+  return {
+    r: Math.round(lerp(a.r, b.r, u)),
+    g: Math.round(lerp(a.g, b.g, u)),
+    b: Math.round(lerp(a.b, b.b, u)),
+  }
+}
+
+function classicBarColor(t, alpha) {
   let r, g, b
   if (t < 0.33) {
     const u = t / 0.33
@@ -263,6 +402,10 @@ watch(() => props.active, (on) => {
   }
 })
 
+watch(() => [props.mode, props.vizStyle], () => {
+  prevHeights = null
+  if (props.active) resizeCanvas()
+})
 </script>
 
 <style scoped>

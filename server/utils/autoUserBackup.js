@@ -36,6 +36,7 @@ export const EXPORTABLE_USER_KEYS = [
   'ui.lyricHighlightColor',
   'player.coverStyle',
   'player.visualizer',
+  'player.visualizerStyle',
   'playlist.remoteSyncDays',
   'download.usePersonalSavePath',
   'source.active',

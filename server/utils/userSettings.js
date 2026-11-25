@@ -52,6 +52,7 @@ export const USER_SETTING_KEYS = new Set([
   'ui.lyricHighlightColor',
   'player.coverStyle',
   'player.visualizer',
+  'player.visualizerStyle',
   'player.playQuality',
   'player.smoothStream',
   'player.audioCacheEnabled',
