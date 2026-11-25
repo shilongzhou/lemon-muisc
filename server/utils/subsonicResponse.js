@@ -1,0 +1,131 @@
+import { getAppVersion } from './version.js'
+
+export const SUBSONIC_API_VERSION = '1.16.1'
+export const SUBSONIC_SERVER_TYPE = 'Lemon Music'
+export const SUBSONIC_OPEN_EXTENSIONS = [
+  { name: 'formPost', versions: [1] },
+  { name: 'transcodeOffset', versions: [1] },
+  // 结构化歌词：箭头等客户端用 getLyricsBySongId 读内嵌/.lrc，不会改原文件
+  { name: 'songLyrics', versions: [1] },
+]
+
+function escapeXml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+}
+
+function attrsToXml(attrs = {}) {
+  return Object.entries(attrs)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => {
+      // boolean 在 XML 属性里写成 true/false
+      const raw = typeof v === 'boolean' ? (v ? 'true' : 'false') : v
+      return `${k}="${escapeXml(raw)}"`
+    })
+    .join(' ')
+}
+
+function valueToXml(key, value, indent = 1) {
+  const pad = '  '.repeat(indent)
+  if (value == null) return ''
+  if (Array.isArray(value)) {
+    return value.map((item) => valueToXml(key, item, indent)).join('')
+  }
+  if (typeof value === 'object') {
+    const { children, _attrs, value: textContent, ...rest } = value
+    // 有 value 文本字段时（如 lyrics line），作元素正文，其余作属性
+    const attrEntries = Object.entries(rest).filter(([, v]) => v == null || typeof v !== 'object')
+    const attrs = {
+      ...(_attrs || {}),
+      ...Object.fromEntries(
+        textContent != null && typeof textContent !== 'object'
+          ? attrEntries
+          : Object.entries(rest).filter(([, v]) => v == null || typeof v !== 'object'),
+      ),
+    }
+    const childEntries = Object.entries(rest).filter(([, v]) => v != null && typeof v === 'object')
+    if (children && typeof children === 'object') {
+      for (const [ck, cv] of Object.entries(children)) childEntries.push([ck, cv])
+    }
+    const attrStr = attrsToXml(attrs)
+    if (textContent != null && typeof textContent !== 'object' && !childEntries.length) {
+      return `${pad}<${key}${attrStr ? ` ${attrStr}` : ''}>${escapeXml(textContent)}</${key}>\n`
+    }
+    if (!childEntries.length) {
+      return `${pad}<${key}${attrStr ? ` ${attrStr}` : ''} />\n`
+    }
+    let out = `${pad}<${key}${attrStr ? ` ${attrStr}` : ''}>\n`
+    for (const [ck, cv] of childEntries) out += valueToXml(ck, cv, indent + 1)
+    out += `${pad}</${key}>\n`
+    return out
+  }
+  return `${pad}<${key}>${escapeXml(value)}</${key}>\n`
+}
+
+export function buildSubsonicJson(status, body = {}, { version = SUBSONIC_API_VERSION } = {}) {
+  return {
+    'subsonic-response': {
+      status,
+      version,
+      type: SUBSONIC_SERVER_TYPE,
+      serverVersion: getAppVersion(),
+      openSubsonic: true,
+      ...body,
+    },
+  }
+}
+
+export function buildSubsonicXml(status, body = {}, { version = SUBSONIC_API_VERSION } = {}) {
+  const rootAttrs = attrsToXml({
+    xmlns: 'http://subsonic.org/restapi',
+    status,
+    version,
+    type: SUBSONIC_SERVER_TYPE,
+    serverVersion: getAppVersion(),
+    openSubsonic: 'true',
+  })
+  let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<subsonic-response ${rootAttrs}>\n`
+  for (const [k, v] of Object.entries(body || {})) {
+    xml += valueToXml(k, v, 1)
+  }
+  xml += '</subsonic-response>'
+  return xml
+}
+
+export function sendSubsonicOk(res, req, body = {}) {
+  const format = String(req.subsonicFormat || req.query?.f || 'xml').toLowerCase()
+  const payload = buildSubsonicJson('ok', body)
+  if (format === 'json') {
+    return res.type('application/json; charset=utf-8').json(payload)
+  }
+  if (format === 'jsonp') {
+    const cb = String(req.query?.callback || 'callback').replace(/[^\w.$]/g, '')
+    return res.type('application/javascript; charset=utf-8')
+      .send(`${cb}(${JSON.stringify(payload)});`)
+  }
+  return res.type('application/xml; charset=utf-8').send(buildSubsonicXml('ok', body))
+}
+
+export function sendSubsonicError(res, req, code, message) {
+  const format = String(req.subsonicFormat || req.query?.f || 'xml').toLowerCase()
+  const body = { error: { code, message } }
+  // JSON 里 error 是对象；XML 用属性
+  if (format === 'json') {
+    return res.status(200).type('application/json; charset=utf-8')
+      .json(buildSubsonicJson('failed', body))
+  }
+  if (format === 'jsonp') {
+    const cb = String(req.query?.callback || 'callback').replace(/[^\w.$]/g, '')
+    return res.status(200).type('application/javascript; charset=utf-8')
+      .send(`${cb}(${JSON.stringify(buildSubsonicJson('failed', body))});`)
+  }
+  const xmlBody = {
+    error: { _attrs: { code, message } },
+  }
+  return res.status(200).type('application/xml; charset=utf-8')
+    .send(buildSubsonicXml('failed', xmlBody))
+}

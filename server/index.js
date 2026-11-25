@@ -33,6 +33,7 @@ loadLocalEnvFile()
 import { initDB, getDB } from './db.js'
 import { migrateFilePaths } from './utils/filePaths.js'
 import { apiRouter } from './routes/index.js'
+import { subsonicRouter } from './routes/subsonic.js'
 import { apiVersionHeader } from './routes/openApi.js'
 import { initDownloadQueue } from './routes/download.js'
 import { setupWebSocket } from './ws.js'
@@ -117,6 +118,10 @@ try {
 app.use('/api/v1', apiRouter)
 app.use('/api', apiRouter)
 
+// Subsonic / OpenSubsonic：第三方播放器连接（须在 SPA 回退之前）
+app.use(express.urlencoded({ extended: true }))
+app.use('/rest', subsonicRouter)
+
 const publicDir = path.join(__dirname, '..', 'dist', 'public')
 const publicIndex = path.join(publicDir, 'index.html')
 if (fs.existsSync(publicIndex)) {
@@ -132,7 +137,7 @@ if (fs.existsSync(publicIndex)) {
     next()
   })
   app.use(express.static(publicDir))
-  app.get(/^\/(?!api|ws).*/, (_req, res) => {
+  app.get(/^\/(?!api|ws|rest).*/, (_req, res) => {
     res.sendFile(publicIndex)
   })
 }

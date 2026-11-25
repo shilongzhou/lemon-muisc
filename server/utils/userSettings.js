@@ -79,6 +79,8 @@ export const USER_SETTING_KEYS = new Set([
   'library.organizeArtistMode',
   'player.autoMatchOnPlay',
   'mood.analyzer',
+  'subsonic.appPassword',
+  'subsonic.apiKey',
 ])
 
 export function isGlobalSettingKey(key) {

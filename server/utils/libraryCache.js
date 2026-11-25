@@ -1148,8 +1148,12 @@ export function queryCachedTracks(opts = {}) {
   if (!db) return { items: [], total: 0, page: 1, limit: 50 }
 
   const page = clampInt(opts.page, 1, 1, 1_000_000)
-  const limit = clampInt(opts.limit, 50, 1, 200)
-  const offset = (page - 1) * limit
+  // Subsonic 全库分页可能一次要更多；默认上限仍 200，opts.maxLimit 可放宽
+  const maxLimit = clampInt(opts.maxLimit, 200, 1, 2000)
+  const limit = clampInt(opts.limit, 50, 1, maxLimit)
+  const offset = opts.offset != null
+    ? clampInt(opts.offset, 0, 0, 10_000_000)
+    : (page - 1) * limit
 
   const dirs = (Array.isArray(opts.dirs) ? opts.dirs : getMusicPaths()).filter(Boolean)
   const clauses = []

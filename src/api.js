@@ -184,6 +184,12 @@ export const api = {
     ffmpegInstallStatus: () => request('/settings/ffmpeg/install-status'),
     ffmpegEnable: () => request('/settings/ffmpeg/enable', { method: 'POST' }),
     ffmpegDisable: () => request('/settings/ffmpeg/disable', { method: 'POST' }),
+    subsonicInfo: () => request('/settings/subsonic'),
+    subsonicSetAppPassword: (password) => request('/settings/subsonic/app-password', {
+      method: 'PUT',
+      body: { password: password ?? '' },
+    }),
+    subsonicRotateApiKey: () => request('/settings/subsonic/api-key/rotate', { method: 'POST' }),
   },
   source: {
     list: () => request('/source/list'),

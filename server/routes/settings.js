@@ -18,14 +18,23 @@ import {
   runFfmpegInstallWizard,
 } from '../utils/ffmpegInstall.js'
 import { ENABLED_PLATFORMS_KEY, parseSourcePlatformMap, syncPreviewAutoCloseOverrides } from '../utils/enabledPlatforms.js'
+import {
+  ensureSubsonicApiKey,
+  getSubsonicApiKey,
+  getSubsonicAppPassword,
+  rotateSubsonicApiKey,
+  setSubsonicAppPassword,
+} from '../utils/subsonicAuth.js'
 
 export const settingsRouter = Router()
 
-const SENSITIVE_KEYS = new Set(['mail.smtp.pass'])
+const SENSITIVE_KEYS = new Set(['mail.smtp.pass', 'subsonic.appPassword'])
 
 function sanitizeSettings(settings) {
   const out = { ...settings }
   if (out['mail.smtp.pass']) out['mail.smtp.pass'] = '********'
+  if (out['subsonic.appPassword']) out['subsonic.appPassword'] = '********'
+  // apiKey 可在设置页展示，便于复制到客户端
   return out
 }
 
@@ -96,6 +105,61 @@ settingsRouter.put('/', (req, res) => {
       ? { warning: `有 ${ignored.length} 个 key 不在白名单内，未写入（客户端自定义请使用 app.* 前缀）` }
       : {}),
   })
+})
+
+/** Subsonic 连接信息（本账号） */
+settingsRouter.get('/subsonic', (req, res) => {
+  try {
+    const apiKey = ensureSubsonicApiKey(req.user.id)
+    const hasAppPassword = Boolean(getSubsonicAppPassword(req.user.id))
+    const proto = req.protocol || 'http'
+    const host = req.get('host') || 'localhost:7983'
+    res.json({
+      ok: true,
+      username: req.user.username,
+      hasAppPassword,
+      apiKey,
+      restBaseUrl: `${proto}://${host}/rest`,
+      serverUrl: `${proto}://${host}`,
+      tips: {
+        password: '可用柠檬登录密码连接；若客户端使用 Token（t/s）鉴权，请先设置 Subsonic 连接密码。',
+        apiKey: '支持 OpenSubsonic apiKey 的客户端可只填 API Key，无需用户名密码。',
+      },
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+/** 设置 / 清除 Subsonic 连接密码（Token 鉴权需要） */
+settingsRouter.put('/subsonic/app-password', (req, res) => {
+  try {
+    const password = String(req.body?.password ?? '')
+    setSubsonicAppPassword(req.user.id, password)
+    res.json({ ok: true, hasAppPassword: Boolean(password) })
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+/** 轮换 API Key */
+settingsRouter.post('/subsonic/api-key/rotate', (req, res) => {
+  try {
+    const apiKey = rotateSubsonicApiKey(req.user.id)
+    res.json({ ok: true, apiKey })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+/** 读取当前 API Key（确保已生成） */
+settingsRouter.get('/subsonic/api-key', (req, res) => {
+  try {
+    const apiKey = getSubsonicApiKey(req.user.id) || ensureSubsonicApiKey(req.user.id)
+    res.json({ ok: true, apiKey })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
 })
 
 /** 管理员读取纯全局设置 */

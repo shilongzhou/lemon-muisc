@@ -18,6 +18,7 @@
 | **FnDepot 外部源** | 添加仓库地址即可安装/自动更新：`https://github.com/jia070310/lemon-muisc`（需 FnDepot ≥ 0.0.7） |
 | **Docker / 服务器** | 拉镜像即可，见 [docs/docker.md](docs/docker.md) |
 | **开放 API** | [docs/open-api.md](docs/open-api.md) · 本机 `http://<主机>:7983/api/docs` · [OpenAPI](docs/openapi.yaml) |
+| **Subsonic** | [docs/subsonic.md](docs/subsonic.md) · `http://<主机>:7983/rest` |
 | **上架介绍文案** | [docs/store-app-intro.md](docs/store-app-intro.md) |
 
 ### 配套客户端（社区）
@@ -28,6 +29,15 @@
 |------|------|------|
 | **iOS** | [liangddyy/lemon-music-ios](https://github.com/liangddyy/lemon-music-ios) | 原生 iPhone 客户端：音乐库、搜索与发现、收藏/歌单、后台播放与歌词；支持 **CarPlay** |
 | **Android** | [zyhub/LMplayer](https://github.com/zyhub/LMplayer) | 高保真无损播放器：手机 / 平板大屏，并面向车机、TV 等 Android 设备；对接柠檬云端曲库与在线检索 |
+
+### Subsonic / OpenSubsonic
+
+柠檬可作为 **Subsonic 兼容服务端**，供 Symfonium、Amperfy、Ultrasonic 等第三方播放器连接本机音乐库：
+
+- 接口根路径：`http://<主机>:7983/rest`
+- 设置 → 账号管理 → **Subsonic 协议**：复制服务地址 / API Key，或设置 Token 鉴权用的连接密码
+- 可用柠檬登录密码（明文 `p`）或 OpenSubsonic `apiKey`；Token（`t`/`s`）需先设置连接密码
+- 覆盖：浏览 / 搜索 / 流媒体 / 封面 / 歌单 / 收藏 / scrobble（仅本地库）
 
 QQ 互动群「飞牛柠檬🍋muisc」（2群号 **1104393408**）  
 ![2群](docs/screenshots/QQ2.PNG)
@@ -127,6 +137,9 @@ QQ 互动群「飞牛柠檬🍋muisc」（2群号 **1104393408**）
 - **整理**：按歌手 / 专辑迁移到目标目录；伪 FLAC 检测；整理后刷新音乐库
 - **音质升级**：按库内格式筛选并循序升到目标无损档（覆盖原文件，需音源）
 
+### Subsonic 协议
+第三方 Subsonic / OpenSubsonic 客户端可连接柠檬本地库（`/rest`）；账号页可查看地址、API Key 与连接密码。
+
 ### 设置
 
 | 模块 | 内容 |
@@ -135,7 +148,7 @@ QQ 互动群「飞牛柠檬🍋muisc」（2群号 **1104393408**）
 | **音源管理** | 导入脚本、启用开关、健康度、标签匹配并发、平台解析开关 |
 | **风格样式** | 主题、配色、封面样式、可视化、歌词颜色、音乐库列数 |
 | **试听下载** | 试听音质、跨平台补源、流畅播放 / 本地转码；下载与内嵌选项 |
-| **账号管理** | 资料、改密、备份导入导出；管理员管用户与路径权限 |
+| **账号管理** | 资料、改密、备份导入导出；Subsonic 连接地址 / API Key / 连接密码；管理员管用户与路径权限 |
 | **关于** | 版本检测、Release / FPK 更新说明、互动群 |
 
 ### 飞牛 NAS
@@ -327,7 +340,7 @@ https://github.com/jia070310/lemon-muisc
 
 - 版本发布与变更说明：[Releases](https://github.com/jia070310/lemon-muisc/releases) · [docs/RELEASE-NOTES.md](docs/RELEASE-NOTES.md)
 - 截图清单：[docs/screenshots/README-SCREENSHOTS.md](docs/screenshots/README-SCREENSHOTS.md)
-- Docker：[docs/docker.md](docs/docker.md) · 开放 API：[docs/open-api.md](docs/open-api.md)
+- Docker：[docs/docker.md](docs/docker.md) · 开放 API：[docs/open-api.md](docs/open-api.md) · Subsonic：[docs/subsonic.md](docs/subsonic.md)
 - 应用内 **关于** 页可检测 GitHub 最新 Release
 
 ---

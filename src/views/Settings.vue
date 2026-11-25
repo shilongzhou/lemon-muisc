@@ -88,6 +88,52 @@
                 </label>
               </div>
             </div>
+            <div class="account-block">
+              <div class="account-block-title">Subsonic 协议</div>
+              <p class="account-block-desc">
+                让 Symfonium、Amperfy、Ultrasonic 等 Subsonic / OpenSubsonic 客户端连接本机音乐库。
+                服务器地址填下方「服务根地址」，路径为 <code>/rest</code>。
+              </p>
+              <label class="field-inline account-field">
+                <span>服务根地址</span>
+                <input :value="subsonicInfo.serverUrl" readonly @focus="$event.target.select()" />
+              </label>
+              <label class="field-inline account-field">
+                <span>REST 地址</span>
+                <input :value="subsonicInfo.restBaseUrl" readonly @focus="$event.target.select()" />
+              </label>
+              <label class="field-inline account-field">
+                <span>用户名</span>
+                <input :value="subsonicInfo.username" readonly @focus="$event.target.select()" />
+              </label>
+              <label class="field-inline account-field">
+                <span>API Key</span>
+                <input :value="subsonicInfo.apiKey" readonly @focus="$event.target.select()" />
+              </label>
+              <div class="account-actions">
+                <button class="btn-ghost btn-sm" type="button" :disabled="subsonicBusy" @click="copySubsonicApiKey">复制 API Key</button>
+                <button class="btn-ghost btn-sm" type="button" :disabled="subsonicBusy" @click="rotateSubsonicApiKey">更换 API Key</button>
+                <button class="btn-ghost btn-sm" type="button" :disabled="subsonicBusy" @click="loadSubsonicInfo">刷新</button>
+              </div>
+              <label class="field-inline account-field">
+                <span>连接密码</span>
+                <input
+                  v-model="subsonicAppPassword"
+                  type="password"
+                  autocomplete="new-password"
+                  :placeholder="subsonicInfo.hasAppPassword ? '已设置，留空保存可清除' : '可选；Token 鉴权客户端需要'"
+                />
+              </label>
+              <p class="account-block-desc">
+                默认可直接用柠檬登录密码（明文密码鉴权）。Flacbox 等客户端常用 Token（t/s）鉴权，必须先设置下方连接密码，否则会报登录错误。
+                当前：{{ subsonicInfo.hasAppPassword ? '已设置连接密码' : '未设置连接密码' }}
+              </p>
+              <div class="account-actions">
+                <button class="btn-primary btn-sm" type="button" :disabled="subsonicBusy" @click="saveSubsonicAppPassword">
+                  {{ subsonicBusy ? '保存中…' : '保存连接密码' }}
+                </button>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -1756,6 +1802,15 @@ const backupBusy = ref(false)
 const backupMerge = ref(false)
 const backupFileInput = ref(null)
 const passwordChanging = ref(false)
+const subsonicBusy = ref(false)
+const subsonicAppPassword = ref('')
+const subsonicInfo = reactive({
+  username: '',
+  serverUrl: '',
+  restBaseUrl: '',
+  apiKey: '',
+  hasAppPassword: false,
+})
 const accountForm = reactive({
   username: '',
   displayName: '',
@@ -2893,6 +2948,7 @@ watch(activeTab, async (tab) => {
   if (tab === 'paths' && isAdminUser.value) loadFfmpegStatus()
   if (tab === 'account') {
     loadAccountInfo()
+    loadSubsonicInfo()
     if (isAdminUser.value) loadManagedUsers()
   }
 })
@@ -2943,6 +2999,68 @@ async function saveAccountProfile() {
     showToast(e.message || '保存失败', 'error')
   } finally {
     accountSaving.value = false
+  }
+}
+
+async function loadSubsonicInfo() {
+  try {
+    const res = await api.settings.subsonicInfo()
+    subsonicInfo.username = res.username || currentAuthUser.value?.username || ''
+    subsonicInfo.serverUrl = res.serverUrl || ''
+    subsonicInfo.restBaseUrl = res.restBaseUrl || ''
+    subsonicInfo.apiKey = res.apiKey || ''
+    subsonicInfo.hasAppPassword = Boolean(res.hasAppPassword)
+  } catch (e) {
+    showToast(e.message || '读取 Subsonic 信息失败', 'error')
+  }
+}
+
+async function saveSubsonicAppPassword() {
+  if (subsonicBusy.value) return
+  subsonicBusy.value = true
+  try {
+    await api.settings.subsonicSetAppPassword(subsonicAppPassword.value)
+    subsonicAppPassword.value = ''
+    await loadSubsonicInfo()
+    showToast(subsonicInfo.hasAppPassword ? '连接密码已保存' : '连接密码已清除', 'success')
+  } catch (e) {
+    showToast(e.message || '保存失败', 'error')
+  } finally {
+    subsonicBusy.value = false
+  }
+}
+
+async function rotateSubsonicApiKey() {
+  if (subsonicBusy.value) return
+  const ok = await appConfirm({
+    title: '更换 API Key',
+    message: '更换后旧 API Key 立即失效，确定继续？',
+    danger: true,
+  })
+  if (!ok) return
+  subsonicBusy.value = true
+  try {
+    const res = await api.settings.subsonicRotateApiKey()
+    subsonicInfo.apiKey = res.apiKey || ''
+    showToast('API Key 已更换', 'success')
+  } catch (e) {
+    showToast(e.message || '更换失败', 'error')
+  } finally {
+    subsonicBusy.value = false
+  }
+}
+
+async function copySubsonicApiKey() {
+  const key = subsonicInfo.apiKey
+  if (!key) {
+    showToast('暂无 API Key', 'error')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(key)
+    showToast('已复制 API Key', 'success')
+  } catch {
+    showToast('复制失败，请手动选中复制', 'error')
   }
 }
 
