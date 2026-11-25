@@ -1,3 +1,5 @@
+import fs from 'fs'
+import path from 'path'
 import {
   dlnaGetStatus,
   dlnaStop,
@@ -19,6 +21,12 @@ import {
 const MAX_QUEUE = 400
 const TICK_MS = 1500
 const IGNORE_STOP_MS = 12000
+const PERSIST_NAME = 'dlna-cast-sessions.json'
+
+function persistPath() {
+  const root = process.env.CONFIG_PATH || path.join(process.cwd(), 'config')
+  return path.join(root, PERSIST_NAME)
+}
 
 /** 开播后忽略误报 STOPPED 的窗口；短曲不能死等 12s */
 function ignoreStopMsForDuration(durationSec) {
@@ -83,16 +91,111 @@ function stopTickerIfIdle() {
     clearInterval(tickTimer)
     tickTimer = 0
   }
+  try { fs.unlinkSync(persistPath()) } catch {}
 }
+
+function serializeSession(s) {
+  const now = Date.now()
+  return {
+    userId: s.userId,
+    role: s.role,
+    udn: s.udn,
+    queue: s.queue,
+    index: s.index,
+    playMode: s.playMode,
+    quality: s.quality,
+    http: s.http,
+    durationSec: s.durationSec,
+    elapsed: sessionElapsed(s, now),
+    paused: Boolean(s.paused),
+    wallClockOnly: Boolean(s.wallClockOnly),
+    seenPlaying: Boolean(s.seenPlaying),
+    maxRelSeen: Number(s.maxRelSeen) || 0,
+    lastUri: s.lastUri || '',
+    savedAt: now,
+  }
+}
+
+function persistSessions() {
+  try {
+    const list = [...sessions.values()].map(serializeSession)
+    const file = persistPath()
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const tmp = `${file}.${process.pid}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify({ updatedAt: new Date().toISOString(), sessions: list }, null, 2), 'utf8')
+    fs.renameSync(tmp, file)
+  } catch (e) {
+    console.warn('[dlna-cast] 会话落盘失败:', e?.message || e)
+  }
+}
+
+function restoreSessionsFromDisk() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(persistPath(), 'utf8'))
+    const list = Array.isArray(raw?.sessions) ? raw.sessions : []
+    const now = Date.now()
+    let n = 0
+    for (const row of list) {
+      if (!row?.udn || row.userId == null || row.userId === '') continue
+      // 超过 6 小时的会话丢弃
+      if (row.savedAt && now - Number(row.savedAt) > 6 * 3600 * 1000) continue
+      const q = slimQueue(row.queue)
+      if (!q.length) continue
+      const elapsed = Math.max(0, Number(row.elapsed) || 0)
+      const s = {
+        userId: row.userId,
+        role: row.role || 'user',
+        udn: String(row.udn),
+        queue: q,
+        index: Math.max(0, Math.min(Number(row.index) || 0, q.length - 1)),
+        playMode: normalizePlayMode(row.playMode),
+        quality: String(row.quality || '128k'),
+        http: row.http || { user: { id: row.userId, role: row.role || 'user' }, headers: {}, protocol: 'http' },
+        startedAt: now - elapsed * 1000,
+        durationSec: Number(row.durationSec) || 0,
+        ignoreStopUntil: now + 4000,
+        seenPlaying: Boolean(row.seenPlaying),
+        advancing: false,
+        paused: Boolean(row.paused),
+        clockFrozenElapsed: Boolean(row.paused) ? elapsed : 0,
+        maxRelSeen: Number(row.maxRelSeen) || 0,
+        stopSuspect: 0,
+        wallClockOnly: Boolean(row.wallClockOnly) || isXiaomiDlnaDevice({
+          ...(getCachedDevice(String(row.udn)) || {}),
+        }),
+        lastUri: row.lastUri || '',
+      }
+      sessions.set(sessionKey(s.userId, s.udn), s)
+      pinDlnaDevice(s.udn)
+      n += 1
+      console.log(
+        `[dlna-cast] 恢复会话 udn=${s.udn} queue=${s.queue.length} index=${s.index} elapsed=${elapsed.toFixed(1)} track=${s.queue[s.index]?.item?.name || ''}`,
+      )
+    }
+    if (n) ensureTicker()
+  } catch {
+    /* 无落盘文件或损坏时忽略 */
+  }
+}
+
+let restoredOnce = false
+function ensureRestored() {
+  if (restoredOnce) return
+  restoredOnce = true
+  restoreSessionsFromDisk()
+}
+ensureRestored()
 
 function publicSession(s, extra = {}) {
   if (!s) return { active: false }
   const entry = s.queue[s.index]
   const now = Date.now()
-  return {
+  const { includeQueue, ...rest } = extra || {}
+  const out = {
     active: true,
     udn: s.udn,
     index: s.index,
+    queueLength: s.queue.length,
     playMode: s.playMode,
     quality: s.quality,
     duration: s.durationSec || 0,
@@ -105,12 +208,16 @@ function publicSession(s, extra = {}) {
     seenPlaying: Boolean(s.seenPlaying),
     stopSuspect: Number(s.stopSuspect) || 0,
     advancing: Boolean(s.advancing),
-    ...extra,
+    ...rest,
   }
+  if (includeQueue) out.queue = Array.isArray(s.queue) ? s.queue : []
+  return out
 }
 
 function notify(s, type, extra = {}) {
-  broadcast(type, publicSession(s, extra), s.userId)
+  // 多设备并行：广播里带上全部 udns，避免前端被单路 now-playing 冲掉其它设备
+  const payload = publicSessionWithSiblings(s, s.userId, {})
+  broadcast(type, { ...payload, ...extra }, s.userId)
 }
 
 function itemToPlayBody(entry, quality) {
@@ -156,7 +263,7 @@ function nextIndex(s) {
 }
 
 function isLiveSession(s) {
-  return Boolean(s) && sessions.get(sessionKey(s.userId)) === s
+  return Boolean(s?.udn) && sessions.get(sessionKey(s.userId, s.udn)) === s
 }
 
 async function playSessionIndex(s, index, { manageAdvancing = true } = {}) {
@@ -185,6 +292,7 @@ async function playSessionIndex(s, index, { manageAdvancing = true } = {}) {
     s.ignoreStopUntil = Date.now() + ignoreStopMsForDuration(s.durationSec)
     s.lastUri = result.uri || ''
     pinDlnaDevice(s.udn)
+    persistSessions()
     notify(s, 'dlna:now-playing')
     return true
   } finally {
@@ -192,13 +300,34 @@ async function playSessionIndex(s, index, { manageAdvancing = true } = {}) {
   }
 }
 
+function broadcastQueueEnded(userId, endedUdn, reason = 'queue-ended') {
+  const remaining = listUserSessions(userId)
+  const primary = remaining[0] || null
+  const payload = primary
+    ? publicSessionWithSiblings(primary, userId, {})
+    : { active: false, sessions: [], udns: [] }
+  broadcast('dlna:queue-ended', {
+    ...payload,
+    endedUdn,
+    udn: endedUdn,
+    reason,
+    active: remaining.length > 0,
+  }, userId)
+}
+
 async function endQueueSession(s, reason = 'queue-ended') {
   if (!isLiveSession(s)) return
+  console.log(
+    `[dlna-cast] 结束会话 reason=${reason} udn=${s.udn} index=${s.index}/${s.queue.length} mode=${s.playMode} track=${s.queue[s.index]?.item?.name || ''}`,
+  )
+  const userId = s.userId
+  const endedUdn = s.udn
   try { await dlnaStop(s.udn) } catch {}
   unpinDlnaDevice(s.udn)
-  notify(s, 'dlna:queue-ended', { active: false, reason })
-  sessions.delete(sessionKey(s.userId))
+  sessions.delete(sessionKey(userId, endedUdn))
+  persistSessions()
   stopTickerIfIdle()
+  broadcastQueueEnded(userId, endedUdn, reason)
 }
 
 async function advanceSession(s) {
@@ -206,6 +335,9 @@ async function advanceSession(s) {
   s.advancing = true
   try {
     const next = nextIndex(s)
+    console.log(
+      `[dlna-cast] 准备切歌 from=#${s.index} next=#${next} mode=${s.playMode} queue=${s.queue.length}`,
+    )
     if (next < 0) {
       await endQueueSession(s, 'queue-ended')
       return
@@ -285,10 +417,16 @@ function exitPaused(s, now) {
 
 async function endSessionFromDevice(s) {
   if (!isLiveSession(s)) return
-  sessions.delete(sessionKey(s.userId))
+  console.log(
+    `[dlna-cast] 设备侧结束会话 udn=${s.udn} index=${s.index}/${s.queue.length} track=${s.queue[s.index]?.item?.name || ''}`,
+  )
+  const userId = s.userId
+  const endedUdn = s.udn
+  sessions.delete(sessionKey(userId, endedUdn))
+  persistSessions()
   stopTickerIfIdle()
-  unpinDlnaDevice(s.udn)
-  notify(s, 'dlna:queue-ended', { active: false, reason: 'device-stop' })
+  unpinDlnaDevice(endedUdn)
+  broadcastQueueEnded(userId, endedUdn, 'device-stop')
 }
 
 async function tickSession(s) {
@@ -347,9 +485,14 @@ async function tickSession(s) {
           && s.stopSuspect >= 2
         const stuckStopped = s.stopSuspect >= 4
           && (s.seenPlaying || elapsed >= Math.max(10, dur > 5 ? dur * 0.5 : 20))
+        if (s.stopSuspect === 1 || s.stopSuspect % 3 === 0 || nearEnd || mostlyDone || stuckStopped) {
+          console.log(
+            `[dlna-cast] 小米状态 state=${state} elapsed=${elapsed.toFixed(1)} dur=${dur} suspect=${s.stopSuspect} near=${nearEnd} mid=${mostlyDone} stuck=${stuckStopped}`,
+          )
+        }
         if (nearEnd || mostlyDone || stuckStopped) {
           console.log(
-            `[dlna-cast] 小米切歌触发 state=${state} elapsed=${elapsed.toFixed(1)} dur=${dur} suspect=${s.stopSuspect} near=${nearEnd} mid=${mostlyDone} stuck=${stuckStopped}`,
+            `[dlna-cast] 小米切歌触发 state=${state} elapsed=${elapsed.toFixed(1)} dur=${dur} suspect=${s.stopSuspect}`,
           )
           await advanceSession(s)
           return
@@ -427,12 +570,46 @@ function normalizePlayMode(mode) {
   return ['list', 'loop', 'single', 'random'].includes(mode) ? mode : 'list'
 }
 
-function sessionKey(userId) {
-  return String(userId ?? '')
+/** 多设备并行：key = userId::udn */
+function sessionKey(userId, udn = '') {
+  return `${String(userId ?? '')}::${String(udn || '')}`
 }
 
-export function getCastSession(userId) {
-  return publicSession(sessions.get(sessionKey(userId)))
+function listUserSessions(userId) {
+  const prefix = `${String(userId ?? '')}::`
+  const out = []
+  for (const [k, s] of sessions) {
+    if (k.startsWith(prefix) && s) out.push(s)
+  }
+  return out
+}
+
+function getPrimarySession(userId, preferredUdn = '') {
+  const all = listUserSessions(userId)
+  if (!all.length) return null
+  if (preferredUdn) {
+    const hit = all.find((s) => s.udn === preferredUdn)
+    if (hit) return hit
+  }
+  return all.slice().sort((a, b) => (Number(b.startedAt) || 0) - (Number(a.startedAt) || 0))[0]
+}
+
+function publicSessionWithSiblings(primary, userId, { includeQueue = false } = {}) {
+  const all = listUserSessions(userId)
+  if (!primary) {
+    return { active: false, sessions: [], udns: [] }
+  }
+  const opts = includeQueue ? { includeQueue: true } : {}
+  const pub = publicSession(primary, opts)
+  pub.sessions = all.map((s) => publicSession(s, opts))
+  pub.udns = all.map((s) => s.udn)
+  return pub
+}
+
+export function getCastSession(userId, { includeQueue = false, udn = '' } = {}) {
+  ensureRestored()
+  const primary = getPrimarySession(userId, udn)
+  return publicSessionWithSiblings(primary, userId, { includeQueue })
 }
 
 export function attachCastSession(req, {
@@ -441,23 +618,49 @@ export function attachCastSession(req, {
   index,
   playMode,
   quality,
+  resumePreviousQueue = false,
 } = {}) {
+  ensureRestored()
   const userId = req.user?.id
   if (userId == null || userId === '' || !udn) return { active: false }
-  const q = slimQueue(queue)
-  const idx = Math.max(0, Math.min(Number(index) || 0, Math.max(0, q.length - 1)))
-  const prev = sessions.get(sessionKey(userId))
-  if (prev && prev.udn && prev.udn !== udn) {
-    unpinDlnaDevice(prev.udn)
+  const targetUdn = String(udn)
+  const key = sessionKey(userId, targetUdn)
+  const prevSame = sessions.get(key)
+  // 插播/镜像时从「本机旧会话」或「其它正在投屏的设备」取列表，但绝不停掉其它设备
+  const others = listUserSessions(userId).filter((s) => s.udn !== targetUdn)
+  const prevForResume = prevSame || others.slice().sort((a, b) => (Number(b.startedAt) || 0) - (Number(a.startedAt) || 0))[0] || null
+
+  let q = slimQueue(queue)
+  let idx = Math.max(0, Math.min(Number(index) || 0, Math.max(0, q.length - 1)))
+
+  // 插播：先播当前曲，播完后从原先投屏列表断点继续
+  if (resumePreviousQueue && req.body) {
+    const currentEntry = slimQueue([{
+      item: req.body,
+      source: req.body.source,
+      key: req.body.key,
+    }])[0]
+    if (currentEntry && prevForResume?.queue?.length) {
+      const from = Math.max(0, Math.min(Number(prevForResume.index) || 0, prevForResume.queue.length - 1))
+      const rest = prevForResume.queue.slice(from)
+      const curKey = trackKeyOf(currentEntry)
+      const restFiltered = rest[0] && trackKeyOf(rest[0]) === curKey ? rest.slice(1) : rest
+      q = slimQueue([currentEntry, ...restFiltered])
+      idx = 0
+    } else if (currentEntry && !q.length) {
+      q = [currentEntry]
+      idx = 0
+    }
   }
+
   const s = {
     userId,
     role: req.user.role,
-    udn: String(udn),
-    queue: q.length ? q : (prev?.queue || []),
-    index: q.length ? idx : (prev?.index || 0),
-    playMode: normalizePlayMode(playMode || prev?.playMode),
-    quality: String(quality || prev?.quality || '128k'),
+    udn: targetUdn,
+    queue: q.length ? q : (prevSame?.queue || []),
+    index: q.length ? idx : (prevSame?.index || 0),
+    playMode: normalizePlayMode(playMode || prevSame?.playMode || prevForResume?.playMode),
+    quality: String(quality || prevSame?.quality || prevForResume?.quality || '128k'),
     http: captureDlnaHttpContext(req),
     startedAt: Date.now(),
     durationSec: 0,
@@ -474,28 +677,35 @@ export function attachCastSession(req, {
       model: '',
       location: '',
       controlURL: '',
-      ...(getCachedDevice(String(udn)) || {}),
+      ...(getCachedDevice(targetUdn) || {}),
     }),
     lastUri: '',
   }
   if (!s.queue.length && req.body) {
     s.queue = slimQueue([{ item: req.body, source: req.body.source }])
     s.index = 0
-  } else if (s.queue.length && req.body) {
+  } else if (s.queue.length && req.body && !resumePreviousQueue) {
     const bodyKey = trackKeyOf({ item: req.body, source: req.body.source, key: req.body.key })
     const found = s.queue.findIndex((e) => trackKeyOf(e) === bodyKey)
     if (found >= 0) s.index = found
   }
-  sessions.set(sessionKey(userId), s)
+  sessions.set(key, s)
   pinDlnaDevice(s.udn)
   ensureTicker()
-  return publicSession(s, { serverOwned: true })
+  persistSessions()
+  console.log(
+    `[dlna-cast] 会话建立 udn=${s.udn} queue=${s.queue.length} index=${s.index} mode=${s.playMode} wallClock=${s.wallClockOnly} resumePrev=${!!resumePreviousQueue} parallel=${listUserSessions(userId).length} track=${s.queue[s.index]?.item?.name || ''}`,
+  )
+  return publicSessionWithSiblings(s, userId, {})
 }
 
 export function updateCastQueue(req, { queue, playMode, udn, quality } = {}) {
-  const s = sessions.get(sessionKey(req.user?.id))
+  ensureRestored()
+  const userId = req.user?.id
+  const s = udn
+    ? sessions.get(sessionKey(userId, udn))
+    : getPrimarySession(userId)
   if (!s) return null
-  if (udn && String(udn) !== s.udn) s.udn = String(udn)
   const key = trackKeyOf(s.queue[s.index])
   if (Array.isArray(queue)) {
     s.queue = slimQueue(queue)
@@ -505,11 +715,12 @@ export function updateCastQueue(req, { queue, playMode, udn, quality } = {}) {
   if (playMode) s.playMode = normalizePlayMode(playMode)
   if (quality) s.quality = String(quality)
   s.http = captureDlnaHttpContext(req)
-  return publicSession(s)
+  persistSessions()
+  return publicSessionWithSiblings(s, userId, {})
 }
 
-export function markCastPlayed(userId, durationSec = 0) {
-  const s = sessions.get(sessionKey(userId))
+export function markCastPlayed(userId, durationSec = 0, udn = '') {
+  const s = udn ? sessions.get(sessionKey(userId, udn)) : getPrimarySession(userId)
   if (!s) return
   s.startedAt = Date.now()
   s.seenPlaying = false
@@ -520,37 +731,63 @@ export function markCastPlayed(userId, durationSec = 0) {
   const item = s.queue[s.index]?.item
   const fromItem = parseDurationSeconds(item?.interval || item?.duration)
   const fromArg = Number(durationSec) || 0
-  // 新开播以本首曲长为准，不继承上一首
   s.durationSec = Math.max(fromArg, fromItem)
   s.ignoreStopUntil = Date.now() + ignoreStopMsForDuration(s.durationSec)
+  persistSessions()
 }
 
-export async function pauseCastSession(userId) {
-  const s = sessions.get(sessionKey(userId))
+export async function pauseCastSession(userId, udn = '') {
+  ensureRestored()
+  const s = udn ? sessions.get(sessionKey(userId, udn)) : getPrimarySession(userId)
   if (!s) return null
   try { await dlnaPause(s.udn) } catch {}
   enterPaused(s, Date.now(), 'PAUSED_PLAYBACK')
-  return publicSession(s)
+  persistSessions()
+  return publicSessionWithSiblings(s, userId, {})
 }
 
-export async function resumeCastSession(userId) {
-  const s = sessions.get(sessionKey(userId))
+export async function resumeCastSession(userId, udn = '') {
+  ensureRestored()
+  const s = udn ? sessions.get(sessionKey(userId, udn)) : getPrimarySession(userId)
   if (!s) return null
   await dlnaResume(s.udn)
   exitPaused(s, Date.now())
   s.seenPlaying = true
-  return publicSession(s)
+  persistSessions()
+  return publicSessionWithSiblings(s, userId, {})
 }
 
-export async function stopCastSession(userId, { stopDevice = true } = {}) {
-  const s = sessions.get(sessionKey(userId))
-  if (!s) return { ok: true }
-  sessions.delete(sessionKey(userId))
-  stopTickerIfIdle()
-  unpinDlnaDevice(s.udn)
-  if (stopDevice) {
-    try { await dlnaStop(s.udn) } catch {}
+export async function stopCastSession(userId, { stopDevice = true, udn = '' } = {}) {
+  ensureRestored()
+  const all = listUserSessions(userId)
+  const targets = udn ? all.filter((s) => s.udn === String(udn)) : all
+  if (!targets.length) {
+    if (udn && stopDevice) {
+      try { await dlnaStop(udn) } catch {}
+    }
+    return { ok: true, active: false, udn: udn || '', stopped: udn ? [udn] : [], sessions: [], udns: [] }
   }
-  broadcast('dlna:queue-ended', { active: false, udn: s.udn, reason: 'stop' }, s.userId)
-  return { ok: true, udn: s.udn }
+  const stopped = []
+  for (const s of targets) {
+    sessions.delete(sessionKey(s.userId, s.udn))
+    unpinDlnaDevice(s.udn)
+    if (stopDevice) {
+      try { await dlnaStop(s.udn) } catch {}
+    }
+    stopped.push(s.udn)
+  }
+  persistSessions()
+  stopTickerIfIdle()
+  const remaining = listUserSessions(userId)
+  const primary = remaining[0] || null
+  for (const endedUdn of stopped) {
+    broadcastQueueEnded(userId, endedUdn, 'stop')
+  }
+  return {
+    ok: true,
+    active: remaining.length > 0,
+    udn: stopped[0] || '',
+    stopped,
+    ...publicSessionWithSiblings(primary, userId, {}),
+  }
 }

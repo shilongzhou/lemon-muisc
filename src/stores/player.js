@@ -79,8 +79,49 @@ function logPlayerIssue(level, message, extra = {}) {
 export const currentPlaying = ref(null)
 export const loadingPlay = ref(null)
 export const isPaused = ref(false)
-/** 正在投屏的 DLNA 渲染器 UDN；有值时本机不出声，由服务端推到设备 */
+/**
+ * 本机「跟投」控制态：有值时本机静音、进度跟电视、点播放会推到设备。
+ * 仅本标签页发起投屏（或刷新后仍持有 controller 标记）时设置。
+ */
 export const dlnaCastingUdn = ref('')
+/** 当前投屏设备显示名（本机跟投时） */
+export const dlnaCastingDeviceName = ref('')
+/**
+ * 服务端投屏观察态：任意设备可见「正在投屏」，可停止，但不劫持本机试听。
+ * 支持多设备并行：udns / sessions 为全部正在投屏的设备及其当前曲。
+ * @type {import('vue').Ref<{ active: boolean, udn: string, udns: string[], sessions: any[], deviceName: string, item: any, paused: boolean, queue: any[], index: number, playMode: string }>}
+ */
+export const dlnaServerCast = ref({
+  active: false,
+  udn: '',
+  udns: [],
+  sessions: [],
+  deviceName: '',
+  item: null,
+  paused: false,
+  queue: [],
+  index: 0,
+  playMode: '',
+})
+/** 任意端：服务端有投屏或本机正在跟投 */
+export const hasDlnaCastActivity = computed(() => (
+  Boolean(dlnaCastingUdn.value)
+  || Boolean(dlnaServerCast.value?.active)
+  || (Array.isArray(dlnaServerCast.value?.udns) && dlnaServerCast.value.udns.length > 0)
+))
+
+/** 某台 DLNA 是否正在被服务器投屏 */
+export function isDlnaCastingUdn(udn) {
+  const id = String(udn || '').trim()
+  if (!id) return false
+  if (dlnaCastingUdn.value && dlnaCastingUdn.value === id) return true
+  const cast = dlnaServerCast.value || {}
+  if (Array.isArray(cast.udns) && cast.udns.includes(id)) return true
+  return Boolean(cast.active && cast.udn === id)
+}
+const DLNA_DEVICE_NAME_KEY = 'lemon.dlnaCastDeviceName'
+/** sessionStorage：本标签页是否为投屏控制端（刷新可恢复跟投；其它设备永不自动跟投） */
+const DLNA_CONTROLLER_KEY = 'lemon.dlnaCastController'
 /** 点击播放后、真正开始出声前的缓冲阶段 */
 export const isBuffering = ref(false)
 export const currentTime = ref(0)
@@ -2539,6 +2580,8 @@ let dlnaSessionSyncTimer = 0
 let applyingServerDlna = false
 /** 小米等设备 Position 不可用：进度只走墙钟，不因 STOPPED/PAUSED 冻住 */
 let dlnaWallClockOnly = false
+/** 插播模式：服务端队列含「原先投屏列表」，禁止用本机列表覆盖 */
+let dlnaKeepServerQueue = false
 
 function slimQueueForDlna() {
   const all = playQueue.value
@@ -2564,11 +2607,11 @@ function slimQueueForDlna() {
 }
 
 function scheduleDlnaSessionSync() {
-  if (!dlnaCastingUdn.value || applyingServerDlna) return
+  if (!dlnaCastingUdn.value || applyingServerDlna || dlnaKeepServerQueue) return
   if (dlnaSessionSyncTimer) clearTimeout(dlnaSessionSyncTimer)
   dlnaSessionSyncTimer = setTimeout(() => {
     dlnaSessionSyncTimer = 0
-    if (!dlnaCastingUdn.value) return
+    if (!dlnaCastingUdn.value || dlnaKeepServerQueue) return
     const snap = slimQueueForDlna()
     api.dlna.session({
       udn: dlnaCastingUdn.value,
@@ -2579,15 +2622,23 @@ function scheduleDlnaSessionSync() {
   }, 500)
 }
 
-function applyServerNowPlaying(data) {
+function applyServerNowPlaying(data, { forceFollow = false } = {}) {
   if (!data?.active && !data?.item && !Number.isFinite(Number(data?.index))) return
+  const udn = String(data.udn || dlnaCastingUdn.value || '')
+  syncDlnaServerCastFromSession({ ...data, udn, active: true })
+  // 仅本机正处于跟投（或强制恢复）时才同步本地播放器；否则只更新观察态，不劫持试听
+  if (!forceFollow && !dlnaCastingUdn.value) {
+    return
+  }
   applyingServerDlna = true
   try {
-    const udn = String(data.udn || dlnaCastingUdn.value || '')
     if (udn && dlnaCastingUdn.value !== udn) {
       dlnaCastingUdn.value = udn
       pauseLocalPlayback()
       isPaused.value = Boolean(data.paused)
+    }
+    if (!dlnaCastingDeviceName.value) {
+      rememberDlnaDeviceName(dlnaServerCast.value?.deviceName || loadRememberedDlnaDeviceName() || '投屏设备')
     }
     dlnaServerOwned = true
     const incomingKey = data.key
@@ -2627,17 +2678,75 @@ function applyServerNowPlaying(data) {
   }
 }
 
-function applyServerQueueEnded() {
-  // 播客/小米开播后的误报 STOPPED 会推 queue-ended；忽略过早结束，避免进度钟被掐死
-  if (dlnaCastingUdn.value && Date.now() < dlnaIgnoreStopUntil) {
+function applyServerQueueEnded(data = {}) {
+  const endedUdn = String(data?.endedUdn || data?.udn || '').trim()
+  const fromPayload = Array.isArray(data?.udns)
+    ? data.udns.map((u) => String(u || '').trim()).filter(Boolean)
+    : []
+  const prev = dlnaServerCast.value || {}
+  const prevUdns = Array.isArray(prev.udns) ? prev.udns.filter(Boolean) : (prev.udn ? [prev.udn] : [])
+  const remaining = fromPayload.length
+    ? fromPayload
+    : (endedUdn ? prevUdns.filter((u) => u !== endedUdn) : [])
+
+  // 多路投屏：一台结束时若还有其它设备，保留剩余会话
+  if (remaining.length || data?.active) {
+    if (endedUdn && dlnaCastingUdn.value === endedUdn) releaseDlnaLocalControl()
+    if (data?.active && data.udn && data.udn !== endedUdn) {
+      syncDlnaServerCastFromSession({ ...data, udns: remaining.length ? remaining : data.udns })
+      return
+    }
+    api.dlna.getSession({ queue: true }).then((s) => {
+      if (s?.active || (Array.isArray(s?.udns) && s.udns.length)) syncDlnaServerCastFromSession(s)
+      else if (remaining.length) {
+        setDlnaServerCast({
+          active: true,
+          udn: remaining[0],
+          udns: remaining,
+          deviceName: prev.deviceName,
+          item: prev.udn === endedUdn ? null : prev.item,
+          paused: prev.paused,
+          queue: prev.udn === endedUdn ? [] : prev.queue,
+          index: prev.index,
+          playMode: prev.playMode,
+        })
+      } else {
+        setDlnaServerCast({ active: false })
+      }
+    }).catch(() => {
+      if (remaining.length) {
+        setDlnaServerCast({
+          active: true,
+          udn: remaining[0],
+          udns: remaining,
+          deviceName: prev.deviceName,
+          item: prev.item,
+          paused: prev.paused,
+          queue: prev.queue,
+          index: prev.index,
+          playMode: prev.playMode,
+        })
+      } else {
+        setDlnaServerCast({ active: false })
+      }
+    })
     return
   }
-  if (dlnaCastingUdn.value && dlnaWallClockOnly) {
+
+  // 观察端：清掉服务端投屏提示，本机试听不受影响
+  if (!dlnaCastingUdn.value) {
+    setDlnaServerCast({ active: false })
+    return
+  }
+  // 播客/小米开播后的误报 STOPPED 会推 queue-ended；忽略过早结束，避免进度钟被掐死
+  if (Date.now() < dlnaIgnoreStopUntil) {
+    return
+  }
+  if (dlnaWallClockOnly) {
     const dur = dlnaTrackDuration()
     const elapsed = dlnaClockFrozen
       ? dlnaClockFrozenElapsed
       : Math.max(0, (Date.now() - dlnaClockStartedAt) / 1000)
-    // 墙钟未接近曲终前，一律当作误报
     if (dur > 30 && elapsed < dur * 0.85) return
     if (dur <= 30 && elapsed < 90) return
   }
@@ -2645,13 +2754,17 @@ function applyServerQueueEnded() {
   try {
     dlnaServerOwned = false
     dlnaCastingUdn.value = ''
+    rememberDlnaDeviceName('')
+    clearDlnaController()
+    setDlnaServerCast({ active: false })
     dlnaWallClockOnly = false
+    dlnaKeepServerQueue = false
     stopDlnaStatusPoll()
     try {
       if (audio) {
         audio.muted = false
-        const prev = Number(audio.dataset?.lemonVol)
-        if (Number.isFinite(prev) && prev >= 0) audio.volume = Math.min(1, prev)
+        const prevVol = Number(audio.dataset?.lemonVol)
+        if (Number.isFinite(prevVol) && prevVol >= 0) audio.volume = Math.min(1, prevVol)
         delete audio.dataset.lemonVol
       }
     } catch {}
@@ -2754,6 +2867,18 @@ async function pollDlnaStatus() {
   try {
     const st = await api.dlna.status(udn)
     if (dlnaCastingUdn.value !== udn) return
+    // 服务端会话丢失（热重启/进程回收）：改由本机墙钟/STOPPED 切下一首并重新投送
+    if (dlnaServerOwned && st && st.session && st.session.active === false) {
+      dlnaServerOwned = false
+    } else if (dlnaServerOwned && st && !st.session) {
+      // 兼容旧返回：无 session 字段时再探一次
+      try {
+        const s = await api.dlna.getSession()
+        if (!s?.active) dlnaServerOwned = false
+      } catch {
+        dlnaServerOwned = false
+      }
+    }
     if (st?.wallClockOnly || st?.xiaomi) dlnaWallClockOnly = true
     const state = String(st?.state || '').toUpperCase()
     const rel = Number(st?.relTime) || 0
@@ -2772,11 +2897,20 @@ async function pollDlnaStatus() {
     if (relPlausible) dlnaSeenPlaying = true
     if (state === 'PLAYING' || state === 'TRANSITIONING') dlnaSeenPlaying = true
 
-    // 小米墙钟模式：忽略设备 PAUSED/STOPPED，避免进度条冻在 00:00
+    // 小米墙钟模式：忽略设备误报 PAUSED；曲终 STOPPED 且服务端未接管时由本机切歌
     if (dlnaWallClockOnly) {
       if (isPaused.value) isPaused.value = false
       if (dlnaClockFrozen) resumeDlnaProgressClock()
       try { if (audio && !audio.paused) audio.pause() } catch {}
+      if (Date.now() < dlnaIgnoreStopUntil) return
+      if (!dlnaServerOwned && dlnaSeenPlaying && (state === 'STOPPED' || state === 'NO_MEDIA_PRESENT')) {
+        const elapsed = dlnaClockFrozen
+          ? dlnaClockFrozenElapsed
+          : Math.max(0, (Date.now() - dlnaClockStartedAt) / 1000)
+        if (dur > 5 ? elapsed >= Math.max(8, dur * 0.85) : elapsed >= 25) {
+          fireDlnaTrackEnded()
+        }
+      }
       return
     }
 
@@ -2816,9 +2950,231 @@ async function pollDlnaStatus() {
   }
 }
 
-export function setDlnaCasting(udn) {
+function rememberDlnaDeviceName(name = '') {
+  const n = String(name || '').trim()
+  dlnaCastingDeviceName.value = n
+  try {
+    if (n) localStorage.setItem(DLNA_DEVICE_NAME_KEY, n)
+    else localStorage.removeItem(DLNA_DEVICE_NAME_KEY)
+  } catch {}
+}
+
+function loadRememberedDlnaDeviceName() {
+  try {
+    return String(localStorage.getItem(DLNA_DEVICE_NAME_KEY) || '').trim()
+  } catch {
+    return ''
+  }
+}
+
+function markDlnaController(udn = '') {
+  try {
+    sessionStorage.setItem(DLNA_CONTROLLER_KEY, String(udn || '1'))
+  } catch {}
+}
+
+function clearDlnaController() {
+  try {
+    sessionStorage.removeItem(DLNA_CONTROLLER_KEY)
+  } catch {}
+}
+
+function isDlnaController(udn = '') {
+  try {
+    const v = String(sessionStorage.getItem(DLNA_CONTROLLER_KEY) || '')
+    if (!v) return false
+    if (!udn) return true
+    return v === String(udn) || v === '1'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 投屏成功后解除本机跟投：电视由服务端会话继续播，本机可自由试听，不再劫持播放键。
+ * 保留 dlnaServerCast 观察态（停止投屏 / 当前列表仍可用）。
+ */
+function releaseDlnaLocalControl() {
+  dlnaCastingUdn.value = ''
+  clearDlnaController()
+  stopDlnaProgressClock()
+  stopDlnaStatusPoll()
+  dlnaWallClockOnly = false
+  try {
+    if (audio) {
+      audio.muted = false
+      const prev = Number(audio.dataset?.lemonVol)
+      if (Number.isFinite(prev) && prev >= 0) audio.volume = Math.min(1, prev)
+      delete audio.dataset.lemonVol
+    }
+  } catch {}
+}
+
+function slimCastSessionEntry(raw = {}) {
+  const udn = String(raw.udn || '').trim()
+  if (!udn) return null
+  return {
+    udn,
+    item: raw.item || null,
+    paused: Boolean(raw.paused),
+    queue: Array.isArray(raw.queue) ? raw.queue : undefined,
+    index: Number.isFinite(Number(raw.index)) ? Number(raw.index) : 0,
+    playMode: raw.playMode || '',
+    queueLength: Number(raw.queueLength) || (Array.isArray(raw.queue) ? raw.queue.length : 0),
+  }
+}
+
+function mergeCastSessions(prevSessions = [], incoming = [], fallback = null) {
+  const map = new Map()
+  for (const s of prevSessions) {
+    const e = slimCastSessionEntry(s)
+    if (e) map.set(e.udn, e)
+  }
+  for (const s of incoming) {
+    const e = slimCastSessionEntry(s)
+    if (!e) continue
+    const prev = map.get(e.udn) || {}
+    map.set(e.udn, {
+      ...prev,
+      ...e,
+      item: e.item || prev.item || null,
+      queue: Array.isArray(e.queue) ? e.queue : prev.queue,
+      playMode: e.playMode || prev.playMode || '',
+    })
+  }
+  if (fallback?.udn) {
+    const e = slimCastSessionEntry(fallback)
+    if (e) {
+      const prev = map.get(e.udn) || {}
+      map.set(e.udn, {
+        ...prev,
+        ...e,
+        item: e.item || prev.item || null,
+        queue: Array.isArray(e.queue) ? e.queue : prev.queue,
+        playMode: e.playMode || prev.playMode || '',
+      })
+    }
+  }
+  return [...map.values()]
+}
+
+function setDlnaServerCast(partial = {}) {
+  const prev = dlnaServerCast.value || {}
+  let udns = Array.isArray(partial.udns)
+    ? partial.udns.map((u) => String(u || '').trim()).filter(Boolean)
+    : (partial.active ? (Array.isArray(prev.udns) ? [...prev.udns] : []) : [])
+  const udn = String(partial.udn || (partial.active ? prev.udn : '') || '')
+  if (partial.active && udn && !udns.includes(udn)) udns.push(udn)
+  if (!partial.active) udns = []
+
+  let sessions = Array.isArray(partial.sessions)
+    ? mergeCastSessions([], partial.sessions)
+    : (partial.active ? mergeCastSessions(prev.sessions || [], []) : [])
+  if (partial.active && (partial.item != null || udn)) {
+    sessions = mergeCastSessions(sessions, [], {
+      udn: udn || sessions[0]?.udn || '',
+      item: partial.item != null ? partial.item : undefined,
+      paused: partial.paused,
+      queue: Array.isArray(partial.queue) ? partial.queue : undefined,
+      index: partial.index,
+      playMode: partial.playMode,
+    })
+  }
+  // 按 udns 过滤，去掉已停止设备
+  if (udns.length) {
+    sessions = sessions.filter((s) => udns.includes(s.udn))
+    for (const id of udns) {
+      if (!sessions.some((s) => s.udn === id)) {
+        sessions.push({ udn: id, item: null, paused: false, queue: [], index: 0, playMode: '', queueLength: 0 })
+      }
+    }
+  } else {
+    sessions = []
+  }
+
+  const primary = sessions.find((s) => s.udn === udn) || sessions[0] || null
+  const next = {
+    active: Boolean(partial.active) || udns.length > 0,
+    udn: udn || primary?.udn || '',
+    udns,
+    sessions,
+    deviceName: String(partial.deviceName || prev.deviceName || '').trim(),
+    item: partial.item != null
+      ? partial.item
+      : (primary?.item || (partial.active ? prev.item : null)),
+    paused: Boolean(partial.paused ?? primary?.paused),
+    queue: Array.isArray(partial.queue)
+      ? partial.queue
+      : (Array.isArray(primary?.queue) ? primary.queue : (partial.active ? (prev.queue || []) : [])),
+    index: Number.isFinite(Number(partial.index))
+      ? Number(partial.index)
+      : (primary ? (Number(primary.index) || 0) : (partial.active ? (Number(prev.index) || 0) : 0)),
+    playMode: partial.playMode != null
+      ? String(partial.playMode || '')
+      : (primary?.playMode || (partial.active ? String(prev.playMode || '') : '')),
+  }
+  if (!next.active) {
+    next.udn = ''
+    next.udns = []
+    next.sessions = []
+    next.item = null
+    next.paused = false
+    next.queue = []
+    next.index = 0
+    next.playMode = ''
+  }
+  dlnaServerCast.value = next
+}
+
+function syncDlnaServerCastFromSession(data) {
+  const incomingSessions = Array.isArray(data?.sessions) ? data.sessions : []
+  const fromPayload = Array.isArray(data?.udns)
+    ? data.udns.map((u) => String(u || '').trim()).filter(Boolean)
+    : incomingSessions.map((s) => String(s?.udn || '').trim()).filter(Boolean)
+  const prevUdns = Array.isArray(dlnaServerCast.value?.udns)
+    ? dlnaServerCast.value.udns.filter(Boolean)
+    : (dlnaServerCast.value?.udn ? [dlnaServerCast.value.udn] : [])
+  // 单路 WS 若未带 udns，合并进已有并行列表，避免冲掉其它设备
+  const udns = fromPayload.length
+    ? fromPayload
+    : (data?.udn ? [...new Set([...prevUdns, String(data.udn)])] : prevUdns)
+  if ((!data?.active || !data.udn) && !udns.length) {
+    setDlnaServerCast({ active: false })
+    return
+  }
+  const remembered = loadRememberedDlnaDeviceName()
+  const patch = {
+    active: true,
+    udn: data.udn || udns[0] || '',
+    udns,
+    sessions: mergeCastSessions(
+      dlnaServerCast.value?.sessions || [],
+      incomingSessions,
+      data?.udn ? data : null,
+    ),
+    deviceName: remembered || dlnaCastingDeviceName.value || dlnaServerCast.value?.deviceName || '投屏设备',
+    paused: Boolean(data.paused),
+  }
+  // 有曲目才更新；避免空 item 把投屏窗口刷成本机试听/空
+  if (data.item) patch.item = data.item
+  if (Array.isArray(data.queue)) patch.queue = data.queue
+  if (Number.isFinite(Number(data.index))) patch.index = Number(data.index)
+  if (data.playMode != null) patch.playMode = data.playMode
+  setDlnaServerCast(patch)
+}
+
+export function setDlnaCasting(udn, opts = {}) {
   dlnaCastingUdn.value = String(udn || '')
+  if (opts.deviceName) rememberDlnaDeviceName(opts.deviceName)
   if (dlnaCastingUdn.value) {
+    markDlnaController(dlnaCastingUdn.value)
+    setDlnaServerCast({
+      active: true,
+      udn: dlnaCastingUdn.value,
+      deviceName: dlnaCastingDeviceName.value,
+      item: currentPlaying.value,
+      paused: false,
+    })
     pauseLocalPlayback()
     isPaused.value = false
     ensureCastDuration(currentPlaying.value)
@@ -2828,15 +3184,22 @@ export function setDlnaCasting(udn) {
     ensureDlnaStatusPoll()
   } else {
     dlnaServerOwned = false
+    rememberDlnaDeviceName('')
+    clearDlnaController()
     stopDlnaStatusPoll()
   }
 }
 
 export async function stopDlnaCast() {
-  const udn = dlnaCastingUdn.value
+  const hadActivity = hasDlnaCastActivity.value
+  const wasController = Boolean(dlnaCastingUdn.value)
   dlnaCastingUdn.value = ''
+  rememberDlnaDeviceName('')
+  clearDlnaController()
+  setDlnaServerCast({ active: false })
   dlnaServerOwned = false
   dlnaWallClockOnly = false
+  dlnaKeepServerQueue = false
   stopDlnaStatusPoll()
   try {
     if (audio) {
@@ -2846,8 +3209,67 @@ export async function stopDlnaCast() {
       delete audio.dataset.lemonVol
     }
   } catch {}
-  if (!udn) return
-  try { await api.dlna.stop(udn) } catch {}
+  // 观察端停止投屏：不强制暂停本机试听
+  if (wasController) {
+    isPaused.value = true
+    saveQueueState()
+  }
+  if (!hadActivity) return
+  // 不带 udn：停掉该用户全部并行投屏设备
+  try { await api.dlna.stop() } catch {}
+}
+
+/** 只停止某一台投屏设备，其它并行设备继续 */
+export async function stopDlnaCastOnDevice(udn) {
+  const id = String(udn || '').trim()
+  if (!id) return
+  if (dlnaCastingUdn.value === id) releaseDlnaLocalControl()
+  let result = null
+  try {
+    result = await api.dlna.stop(id)
+  } catch (e) {
+    // 本地仍先摘掉该设备状态，避免 UI 卡在投屏中
+    const prev = dlnaServerCast.value || {}
+    const rest = (Array.isArray(prev.udns) ? prev.udns : (prev.udn ? [prev.udn] : []))
+      .filter((u) => u && u !== id)
+    if (!rest.length) setDlnaServerCast({ active: false })
+    else {
+      setDlnaServerCast({
+        active: true,
+        udn: rest[0],
+        udns: rest,
+        deviceName: prev.deviceName,
+        item: prev.udn === id ? null : prev.item,
+        paused: prev.paused,
+        queue: prev.udn === id ? [] : prev.queue,
+        index: prev.index,
+        playMode: prev.playMode,
+      })
+    }
+    throw e
+  }
+  if (result?.active && (result.udn || (Array.isArray(result.udns) && result.udns.length))) {
+    syncDlnaServerCastFromSession(result)
+  } else {
+    const prev = dlnaServerCast.value || {}
+    const rest = (Array.isArray(result?.udns) ? result.udns : (Array.isArray(prev.udns) ? prev.udns : []))
+      .map((u) => String(u || '').trim())
+      .filter((u) => u && u !== id)
+    if (!rest.length) setDlnaServerCast({ active: false })
+    else {
+      setDlnaServerCast({
+        active: true,
+        udn: result?.udn || rest[0],
+        udns: rest,
+        deviceName: prev.deviceName,
+        item: result?.item || (prev.udn === id ? null : prev.item),
+        paused: Boolean(result?.paused),
+        queue: Array.isArray(result?.queue) ? result.queue : (prev.udn === id ? [] : prev.queue),
+        index: Number.isFinite(Number(result?.index)) ? Number(result.index) : prev.index,
+        playMode: result?.playMode || prev.playMode,
+      })
+    }
+  }
 }
 
 function looksLikeXiaomiCastTarget(udn = '', opts = {}) {
@@ -2856,15 +3278,141 @@ function looksLikeXiaomiCastTarget(udn = '', opts = {}) {
 }
 
 /**
+ * 把当前投屏会话（列表+进度曲）镜像到另一台 DLNA 设备。
+ * @param {string} udn
+ * @param {{ deviceName?: string, host?: string, name?: string }} [opts]
+ */
+export async function pushCastSessionToDlna(udn, opts = {}) {
+  const target = String(udn || '').trim()
+  if (!target) return
+  const s = await api.dlna.getSession({ queue: true })
+  if (!s?.active || !Array.isArray(s.queue) || !s.queue.length) {
+    throw new Error('当前没有可投送的投屏列表')
+  }
+  const idx = Math.max(0, Math.min(Number(s.index) || 0, s.queue.length - 1))
+  const entry = s.queue[idx] || s.queue[0]
+  const t = cleanTrackItem({
+    ...(entry?.item || s.item || {}),
+    source: entry?.source || s.source || entry?.item?.source || '',
+  })
+  if (!t?.name) throw new Error('投屏列表曲目无效')
+
+  dlnaKeepServerQueue = true
+  dlnaCastingUdn.value = target
+  if (opts.deviceName || opts.name) rememberDlnaDeviceName(opts.deviceName || opts.name)
+  markDlnaController(target)
+  setDlnaServerCast({
+    active: true,
+    udn: target,
+    deviceName: dlnaCastingDeviceName.value || opts.deviceName || opts.name || '投屏设备',
+    item: t,
+    paused: false,
+    queue: s.queue,
+    index: idx,
+    playMode: s.playMode || '',
+  })
+
+  const episodeIdEarly = t.podcastEpisodeId || (t.source === 'podcast' ? t.id : '')
+  dlnaIgnoreStopUntil = Date.now() + (episodeIdEarly ? 25000 : 8000)
+  dlnaSeenPlaying = false
+  dlnaEndedOnce = false
+  dlnaWallClockOnly = Boolean(episodeIdEarly) || looksLikeXiaomiCastTarget(target, opts)
+
+  const source = t.podcastEpisodeId || t.source === 'podcast'
+    ? 'podcast'
+    : (t.source || s.source || '')
+  const quality = s.quality || currentPlayQuality.value || getPlayQuality() || '128k'
+  const localPath = getTrackFilePath(t) || t.localPath || ''
+  const rawId = String(t.id || t.trackId || '')
+  const trackId = localPath && /^[0-9a-f-]{36}$/i.test(rawId) ? rawId : ''
+  const episodeId = episodeIdEarly
+  const pic = String(t.picUrl || t.img || '').trim()
+
+  currentPlaying.value = t
+  setCoverUrl(pic && !pic.startsWith('blob:') ? pic : '')
+  pauseLocalPlayback()
+  isPaused.value = false
+  ensureCastDuration(t)
+  applyDurationFallback(t, { force: true })
+  startDlnaProgressClock(0)
+  ensureDlnaStatusPoll()
+
+  const playBody = {
+    udn: target,
+    ...buildPlayPayload(t, source, quality),
+    trackId: trackId || undefined,
+    localPath: localPath || undefined,
+    podcastEpisodeId: episodeId || undefined,
+    name: t.name,
+    singer: t.singer,
+    album: t.album || t.albumName,
+    duration: resolveTrackDurationSec(t) || undefined,
+    interval: t.interval || resolveTrackDurationSec(t) || undefined,
+    picUrl: pic && !pic.startsWith('blob:') ? pic : undefined,
+    playMode: s.playMode || playMode.value,
+    quality,
+    queue: s.queue,
+    index: idx,
+  }
+  const res = await api.dlna.play(playBody)
+  dlnaServerOwned = res?.serverOwned !== false
+  if (res?.xiaomi || res?.wallClockOnly || episodeId) dlnaWallClockOnly = true
+  pauseLocalPlayback()
+  const castDur = Number(res?.duration) || 0
+  ensureCastDuration(t, castDur)
+  if (castDur > 1) {
+    duration.value = castDur
+    if (currentPlaying.value) {
+      currentPlaying.value = {
+        ...currentPlaying.value,
+        duration: castDur,
+        interval: currentPlaying.value.interval || castDur,
+      }
+    }
+  }
+  if (episodeId) flushPodcastProgress({ force: true, reset: true })
+  // 投屏交给服务端后解除本机跟投，本地可继续试听
+  const sessionUdns = Array.isArray(res?.session?.udns) ? res.session.udns : []
+  setDlnaServerCast({
+    active: true,
+    udn: target,
+    udns: sessionUdns.length ? sessionUdns : [target],
+    deviceName: dlnaCastingDeviceName.value || opts.deviceName || opts.name || '投屏设备',
+    item: t,
+    paused: false,
+    queue: s.queue,
+    index: idx,
+    playMode: s.playMode || '',
+  })
+  releaseDlnaLocalControl()
+  isPaused.value = true
+  saveQueueState()
+  updateMediaSession()
+}
+
+/**
  * 把当前曲目投到 DLNA，并带上播放队列；服务端按 playMode 连播下一首。
  * @param {string} [udn]
- * @param {{ streamRel?: string, picUrl?: string, deviceName?: string, host?: string, name?: string }} [opts]
+ * @param {{ streamRel?: string, picUrl?: string, deviceName?: string, host?: string, name?: string, queueMode?: 'replace'|'insert-resume' }} [opts]
+ * queueMode: replace=用本机列表覆盖；insert-resume=先播当前曲再接原先投屏列表
  */
 export async function pushPlayingToDlna(udn = dlnaCastingUdn.value, opts = {}) {
   const t = currentPlaying.value
   const target = String(udn || dlnaCastingUdn.value || '').trim()
   if (!t || !target) return
+  const queueMode = opts.queueMode === 'insert-resume' ? 'insert-resume' : 'replace'
+  const resumePreviousQueue = queueMode === 'insert-resume'
+  dlnaKeepServerQueue = resumePreviousQueue
   dlnaCastingUdn.value = target
+  if (opts.deviceName || opts.name) rememberDlnaDeviceName(opts.deviceName || opts.name)
+  markDlnaController(target)
+  setDlnaServerCast({
+    active: true,
+    udn: target,
+    deviceName: dlnaCastingDeviceName.value || opts.deviceName || opts.name || '投屏设备',
+    item: t,
+    paused: false,
+  })
   const episodeIdEarly = t.podcastEpisodeId || (t.source === 'podcast' ? t.id : '')
   // 播客实时转码开播慢，忽略误报 STOPPED / queue-ended 的窗口加长
   dlnaIgnoreStopUntil = Date.now() + (episodeIdEarly ? 25000 : 8000)
@@ -2890,7 +3438,7 @@ export async function pushPlayingToDlna(udn = dlnaCastingUdn.value, opts = {}) {
   applyDurationFallback(currentPlaying.value || t, { force: true })
   startDlnaProgressClock(0)
   ensureDlnaStatusPoll()
-  const res = await api.dlna.play({
+  const playBody = {
     udn: target,
     ...buildPlayPayload(t, source, quality),
     trackId: trackId || undefined,
@@ -2903,15 +3451,22 @@ export async function pushPlayingToDlna(udn = dlnaCastingUdn.value, opts = {}) {
     interval: t.interval || resolveTrackDurationSec(t) || undefined,
     picUrl: pic && !pic.startsWith('blob:') ? pic : undefined,
     streamRel: streamRel || undefined,
-    queue: snap.queue,
-    index: snap.index,
     playMode: playMode.value,
     quality,
-  })
+  }
+  if (resumePreviousQueue) {
+    // 服务端用旧会话队列接在当前曲后面；本机列表仅作无旧会话时的兜底
+    playBody.resumePreviousQueue = true
+    playBody.queue = snap.queue
+    playBody.index = snap.index
+  } else {
+    playBody.queue = snap.queue
+    playBody.index = snap.index
+  }
+  const res = await api.dlna.play(playBody)
   dlnaServerOwned = res?.serverOwned !== false
   if (res?.xiaomi || res?.wallClockOnly || episodeId) dlnaWallClockOnly = true
   pauseLocalPlayback()
-  isPaused.value = false
   const castDur = Number(res?.duration) || 0
   ensureCastDuration(t, castDur)
   if (castDur > 1) {
@@ -2924,25 +3479,43 @@ export async function pushPlayingToDlna(udn = dlnaCastingUdn.value, opts = {}) {
       }
     }
   }
-  if (dlnaClockFrozen) resumeDlnaProgressClock()
-  // 投送返回后若进度钟被误停，重新拉起
-  if (!dlnaClockTimer && dlnaCastingUdn.value) {
-    startDlnaProgressClock(Number(currentTime.value) || 0)
+  // 插播时不要用本机列表覆盖服务端会话；整表投送则先同步一次再解除跟投
+  if (!resumePreviousQueue) {
+    try {
+      await api.dlna.session({
+        udn: target,
+        queue: snap.queue,
+        playMode: playMode.value,
+        quality: getPlayQuality(),
+      })
+    } catch {}
   }
-  ensureDlnaStatusPoll()
-  scheduleDlnaSessionSync()
-  // 电视通常从头播：重置进度，但务必带上总时长
   if (episodeId) flushPodcastProgress({ force: true, reset: true })
+  const sessionUdns = Array.isArray(res?.session?.udns) ? res.session.udns : []
+  const mergedUdns = sessionUdns.length
+    ? sessionUdns
+    : [...new Set([...(dlnaServerCast.value?.udns || []), target].filter(Boolean))]
+  setDlnaServerCast({
+    active: true,
+    udn: target,
+    udns: mergedUdns,
+    deviceName: dlnaCastingDeviceName.value || opts.deviceName || opts.name || '投屏设备',
+    item: t,
+    paused: false,
+    queue: resumePreviousQueue ? (dlnaServerCast.value?.queue || snap.queue) : snap.queue,
+    index: resumePreviousQueue ? 0 : snap.index,
+    playMode: playMode.value,
+  })
+  // 投屏交给服务端后解除本机跟投，本地可继续试听
+  releaseDlnaLocalControl()
+  isPaused.value = true
+  saveQueueState()
+  updateMediaSession()
 }
 
 async function handoffToDlnaIfCasting() {
-  if (!dlnaCastingUdn.value || !currentPlaying.value) return
-  pauseLocalPlayback()
-  try {
-    await pushPlayingToDlna()
-  } catch (e) {
-    showPlayerNotice(e?.message || '投屏同步失败', 4000)
-  }
+  // 投屏由服务端会话独立运行；本机换歌/试听不再自动跟投到电视
+  if (dlnaCastingUdn.value) releaseDlnaLocalControl()
 }
 
 function resolveTrackDurationSec(item) {
@@ -3465,25 +4038,30 @@ export function initPlayer() {
     if (!data) return
     applyServerNowPlaying(data)
   })
-  onWS('dlna:queue-ended', () => {
-    applyServerQueueEnded()
+  onWS('dlna:queue-ended', (data) => {
+    applyServerQueueEnded(data || {})
   })
   restoreDlnaSessionFromServer()
 }
 
 async function restoreDlnaSessionFromServer() {
   try {
-    const s = await api.dlna.getSession()
-    if (!s?.active || !s.udn) return
-    applyServerNowPlaying(s)
-    try {
-      const st = await api.dlna.status(s.udn)
-      const rel = Number(st?.relTime) || 0
-      if (rel > 0.5 && rel < 86400) {
-        dlnaClockStartedAt = Date.now() - rel * 1000
-        currentTime.value = rel
-      }
-    } catch {}
+    const s = await api.dlna.getSession({ queue: true })
+    if (!s?.active || !s.udn) {
+      setDlnaServerCast({ active: false })
+      clearDlnaController()
+      dlnaCastingUdn.value = ''
+      return
+    }
+    syncDlnaServerCastFromSession(s)
+    // 一律观察：刷新后也不恢复本机跟投，避免「投屏中本地不能播放」
+    clearDlnaController()
+    dlnaCastingUdn.value = ''
+    stopDlnaProgressClock()
+    stopDlnaStatusPoll()
+    if (!dlnaCastingDeviceName.value) {
+      rememberDlnaDeviceName(loadRememberedDlnaDeviceName() || s.deviceName || '投屏设备')
+    }
   } catch {}
 }
 
@@ -4710,22 +5288,8 @@ export async function playTrackAt(index, { fromHistory = false, resumeTime = 0, 
   currentPlayQuality.value = isLocal
     ? resolveLocalPlayQualityLabel(enrichedItem || item)
     : String(getPlayQuality() || '')
-  if (dlnaCastingUdn.value) {
-    loadingPlay.value = null
-    endPlaybackBuffer()
-    isPaused.value = false
-    pauseLocalPlayback()
-    applyDurationFallback(enrichedItem)
-    try {
-      await pushPlayingToDlna()
-    } catch (e) {
-      showPlayerNotice(e?.message || '投屏同步失败', 4000)
-      throw e
-    }
-    saveQueueState()
-    updateMediaSession()
-    return
-  }
+  // 曾处于跟投态时先解除，本机按正常试听播，不把换歌推到电视
+  if (dlnaCastingUdn.value) releaseDlnaLocalControl()
   const preferredQuality = getPlayQuality()
   // 在线：试听音质优先；本地文件不走音质档
   const qualityLadder = isLocal ? [preferredQuality] : buildPlayQualityLadder(preferredQuality)
@@ -5333,14 +5897,9 @@ export async function playPrev() {
 export async function togglePause() {
   if (!currentPlaying.value) return
   unlockAudioFromGesture()
+  // 跟投态点播放/暂停：只解除跟投并操作本机，不停止电视投屏
   if (dlnaCastingUdn.value) {
-    await stopDlnaCast()
-    try { audio?.pause() } catch {}
-    endPlaybackBuffer()
-    isPaused.value = true
-    syncMediaSessionPlaybackState()
-    saveQueueState()
-    return
+    releaseDlnaLocalControl()
   }
 
   // 缓冲中再点：已有媒体则按「暂停」处理；尚未就绪才取消整次加载

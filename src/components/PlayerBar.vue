@@ -3,7 +3,7 @@
     v-show="!showFullscreenPlayer"
     class="player-bar"
     ref="playerBarRef"
-    :class="{ compact: isCompact, casting: !!dlnaCastingUdn }"
+    :class="{ compact: isCompact, casting: !!dlnaCastingUdn || !!hasDlnaCastActivity }"
   >
     <div v-if="visualizerEnabled" class="bar-spectrum">
       <SpectrumVisualizer mode="bar" :active="visualizerEnabled && !!currentPlaying && !showFullscreenPlayer" />
@@ -75,7 +75,11 @@
         <span class="player-lyric" :class="{ empty: currentPlaying && !currentLyricText && !playerError && !playerNotice, error: !!playerError, notice: !playerError && !!playerNotice }">
           {{ playerError || playerNotice || (currentPlaying ? (currentLyricText || '暂无歌词') : '未知艺术家') }}
         </span>
-        <span v-if="currentPlaying" class="player-time-mobile">{{ fmtTime(progressDisplayTime) }} / {{ fmtTime(displayDuration) }}</span>
+        <span v-if="currentPlaying" class="player-time-mobile">{{
+          dlnaCastingUdn
+            ? `投屏中 · ${dlnaCastingDeviceName || '设备'}`
+            : `${fmtTime(progressDisplayTime)} / ${fmtTime(displayDuration)}`
+        }}</span>
       </div>
     </div>
 
@@ -117,20 +121,28 @@
     </div>
 
     <div class="bar-right">
-      <div class="player-progress" v-if="currentPlaying">
-        <input
-          type="range"
-          min="0"
-          step="any"
-          :max="Math.max(1, Number(displayDuration) || 1)"
-          :value="Number(progressDisplayTime) || 0"
-          class="progress-slider"
-          @input="onSeekInput"
-          @change="onSeekCommit"
-          @pointerup="onSeekCommit"
-          @touchend.passive="onSeekCommit"
-        />
-        <span class="time-display">{{ fmtTime(progressDisplayTime) }} / {{ fmtTime(displayDuration) }}</span>
+      <div class="player-progress" v-if="currentPlaying" :class="{ casting: !!dlnaCastingUdn }">
+        <template v-if="dlnaCastingUdn">
+          <div class="cast-progress-bar" aria-hidden="true">
+            <i class="cast-progress-pulse" />
+          </div>
+          <span class="time-display cast-time">投屏中 · {{ dlnaCastingDeviceName || '设备' }}</span>
+        </template>
+        <template v-else>
+          <input
+            type="range"
+            min="0"
+            step="any"
+            :max="Math.max(1, Number(displayDuration) || 1)"
+            :value="Number(progressDisplayTime) || 0"
+            class="progress-slider"
+            @input="onSeekInput"
+            @change="onSeekCommit"
+            @pointerup="onSeekCommit"
+            @touchend.passive="onSeekCommit"
+          />
+          <span class="time-display">{{ fmtTime(progressDisplayTime) }} / {{ fmtTime(displayDuration) }}</span>
+        </template>
       </div>
       <button
         v-if="currentPlaying"
@@ -197,11 +209,12 @@
         ref="dlnaBtnRef"
         class="ctrl-btn ctrl-cast desktop-extra"
         type="button"
-        :class="{ active: showDlnaCast }"
-        title="投屏到 DLNA"
+        :class="{ active: showDlnaCast, casting: !!hasDlnaCastActivity }"
+        :title="castButtonTitle"
         @click="onToggleDlnaCast"
       >
         <CastIcon :size="16" />
+        <span v-if="hasDlnaCastActivity" class="cast-live-dot" aria-hidden="true" />
       </button>
       <button
         v-if="currentPlaying"
@@ -343,7 +356,7 @@
             @click="onMoreOpenDlna"
           >
             <CastIcon :size="16" />
-            <span>投屏到 DLNA</span>
+            <span>{{ castButtonTitle }}</span>
           </button>
           <button
             type="button"
@@ -562,7 +575,7 @@
 <script setup>
 import {
   currentPlaying, isPaused, isBuffering, currentTime, displayDuration, volume, isMuted,
-  dlnaCastingUdn,
+  dlnaCastingUdn, dlnaCastingDeviceName, dlnaServerCast, hasDlnaCastActivity,
   coverUrl, coverStyle, currentLyricText, visualizerEnabled, showFullscreenPlayer,
   playQueue, currentQueueIndex, playMode, playModeLabel, showQueuePanel, playerError, playerNotice,
   queueSource, queuePanelTitle,
@@ -624,6 +637,13 @@ let seekCommitLock = false
 const progressDisplayTime = computed(() => (
   scrubbing.value ? scrubTime.value : currentTime.value
 ))
+const castButtonTitle = computed(() => {
+  if (dlnaCastingUdn.value) {
+    return `投屏中 · ${dlnaCastingDeviceName.value || '设备'}`
+  }
+  if (hasDlnaCastActivity.value) return '服务器投送中'
+  return '投屏到 DLNA'
+})
 const {
   menuStyle: downloadMenuStyle,
   positionMenu: positionDownloadMenu,
@@ -1375,6 +1395,7 @@ async function onQueuePlayClick(index) {
   color: var(--text-muted);
 }
 .ctrl-cast {
+  position: relative;
   width: 34px;
   height: 34px;
   padding: 0;
@@ -1392,6 +1413,24 @@ async function onQueuePlayClick(index) {
   color: var(--accent);
   border-color: var(--accent);
   background: var(--accent-muted);
+}
+.ctrl-cast.casting {
+  color: var(--accent);
+}
+.cast-live-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-elevated, #111);
+  animation: cast-pulse 1.1s ease-in-out infinite;
+}
+@keyframes cast-pulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1); }
 }
 .ctrl-playlist {
   width: 34px;
@@ -1598,6 +1637,31 @@ async function onQueuePlayClick(index) {
   gap: 10px;
   min-width: 0;
   max-width: 360px;
+}
+.player-progress.casting { gap: 12px; }
+.cast-progress-bar {
+  position: relative;
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+.cast-progress-pulse {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 38%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, var(--accent, var(--lemon)), transparent);
+  animation: cast-progress-slide 1.8s ease-in-out infinite;
+}
+@keyframes cast-progress-slide {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(320%); }
+}
+.time-display.cast-time {
+  color: var(--accent, var(--lemon));
+  white-space: nowrap;
 }
 .progress-slider {
   flex: 1;

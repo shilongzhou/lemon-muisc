@@ -419,10 +419,16 @@ export const api = {
     play: (body) => request('/dlna/play', { method: 'POST', body, timeout: 60000, retries: 1 }),
     pause: () => request('/dlna/pause', { method: 'POST' }),
     resume: () => request('/dlna/resume', { method: 'POST' }),
-    stop: (udn) => request('/dlna/stop', { method: 'POST', body: { udn } }),
+    stop: (udn) => request('/dlna/stop', { method: 'POST', body: udn ? { udn } : {} }),
     status: (udn) => request(`/dlna/status?udn=${encodeURIComponent(udn)}`, { timeout: 8000 }),
     session: (body) => request('/dlna/session', { method: 'POST', body, timeout: 20000 }),
-    getSession: () => request('/dlna/session', { timeout: 8000 }),
+    getSession: (opts = {}) => {
+      const q = new URLSearchParams()
+      if (opts.queue) q.set('queue', '1')
+      if (opts.udn) q.set('udn', String(opts.udn))
+      const qs = q.toString()
+      return request(`/dlna/session${qs ? `?${qs}` : ''}`, { timeout: 8000 })
+    },
   },
   play: {
     getUrl: (payload, options = {}) => {

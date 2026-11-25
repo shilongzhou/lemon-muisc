@@ -38,7 +38,9 @@ dlnaRouter.get('/devices', async (req, res) => {
 })
 
 dlnaRouter.get('/session', (req, res) => {
-  res.json({ ok: true, ...getCastSession(req.user.id) })
+  const includeQueue = String(req.query.queue || '') === '1'
+  const udn = String(req.query.udn || '').trim()
+  res.json({ ok: true, ...getCastSession(req.user.id, { includeQueue, udn }) })
 })
 
 dlnaRouter.post('/session', (req, res) => {
@@ -48,7 +50,7 @@ dlnaRouter.post('/session', (req, res) => {
     playMode: req.body?.playMode,
     quality: req.body?.quality,
   })
-  if (!updated) return res.status(404).json({ error: '当前没有投屏会话' })
+  if (!updated?.active) return res.status(404).json({ error: '当前没有投屏会话' })
   res.json({ ok: true, ...updated })
 })
 
@@ -56,15 +58,24 @@ dlnaRouter.post('/play', async (req, res) => {
   try {
     const udn = String(req.body?.udn || '').trim()
     if (!udn) return res.status(400).json({ error: '请选择设备' })
+    const qLen = Array.isArray(req.body?.queue) ? req.body.queue.length : 0
+    console.log(
+      `[dlna-cast] /play 请求 udn=${udn} bodyQueue=${qLen} index=${req.body?.index} mode=${req.body?.playMode || ''} name=${req.body?.name || ''}`,
+    )
     const result = await playTrackOnDlnaDevice(req, udn)
+    const resumePreviousQueue = Boolean(req.body?.resumePreviousQueue)
     const session = attachCastSession(req, {
       udn,
       queue: req.body?.queue,
       index: req.body?.index,
       playMode: req.body?.playMode,
       quality: req.body?.quality,
+      resumePreviousQueue,
     })
-    markCastPlayed(req.user.id, result.duration)
+    markCastPlayed(req.user.id, result.duration, udn)
+    console.log(
+      `[dlna-cast] /play 成功 duration=${result.duration || 0} xiaomi=${!!result.xiaomi} sessionQueue=${session?.queueLength ?? session?.active} parallel=${session?.udns?.length || 0}`,
+    )
     res.json({ ok: true, ...result, serverOwned: true, session })
   } catch (e) {
     const status = Number(e.status) || 400
@@ -84,8 +95,8 @@ dlnaRouter.get('/status', async (req, res) => {
     const udn = String(req.query.udn || '').trim()
     if (!udn) return res.status(400).json({ error: '缺少设备' })
     const result = await dlnaGetStatus(udn)
-    const session = getCastSession(req.user.id)
-    res.json({ ok: true, ...result, session: session.active ? session : undefined })
+    const session = getCastSession(req.user.id, { udn })
+    res.json({ ok: true, ...result, session })
   } catch (e) {
     res.status(400).json({ error: e.message || '查询投屏状态失败' })
   }
@@ -93,8 +104,9 @@ dlnaRouter.get('/status', async (req, res) => {
 
 dlnaRouter.post('/pause', async (req, res) => {
   try {
-    const session = await pauseCastSession(req.user.id)
-    if (!session) return res.status(404).json({ error: '当前没有投屏会话' })
+    const udn = String(req.body?.udn || '').trim()
+    const session = await pauseCastSession(req.user.id, udn)
+    if (!session?.active) return res.status(404).json({ error: '当前没有投屏会话' })
     res.json({ ok: true, ...session })
   } catch (e) {
     res.status(400).json({ error: e.message || '暂停失败' })
@@ -103,8 +115,9 @@ dlnaRouter.post('/pause', async (req, res) => {
 
 dlnaRouter.post('/resume', async (req, res) => {
   try {
-    const session = await resumeCastSession(req.user.id)
-    if (!session) return res.status(404).json({ error: '当前没有投屏会话' })
+    const udn = String(req.body?.udn || '').trim()
+    const session = await resumeCastSession(req.user.id, udn)
+    if (!session?.active) return res.status(404).json({ error: '当前没有投屏会话' })
     res.json({ ok: true, ...session })
   } catch (e) {
     res.status(400).json({ error: e.message || '继续播放失败' })
@@ -116,10 +129,8 @@ dlnaRouter.post('/stop', async (req, res) => {
     const udn = String(req.body?.udn || '').trim()
     const existing = getCastSession(req.user.id)
     if (!existing.active && !udn) return res.status(400).json({ error: '请选择设备' })
-    const result = await stopCastSession(req.user.id, { stopDevice: true })
-    if (udn && udn !== result.udn) {
-      try { await dlnaStop(udn) } catch {}
-    }
+    // udn 有值：只停该设备；无 udn：停掉该用户全部投屏
+    const result = await stopCastSession(req.user.id, { stopDevice: true, udn })
     res.json({ ok: true, ...result })
   } catch (e) {
     res.status(400).json({ error: e.message || '停止失败' })
