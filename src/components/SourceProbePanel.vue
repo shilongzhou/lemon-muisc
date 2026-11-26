@@ -67,6 +67,7 @@
           >{{ p.label }}{{ probePillSuffix(p) }}</span>
         </div>
         <p v-else class="source-probe-card-empty">尚未检测，点「立即检测」或等待自动监测</p>
+        <p v-if="card.updatedAtText" class="source-probe-card-updated">最近检测 {{ card.updatedAtText }}</p>
         <div v-if="card.historyBar.length" class="source-probe-history" title="近期采样">
           <i
             v-for="(h, hi) in card.historyBar"
@@ -105,10 +106,13 @@ const props = defineProps({
 const emit = defineEmits(['updated'])
 
 const probeIntervalOptions = [
+  { value: '15', label: '15 分钟' },
   { value: '30', label: '30 分钟' },
   { value: '60', label: '1 小时' },
   { value: '120', label: '2 小时' },
   { value: '360', label: '6 小时' },
+  { value: '720', label: '12 小时' },
+  { value: '1440', label: '24 小时' },
 ]
 
 const probeLoading = ref(false)
@@ -163,6 +167,17 @@ const probeSourceCards = computed(() => {
     const historyBar = sampled
       .flatMap((p) => (Array.isArray(p.history) ? p.history.slice(-6) : []))
       .slice(-24)
+    let latestMs = 0
+    let latestIso = ''
+    for (const p of sampled) {
+      const iso = String(p.updatedAt || '')
+      if (!iso) continue
+      const t = Date.parse(iso)
+      if (Number.isFinite(t) && t >= latestMs) {
+        latestMs = t
+        latestIso = iso
+      }
+    }
     cards.push({
       id: row.id,
       name: row.name,
@@ -171,6 +186,7 @@ const probeSourceCards = computed(() => {
       total: platforms.length,
       level,
       historyBar,
+      updatedAtText: formatProbeTime(latestIso),
     })
   }
   return cards
@@ -401,6 +417,12 @@ defineExpose({ refresh })
 .source-probe-card-empty {
   font-size: 12px;
   line-height: 1.45;
+}
+.source-probe-card-updated {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-muted);
 }
 .source-probe-cards {
   display: grid;

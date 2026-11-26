@@ -83,6 +83,7 @@ export const USER_SETTING_KEYS = new Set([
   'mood.analyzer',
   'subsonic.appPassword',
   'subsonic.apiKey',
+  'subsonic.credentials',
 ])
 
 export function isGlobalSettingKey(key) {

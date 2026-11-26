@@ -2,6 +2,10 @@ import { createHash, randomBytes, timingSafeEqual } from 'crypto'
 import { getDB } from '../db.js'
 import { findUserById, findUserByUsername, verifyPassword, toPublicUser } from './auth.js'
 import { getUserSettings, setUserSettings } from './userSettings.js'
+import {
+  findUserIdByGuestApiKey,
+  listEnabledGuestPasswords,
+} from './subsonicCredentials.js'
 
 export const SUBSONIC_APP_PASSWORD_KEY = 'subsonic.appPassword'
 export const SUBSONIC_API_KEY_KEY = 'subsonic.apiKey'
@@ -70,6 +74,15 @@ export function rotateSubsonicApiKey(userId) {
 /**
  * @returns {{ ok: true, user: object, authUser: object } | { ok: false, code: number, message: string }}
  */
+function matchAnyPasswordToken(passwords, token, salt) {
+  const want = String(token || '').toLowerCase()
+  for (const pwd of passwords) {
+    if (!pwd) continue
+    if (safeEqualStr(md5Hex(pwd + salt), want)) return true
+  }
+  return false
+}
+
 export function authenticateSubsonic(params = {}) {
   const apiKey = String(params.apiKey || '').trim()
   if (apiKey) {
@@ -78,11 +91,15 @@ export function authenticateSubsonic(params = {}) {
     }
     const db = getDB()
     if (!db) return { ok: false, code: 0, message: 'Database unavailable' }
+    // 1) 主 API Key
     const row = db.prepare(`
       SELECT user_id FROM user_settings WHERE key = ? AND value = ? LIMIT 1
     `).get(SUBSONIC_API_KEY_KEY, apiKey)
-    if (!row?.user_id) return { ok: false, code: 40, message: 'Wrong username or password' }
-    const user = findUserById(row.user_id)
+    let userId = row?.user_id || null
+    // 2) 访客 API Key（可单独停用）
+    if (!userId) userId = findUserIdByGuestApiKey(apiKey)
+    if (!userId) return { ok: false, code: 40, message: 'Wrong username or password' }
+    const user = findUserById(userId)
     if (!user) return { ok: false, code: 40, message: 'Wrong username or password' }
     return { ok: true, user: toPublicUser(user), authUser: user }
   }
@@ -93,19 +110,21 @@ export function authenticateSubsonic(params = {}) {
   if (!user) return { ok: false, code: 40, message: 'Wrong username or password' }
 
   const appPassword = getSubsonicAppPassword(user.id)
+  const guestPasswords = listEnabledGuestPasswords(user.id)
+  const passwordCandidates = [appPassword, ...guestPasswords].filter(Boolean)
+
   const token = String(params.t || '').trim()
   const salt = String(params.s || '')
   if (token || salt) {
     if (!token || !salt) return { ok: false, code: 10, message: 'Required parameter is missing: t/s' }
-    if (!appPassword) {
+    if (!passwordCandidates.length) {
       return {
         ok: false,
         code: 41,
         message: 'Token authentication requires a Subsonic app password. Set one in Lemon settings, or use password auth.',
       }
     }
-    const expect = md5Hex(appPassword + salt)
-    if (!safeEqualStr(expect, String(token).toLowerCase())) {
+    if (!matchAnyPasswordToken(passwordCandidates, token, salt)) {
       return { ok: false, code: 40, message: 'Wrong username or password' }
     }
     return { ok: true, user: toPublicUser(user), authUser: user }
@@ -117,8 +136,10 @@ export function authenticateSubsonic(params = {}) {
   const password = decodeSubsonicPassword(params.p)
   if (!password) return { ok: false, code: 40, message: 'Wrong username or password' }
 
-  if (appPassword && password === appPassword) {
-    return { ok: true, user: toPublicUser(user), authUser: user }
+  for (const pwd of passwordCandidates) {
+    if (password === pwd) {
+      return { ok: true, user: toPublicUser(user), authUser: user }
+    }
   }
   if (verifyPassword(password, user.password_hash)) {
     return { ok: true, user: toPublicUser(user), authUser: user }

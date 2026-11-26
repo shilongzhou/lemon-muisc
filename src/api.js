@@ -191,6 +191,18 @@ export const api = {
       body: { password: password ?? '' },
     }),
     subsonicRotateApiKey: () => request('/settings/subsonic/api-key/rotate', { method: 'POST' }),
+    subsonicCredentialsList: () => request('/settings/subsonic/credentials'),
+    subsonicCredentialCreate: (body) => request('/settings/subsonic/credentials', {
+      method: 'POST',
+      body,
+    }),
+    subsonicCredentialUpdate: (id, body) => request(`/settings/subsonic/credentials/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body,
+    }),
+    subsonicCredentialDelete: (id) => request(`/settings/subsonic/credentials/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
   },
   source: {
     list: () => request('/source/list'),

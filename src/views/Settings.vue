@@ -133,7 +133,7 @@
             <li><strong>API Key</strong>：只填下方 Key（OpenSubsonic，勿与前两种混用）</li>
           </ul>
 
-          <div class="subsonic-layout">
+          <div class="subsonic-layout subsonic-layout-3">
             <div class="account-block">
               <div class="account-block-title">连接信息</div>
               <label class="field-inline account-field">
@@ -148,24 +148,26 @@
                 <span>用户名</span>
                 <input :value="subsonicInfo.username" readonly @focus="$event.target.select()" />
               </label>
-              <p class="account-block-desc">服务器栏填服务根地址即可；仅当客户端要求填完整 REST 地址时才用下方带 <code>/rest</code> 的地址。详见 <code>docs/subsonic.md</code>。</p>
+              <p class="account-block-desc">服务器栏填服务根地址即可；仅当客户端要求填完整 REST 地址时才用下方带 <code>/rest</code> 的地址。</p>
             </div>
 
             <div class="account-block">
-              <div class="account-block-title">鉴权凭证</div>
+              <div class="account-block-title">本账号凭证</div>
+              <p class="account-block-desc">主 Key / 主连接密码留给自己；给朋友用右侧访客凭证。</p>
+
               <label class="field-inline account-field">
-                <span>API Key</span>
+                <span>主 API Key</span>
                 <input :value="subsonicInfo.apiKey" readonly @focus="$event.target.select()" />
               </label>
               <div class="account-actions">
-                <button class="btn-ghost btn-sm" type="button" :disabled="subsonicBusy" @click="copySubsonicApiKey">复制 API Key</button>
-                <button class="btn-ghost btn-sm" type="button" :disabled="subsonicBusy" @click="rotateSubsonicApiKey">更换 API Key</button>
+                <button class="btn-ghost btn-sm" type="button" :disabled="subsonicBusy" @click="copySubsonicApiKey">复制主 Key</button>
+                <button class="btn-ghost btn-sm" type="button" :disabled="subsonicBusy" @click="rotateSubsonicApiKey">更换主 Key</button>
               </div>
 
               <div class="subsonic-divider"></div>
 
               <label class="field-inline account-field">
-                <span>连接密码</span>
+                <span>主连接密码</span>
                 <input
                   v-model="subsonicAppPassword"
                   type="password"
@@ -173,9 +175,6 @@
                   :placeholder="subsonicInfo.hasAppPassword ? '已设置，留空保存可清除' : '可选；不想填登录密码时再设'"
                 />
               </label>
-              <p class="account-block-desc">
-                可选专用音乐密码，给家人朋友使用情况下不泄露密码，避免填写柠檬登录密码。Token 鉴权必须设置；密码鉴权可不设。
-              </p>
               <div v-if="subsonicInfo.hasAppPassword" class="subsonic-saved-password">
                 <button
                   class="subsonic-reveal-toggle"
@@ -183,11 +182,10 @@
                   :aria-expanded="subsonicAppPasswordRevealed ? 'true' : 'false'"
                   @click="toggleSubsonicAppPasswordReveal"
                 >
-                  {{ subsonicAppPasswordRevealed ? '收起已保存的连接密码' : '已设置连接密码 · 点击展开' }}
+                  {{ subsonicAppPasswordRevealed ? '收起已保存的连接密码' : '已设置 · 点击展开' }}
                 </button>
                 <div v-if="subsonicAppPasswordRevealed" class="subsonic-reveal-panel">
                   <div class="subsonic-reveal-row">
-                    <span class="subsonic-reveal-label">已保存</span>
                     <code class="subsonic-reveal-value" :class="{ plain: subsonicAppPasswordPeeking }">{{
                       subsonicInfo.appPassword
                         ? (subsonicAppPasswordPeeking ? subsonicInfo.appPassword : '•'.repeat(Math.max(8, subsonicInfo.appPassword.length)))
@@ -221,10 +219,28 @@
                   </div>
                 </div>
               </div>
-              <p v-else class="account-block-desc">当前：未设置连接密码</p>
               <div class="account-actions">
                 <button class="btn-primary btn-sm" type="button" :disabled="subsonicBusy" @click="saveSubsonicAppPassword">
                   {{ subsonicBusy ? '保存中…' : '保存连接密码' }}
+                </button>
+              </div>
+            </div>
+
+            <div class="account-block account-block-guest">
+              <div class="account-block-title">访客凭证</div>
+              <p class="account-block-desc">
+                给家人朋友单独发放多条 API Key / 连接密码，可停用。
+                连接密码需用户名 <code>{{ subsonicInfo.username || '本账号' }}</code>。
+              </p>
+              <p class="account-block-desc">
+                <template v-if="subsonicCredentials.length">
+                  当前 {{ subsonicCredentials.length }} 条（API Key {{ subsonicGuestApiKeyCount }}、连接密码 {{ subsonicGuestPasswordCount }}）
+                </template>
+                <template v-else>尚未添加访客凭证</template>
+              </p>
+              <div class="account-actions">
+                <button class="btn-primary btn-sm" type="button" @click="openSubsonicGuestListModal">
+                  {{ subsonicCredentials.length ? '查看全部凭证' : '添加访客凭证' }}
                 </button>
               </div>
             </div>
@@ -813,9 +829,9 @@
 
       <!-- 音源管理 -->
       <div v-if="activeTab === 'source'" class="panel-body">
-        <p v-if="isAdminUser" class="source-tip">支持同时激活多个音源（落雪 / 澜音 / MusicFree / BakaMusic）。每个账号的激活状态相互独立；点「平台」可单独开关该音源支持的平台。试听片段过多或监测连续失败时，会自动关闭该平台解析。取链会结合健康与监测权重择优调用。</p>
-        <p v-else class="source-tip">音源脚本由管理员导入。你可以自行激活或停用音源，并点「平台」单独开关各平台（仅对自己生效）。试听过多或监测失败的平台会自动关闭。列表旁的健康 / 监测标注来自本机播放与后台探针。</p>
-        <div v-if="isAdminUser" class="source-top-row single">
+        <p v-if="isAdminUser" class="source-tip">支持同时激活多个音源。列表按「已激活」优先排列，未激活卡片会灰度显示。同平台取链会按监测耗时择优（更快优先，如 0.2s &gt; 1.2s &gt; 3s）。试听过多或监测连续失败时，会自动关闭该平台解析。</p>
+        <p v-else class="source-tip">音源脚本由管理员导入。你可以自行激活或停用；列表已激活优先、未激活灰度。同平台取链按监测耗时择优。列表旁的健康 / 监测标注来自本机播放与后台探针。</p>
+        <div v-if="isAdminUser" class="source-top-row">
           <section class="source-option-card">
             <div class="source-option-card-text">
               <h4 class="source-option-card-title">音源切换方式</h4>
@@ -828,6 +844,39 @@
                 min-width="180px"
                 @change="saveSourceFallbackMode"
               />
+            </div>
+          </section>
+          <section class="source-option-card">
+            <div class="source-option-card-text">
+              <h4 class="source-option-card-title">全部音源监测</h4>
+              <p class="source-option-card-desc">
+                定时对已激活音源做搜索+取链探测，按耗时参与同平台择优。
+                <template v-if="sourceProbeMetaText"> {{ sourceProbeMetaText }}</template>
+              </p>
+            </div>
+            <div class="source-option-card-action source-probe-config-actions">
+              <label class="source-probe-inline-toggle" title="关闭后不再定时全量检测（仍可手动全部检测）">
+                <span>自动</span>
+                <label class="toggle">
+                  <input type="checkbox" :checked="sourceProbeConfig.enabled" @change="onSourceProbeEnabledChange" />
+                  <span class="slider"></span>
+                </label>
+              </label>
+              <label class="source-probe-inline-toggle" title="同一平台连续失败达到阈值时自动关闭解析">
+                <span>失败关闭</span>
+                <label class="toggle">
+                  <input type="checkbox" :checked="sourceProbeConfig.autoDisable" @change="onSourceProbeAutoDisableChange" />
+                  <span class="slider"></span>
+                </label>
+              </label>
+              <AppSelect
+                v-model="sourceProbeIntervalModel"
+                :options="sourceProbeIntervalOptions"
+                min-width="110px"
+                :disabled="!sourceProbeConfig.enabled"
+                @change="saveSourceProbeInterval"
+              />
+              <button class="btn-ghost btn-sm" type="button" @click="goSourceProbePage">监测明细</button>
             </div>
           </section>
         </div>
@@ -902,6 +951,7 @@
             class="source-item"
             :class="{
               active: isDisplayRowActive(row),
+              inactive: !isDisplayRowActive(row),
               selected: isDisplayRowSelected(row),
               unhealthy: displayRowUnhealthy(row),
               'health-mixed': displayRowHealthLevel(row) === 'mixed',
@@ -961,7 +1011,12 @@
                     :title="p.title"
                   >{{ p.label }}{{ p.suffix }}</span>
                 </div>
-                <span v-else class="source-probe-empty">{{ isDisplayRowActive(row) ? '尚未检测，可点本条「检测」或上方「音源检测」' : '激活后可参与检测' }}</span>
+                <span v-else class="source-probe-empty">{{ isDisplayRowActive(row) ? '尚未检测，可点本条「检测」或上方「全部检测」' : '激活后可参与检测' }}</span>
+                <span
+                  v-if="displayRowProbeUpdatedAt(row)"
+                  class="source-probe-updated"
+                  :title="`最近检测 ${displayRowProbeUpdatedAt(row)}`"
+                >最近检测 {{ displayRowProbeUpdatedAt(row) }}</span>
               </div>
               <span v-if="displayRowUpdateLog(row)" class="source-update-log">{{ displayRowUpdateLog(row) }}</span>
               <div
@@ -969,8 +1024,16 @@
                 :class="{ empty: !(displayRowHealthTip(row) || displayRowAutoCloseNotice(row)) }"
               >
                 <div v-if="displayRowHealthTip(row) || displayRowAutoCloseNotice(row)" class="source-notice-main">
-                  <span v-if="displayRowHealthTip(row)" class="source-health-tip">{{ displayRowHealthTip(row) }}</span>
-                  <span v-if="displayRowAutoCloseNotice(row)" class="source-autoclose-tip">{{ displayRowAutoCloseNotice(row) }}</span>
+                  <span
+                    v-if="displayRowHealthTip(row)"
+                    class="source-health-tip"
+                    :title="displayRowHealthTip(row)"
+                  >{{ displayRowHealthTip(row) }}</span>
+                  <span
+                    v-if="displayRowAutoCloseNotice(row)"
+                    class="source-autoclose-tip"
+                    :title="displayRowAutoCloseNotice(row)"
+                  >{{ displayRowAutoCloseNotice(row) }}</span>
                 </div>
                 <button
                   v-if="displayRowUnhealthy(row) || displayRowAutoCloseNotice(row)"
@@ -1603,6 +1666,155 @@
 
     <div v-if="toast" class="toast" :class="toast.type">{{ toast.text }}</div>
 
+    <!-- 访客凭证列表弹窗 -->
+    <div
+      v-if="subsonicGuestListOpen"
+      class="modal-overlay"
+      @click.self="closeSubsonicGuestListModal"
+      @keydown.esc.prevent="closeSubsonicGuestListModal"
+    >
+      <div
+        class="modal-card modal-card-guest-list"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="subsonic-guest-list-title"
+      >
+        <div class="subsonic-guest-list-head">
+          <div class="subsonic-guest-list-head-text">
+            <h4 id="subsonic-guest-list-title" class="modal-title">全部访客凭证</h4>
+            <p class="modal-desc">
+              多条 API Key / 连接密码同时有效。连接密码客户端用户名填
+              <code>{{ subsonicInfo.username || '本账号' }}</code>。
+            </p>
+          </div>
+          <button class="btn-ghost btn-sm subsonic-guest-close" type="button" @click="closeSubsonicGuestListModal">关闭</button>
+        </div>
+
+        <div class="subsonic-guest-modal-body">
+          <section class="subsonic-guest-aside">
+            <div class="subsonic-guest-aside-title">添加凭证</div>
+            <div class="subsonic-guest-form-modal" :class="{ 'has-secret': subsonicGuestForm.type === 'password' }">
+              <label class="subsonic-guest-field subsonic-guest-field-name">
+                <span>备注</span>
+                <input
+                  v-model="subsonicGuestForm.name"
+                  maxlength="40"
+                  :placeholder="subsonicCredentials.length ? '如：朋友 B' : '如：朋友 A'"
+                  @keydown.enter.prevent="createSubsonicGuestCredential"
+                />
+              </label>
+              <label class="subsonic-guest-field subsonic-guest-field-type">
+                <span>类型</span>
+                <AppSelect v-model="subsonicGuestForm.type" :options="subsonicGuestTypeOptions" block min-width="100%" />
+              </label>
+              <label v-if="subsonicGuestForm.type === 'password'" class="subsonic-guest-field subsonic-guest-field-secret">
+                <span>连接密码</span>
+                <input
+                  v-model="subsonicGuestForm.secret"
+                  type="password"
+                  autocomplete="new-password"
+                  placeholder="留空自动生成"
+                  @keydown.enter.prevent="createSubsonicGuestCredential"
+                />
+              </label>
+              <div class="subsonic-guest-form-actions">
+                <button class="btn-primary btn-sm" type="button" :disabled="subsonicBusy" @click="createSubsonicGuestCredential">
+                  {{
+                    subsonicBusy
+                      ? '处理中…'
+                      : (subsonicGuestForm.type === 'password' ? '添加连接密码' : '添加 API Key')
+                  }}
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section class="subsonic-guest-main-pane">
+            <div class="subsonic-guest-toolbar">
+              <div class="subsonic-guest-aside-title">凭证列表</div>
+              <div class="subsonic-guest-filter">
+                <button
+                  type="button"
+                  class="subsonic-guest-filter-btn"
+                  :class="{ active: subsonicGuestFilter === 'all' }"
+                  @click="subsonicGuestFilter = 'all'"
+                >全部 {{ subsonicCredentials.length }}</button>
+                <button
+                  type="button"
+                  class="subsonic-guest-filter-btn"
+                  :class="{ active: subsonicGuestFilter === 'apiKey' }"
+                  @click="subsonicGuestFilter = 'apiKey'"
+                >API Key {{ subsonicGuestApiKeyCount }}</button>
+                <button
+                  type="button"
+                  class="subsonic-guest-filter-btn"
+                  :class="{ active: subsonicGuestFilter === 'password' }"
+                  @click="subsonicGuestFilter = 'password'"
+                >连接密码 {{ subsonicGuestPasswordCount }}</button>
+              </div>
+            </div>
+
+            <div v-if="filteredSubsonicCredentials.length" class="subsonic-guest-list-modal">
+              <div
+                v-for="c in filteredSubsonicCredentials"
+                :key="c.id"
+                class="subsonic-guest-row"
+                :class="{ disabled: !c.enabled }"
+              >
+                <div class="subsonic-guest-meta">
+                  <span class="subsonic-guest-name" :title="c.name">{{ c.name }}</span>
+                  <span class="subsonic-guest-type" :class="c.type">{{ c.type === 'apiKey' ? 'API Key' : '连接密码' }}</span>
+                  <span v-if="!c.enabled" class="subsonic-guest-off">已停用</span>
+                  <div class="subsonic-guest-actions">
+                    <label class="toggle" :title="c.enabled ? '停用' : '启用'" @click.stop>
+                      <input
+                        type="checkbox"
+                        :checked="c.enabled"
+                        :disabled="subsonicBusy"
+                        @change="toggleSubsonicGuestEnabled(c, $event)"
+                      />
+                      <span class="slider"></span>
+                    </label>
+                    <button class="btn-ghost btn-sm danger" type="button" :disabled="subsonicBusy" @click="deleteSubsonicGuestCredential(c)">删除</button>
+                  </div>
+                </div>
+                <div class="subsonic-reveal-row">
+                  <code class="subsonic-reveal-value" :class="{ plain: subsonicGuestPeekId === c.id }">{{
+                    subsonicGuestPeekId === c.id
+                      ? c.secret
+                      : '••••••••••••••••'
+                  }}</code>
+                  <button
+                    class="subsonic-peek-btn"
+                    type="button"
+                    title="按住显示"
+                    aria-label="按住显示凭证"
+                    @pointerdown.prevent="startSubsonicGuestPeek(c.id, $event)"
+                    @pointerup="stopSubsonicGuestPeek"
+                    @pointerleave="stopSubsonicGuestPeek"
+                    @pointercancel="stopSubsonicGuestPeek"
+                    @blur="stopSubsonicGuestPeek"
+                  >
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                      <path
+                        fill="currentColor"
+                        d="M12 5c-5 0-9.3 3.1-11 7 1.7 3.9 6 7 11 7s9.3-3.1 11-7c-1.7-3.9-6-7-11-7zm0 12a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-2.5A2.5 2.5 0 1 0 12 9a2.5 2.5 0 0 0 0 5z"
+                      />
+                    </svg>
+                  </button>
+                  <button class="btn-ghost btn-sm" type="button" @click="copySubsonicGuestSecret(c)">复制</button>
+                </div>
+              </div>
+            </div>
+            <p v-else class="account-block-desc subsonic-guest-empty">
+              <template v-if="subsonicCredentials.length">当前筛选下暂无条目。</template>
+              <template v-else>填写上方备注后添加第一条凭证。</template>
+            </p>
+          </section>
+        </div>
+      </div>
+    </div>
+
     <!-- 重置密码弹窗 -->
     <div v-if="resetPasswordUser" class="modal-overlay" @click.self="closeResetPasswordModal">
       <div class="modal-card">
@@ -1705,7 +1917,7 @@
 <script setup>
 defineOptions({ name: 'Settings' })
 import { ref, reactive, computed, onMounted, onActivated, onUnmounted, watch, nextTick } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import {
   loadCoverStyle,
@@ -1757,15 +1969,41 @@ import {
   buildSourceDisplayRows,
   memberPlatformLabel,
   rowMemberIds,
+  isRowFullyActive,
   isRowPartiallyActive,
   isRowAnyActive,
 } from '../utils/sourceFamily.js'
 
 const route = useRoute()
+const router = useRouter()
 const sourceProbeRunning = ref(false)
 /** 单条检测中的展示行 id（合集 / 单源） */
 const sourceProbingRowId = ref('')
 const sourceProbeSummary = ref('')
+const sourceProbeConfig = reactive({ enabled: true, intervalMin: 60, autoDisable: true })
+const sourceProbeIntervalModel = ref('60')
+const sourceProbeMeta = reactive({ lastRunAt: '', lastFinishedAt: '', lastOk: 0, lastFail: 0, lastTotal: 0, lastError: '' })
+const sourceProbeIntervalOptions = [
+  { value: '15', label: '15 分钟' },
+  { value: '30', label: '30 分钟' },
+  { value: '60', label: '1 小时' },
+  { value: '120', label: '2 小时' },
+  { value: '360', label: '6 小时' },
+  { value: '720', label: '12 小时' },
+  { value: '1440', label: '24 小时' },
+]
+const sourceProbeMetaText = computed(() => {
+  const parts = []
+  if (!sourceProbeConfig.enabled) parts.push('自动监测已关闭')
+  else parts.push(`每 ${sourceProbeConfig.intervalMin} 分钟`)
+  const at = formatProbeTime(sourceProbeMeta.lastFinishedAt || sourceProbeMeta.lastRunAt)
+  if (at) parts.push(`上次 ${at}`)
+  if (sourceProbeMeta.lastTotal) {
+    parts.push(`${sourceProbeMeta.lastOk || 0}/${sourceProbeMeta.lastTotal} 成功`)
+  }
+  if (sourceProbeMeta.lastError) parts.push(String(sourceProbeMeta.lastError).slice(0, 40))
+  return parts.join(' · ')
+})
 /** 检测中省略号动画：. → .. → ... */
 const probeBusyDots = ref('.')
 let probeDotsTimer = 0
@@ -1909,6 +2147,31 @@ const subsonicBusy = ref(false)
 const subsonicAppPassword = ref('')
 const subsonicAppPasswordRevealed = ref(false)
 const subsonicAppPasswordPeeking = ref(false)
+const subsonicGuestListOpen = ref(false)
+const subsonicGuestPeekId = ref('')
+const subsonicGuestFilter = ref('all') // all | apiKey | password
+const subsonicCredentials = ref([])
+const subsonicGuestApiKeyCount = computed(() =>
+  subsonicCredentials.value.filter((c) => c?.type === 'apiKey').length,
+)
+const subsonicGuestPasswordCount = computed(() =>
+  subsonicCredentials.value.filter((c) => c?.type === 'password').length,
+)
+const filteredSubsonicCredentials = computed(() => {
+  const list = subsonicCredentials.value
+  if (subsonicGuestFilter.value === 'apiKey') return list.filter((c) => c.type === 'apiKey')
+  if (subsonicGuestFilter.value === 'password') return list.filter((c) => c.type === 'password')
+  return list
+})
+const subsonicGuestTypeOptions = [
+  { value: 'apiKey', label: 'API Key' },
+  { value: 'password', label: '连接密码' },
+]
+const subsonicGuestForm = reactive({
+  name: '',
+  type: 'apiKey',
+  secret: '',
+})
 const subsonicInfo = reactive({
   username: '',
   serverUrl: '',
@@ -1990,7 +2253,20 @@ const outdatedSourceCount = computed(() =>
 )
 const selectedSourceIds = ref([])
 const sourceBatchBusy = ref('')
-const sourceDisplayRows = computed(() => buildSourceDisplayRows(sourceList.value))
+const sourceDisplayRows = computed(() => {
+  const rows = buildSourceDisplayRows(sourceList.value)
+  const ids = activeSourceIds.value
+  const rank = (row) => {
+    if (isRowFullyActive(row, ids)) return 0
+    if (isRowPartiallyActive(row, ids)) return 1
+    return 2
+  }
+  return [...rows].sort((a, b) => {
+    const d = rank(a) - rank(b)
+    if (d) return d
+    return String(a.name || '').localeCompare(String(b.name || ''), 'zh')
+  })
+})
 const allSourcesSelected = computed(() => {
   const ids = sourceList.value.map((s) => s.id)
   return ids.length > 0 && ids.every((id) => selectedSourceIds.value.includes(id))
@@ -2178,6 +2454,28 @@ function displayRowProbePlatforms(row) {
     }
   }
   return out
+}
+
+/** 该音源各平台最近一次监测时间（取最新） */
+function displayRowProbeUpdatedAt(row) {
+  const members = row?.type === 'group'
+    ? (row.members || [])
+    : [row?.primary || row].filter(Boolean)
+  let latestMs = 0
+  let latestIso = ''
+  for (const m of members) {
+    const list = Array.isArray(m?.probe?.platforms) ? m.probe.platforms : []
+    for (const p of list) {
+      const iso = String(p?.updatedAt || '')
+      if (!iso) continue
+      const t = Date.parse(iso)
+      if (Number.isFinite(t) && t >= latestMs) {
+        latestMs = t
+        latestIso = iso
+      }
+    }
+  }
+  return formatProbeTime(latestIso)
 }
 
 function displayRowProbeSummaryTitle(row) {
@@ -2561,6 +2859,70 @@ function isDisplayRowProbing(row) {
   return Boolean(row?.id) && sourceProbingRowId.value === row.id
 }
 
+function applySourceProbeStatus(res) {
+  const cfg = res?.config || {}
+  sourceProbeConfig.enabled = cfg.enabled !== false
+  sourceProbeConfig.autoDisable = cfg.autoDisable !== false
+  sourceProbeConfig.intervalMin = Number(cfg.intervalMin) || 60
+  const allowed = sourceProbeIntervalOptions.map((o) => o.value)
+  const interval = String(sourceProbeConfig.intervalMin)
+  sourceProbeIntervalModel.value = allowed.includes(interval) ? interval : '60'
+  const meta = res?.meta || {}
+  sourceProbeMeta.lastRunAt = meta.lastRunAt || ''
+  sourceProbeMeta.lastFinishedAt = meta.lastFinishedAt || ''
+  sourceProbeMeta.lastOk = Number(meta.lastOk) || 0
+  sourceProbeMeta.lastFail = Number(meta.lastFail) || 0
+  sourceProbeMeta.lastTotal = Number(meta.lastTotal) || 0
+  sourceProbeMeta.lastError = meta.lastError || ''
+}
+
+async function loadSourceProbeConfig() {
+  if (!isAdminUser.value) return
+  try {
+    const res = await api.source.probeStatus()
+    applySourceProbeStatus(res)
+  } catch {}
+}
+
+async function saveSourceProbeConfigPatch(patch) {
+  if (!isAdminUser.value) return
+  try {
+    const res = await api.source.probeConfig(patch)
+    applySourceProbeStatus({ ...{ config: res?.config, meta: sourceProbeMeta }, config: res?.config || patch, meta: { ...sourceProbeMeta } })
+    if (res?.config) {
+      sourceProbeConfig.enabled = res.config.enabled !== false
+      sourceProbeConfig.autoDisable = res.config.autoDisable !== false
+      sourceProbeConfig.intervalMin = Number(res.config.intervalMin) || 60
+      sourceProbeIntervalModel.value = String(sourceProbeConfig.intervalMin)
+    }
+  } catch (e) {
+    showToast(e.message || '保存监测设置失败', 'error')
+    await loadSourceProbeConfig()
+  }
+}
+
+function onSourceProbeEnabledChange(ev) {
+  const on = Boolean(ev?.target?.checked)
+  sourceProbeConfig.enabled = on
+  saveSourceProbeConfigPatch({ enabled: on })
+}
+
+function onSourceProbeAutoDisableChange(ev) {
+  const on = Boolean(ev?.target?.checked)
+  sourceProbeConfig.autoDisable = on
+  saveSourceProbeConfigPatch({ autoDisable: on })
+}
+
+function saveSourceProbeInterval() {
+  const n = Number(sourceProbeIntervalModel.value) || 60
+  sourceProbeConfig.intervalMin = n
+  saveSourceProbeConfigPatch({ intervalMin: n })
+}
+
+function goSourceProbePage() {
+  router.push('/settings/source-probe')
+}
+
 async function runSourceProbeNow() {
   if (!isAdminUser.value || sourceProbeRunning.value) return
   sourceProbeRunning.value = true
@@ -2577,6 +2939,8 @@ async function runSourceProbeNow() {
       sourceProbeSummary.value = total ? `检测完成 ${ok}/${total}` : '检测完成'
       showToast(sourceProbeSummary.value, 'success')
     }
+    if (res?.status) applySourceProbeStatus(res.status)
+    else await loadSourceProbeConfig()
     applySourceList(await api.source.list())
     await reloadEnabledPlatformsFromServer()
   } catch (e) {
@@ -2613,6 +2977,8 @@ async function runSourceProbeOne(row) {
         : `「${label}」无可测平台`
       showToast(sourceProbeSummary.value, total ? 'success' : 'info')
     }
+    if (res?.status) applySourceProbeStatus(res.status)
+    else await loadSourceProbeConfig()
     applySourceList(await api.source.list())
     await reloadEnabledPlatformsFromServer()
   } catch (e) {
@@ -3117,12 +3483,120 @@ async function loadSubsonicInfo() {
     subsonicInfo.apiKey = res.apiKey || ''
     subsonicInfo.hasAppPassword = Boolean(res.hasAppPassword || res.appPassword)
     subsonicInfo.appPassword = String(res.appPassword || '')
+    subsonicCredentials.value = Array.isArray(res.credentials) ? res.credentials : []
     if (!subsonicInfo.hasAppPassword) {
       subsonicInfo.appPassword = ''
       subsonicAppPasswordRevealed.value = false
     }
   } catch (e) {
     showToast(e.message || '读取 Subsonic 信息失败', 'error')
+  }
+}
+
+function applySubsonicCredentials(list) {
+  subsonicCredentials.value = Array.isArray(list) ? list : []
+}
+
+function openSubsonicGuestListModal() {
+  subsonicGuestListOpen.value = true
+  subsonicGuestPeekId.value = ''
+}
+
+function closeSubsonicGuestListModal() {
+  subsonicGuestListOpen.value = false
+  subsonicGuestPeekId.value = ''
+}
+
+function startSubsonicGuestPeek(id, ev) {
+  subsonicGuestPeekId.value = String(id || '')
+  try { ev?.currentTarget?.setPointerCapture?.(ev.pointerId) } catch {}
+}
+
+function stopSubsonicGuestPeek() {
+  subsonicGuestPeekId.value = ''
+}
+
+async function copySubsonicGuestSecret(c) {
+  const secret = String(c?.secret || '')
+  if (!secret) {
+    showToast('无可复制内容', 'info')
+    return
+  }
+  try {
+    await navigator.clipboard.writeText(secret)
+    showToast(c?.type === 'apiKey' ? '已复制 API Key' : '已复制连接密码', 'success')
+  } catch {
+    showToast('复制失败，请按住眼睛查看后手动选中', 'error')
+  }
+}
+
+async function createSubsonicGuestCredential() {
+  if (subsonicBusy.value) return
+  const name = String(subsonicGuestForm.name || '').trim()
+  const type = subsonicGuestForm.type === 'password' ? 'password' : 'apiKey'
+  const typedSecret = String(subsonicGuestForm.secret || '').trim()
+  if (!name) {
+    showToast('请填写备注（如朋友 A）', 'error')
+    return
+  }
+  if (type === 'password' && typedSecret && typedSecret.length < 4) {
+    showToast('连接密码至少 4 位，或留空自动生成', 'error')
+    return
+  }
+  subsonicBusy.value = true
+  try {
+    const res = await api.settings.subsonicCredentialCreate({
+      name,
+      type,
+      secret: type === 'password' ? (typedSecret || undefined) : undefined,
+    })
+    applySubsonicCredentials(res?.credentials)
+    subsonicGuestForm.name = ''
+    subsonicGuestForm.secret = ''
+    if (type === 'password') subsonicGuestFilter.value = 'password'
+    else if (subsonicGuestFilter.value === 'password') subsonicGuestFilter.value = 'apiKey'
+    showToast(type === 'apiKey' ? '已添加访客 API Key' : '已添加访客连接密码（可继续再加）', 'success')
+  } catch (e) {
+    showToast(e.message || '添加失败', 'error')
+  } finally {
+    subsonicBusy.value = false
+  }
+}
+
+async function toggleSubsonicGuestEnabled(c, ev) {
+  if (!c?.id || subsonicBusy.value) return
+  const enabled = Boolean(ev?.target?.checked)
+  subsonicBusy.value = true
+  try {
+    const res = await api.settings.subsonicCredentialUpdate(c.id, { enabled })
+    applySubsonicCredentials(res?.credentials)
+    showToast(enabled ? `已启用「${c.name}」` : `已停用「${c.name}」`, 'success')
+  } catch (e) {
+    if (ev?.target) ev.target.checked = !enabled
+    showToast(e.message || '更新失败', 'error')
+  } finally {
+    subsonicBusy.value = false
+  }
+}
+
+async function deleteSubsonicGuestCredential(c) {
+  if (!c?.id || subsonicBusy.value) return
+  const ok = await appConfirm({
+    title: '删除访客凭证',
+    message: `确定删除「${c.name}」？对方将立即无法用此凭证登录。`,
+    danger: true,
+  })
+  if (!ok) return
+  subsonicBusy.value = true
+  try {
+    const res = await api.settings.subsonicCredentialDelete(c.id)
+    applySubsonicCredentials(res?.credentials)
+    if (subsonicGuestPeekId.value === c.id) subsonicGuestPeekId.value = ''
+    showToast('已删除', 'success')
+  } catch (e) {
+    showToast(e.message || '删除失败', 'error')
+  } finally {
+    subsonicBusy.value = false
   }
 }
 
@@ -3174,8 +3648,8 @@ async function saveSubsonicAppPassword() {
 async function rotateSubsonicApiKey() {
   if (subsonicBusy.value) return
   const ok = await appConfirm({
-    title: '更换 API Key',
-    message: '更换后旧 API Key 立即失效，确定继续？',
+    title: '更换主 API Key',
+    message: '这是本账号唯一的主 Key。更换后旧主 Key 立即失效（已发给朋友的主 Key 也会失效）。给多位朋友请用「访客凭证」分别添加。确定更换？',
     danger: true,
   })
   if (!ok) return
@@ -3183,7 +3657,7 @@ async function rotateSubsonicApiKey() {
   try {
     const res = await api.settings.subsonicRotateApiKey()
     subsonicInfo.apiKey = res.apiKey || ''
-    showToast('API Key 已更换', 'success')
+    showToast('主 API Key 已更换', 'success')
   } catch (e) {
     showToast(e.message || '更换失败', 'error')
   } finally {
@@ -3194,12 +3668,12 @@ async function rotateSubsonicApiKey() {
 async function copySubsonicApiKey() {
   const key = subsonicInfo.apiKey
   if (!key) {
-    showToast('暂无 API Key', 'error')
+    showToast('暂无主 API Key', 'error')
     return
   }
   try {
     await navigator.clipboard.writeText(key)
-    showToast('已复制 API Key', 'success')
+    showToast('已复制主 API Key（给朋友请用访客凭证）', 'success')
   } catch {
     showToast('复制失败，请手动选中复制', 'error')
   }
@@ -3665,6 +4139,7 @@ onMounted(async () => {
   }
   await loadPaths()
   if (isAdminUser.value) loadFfmpegStatus()
+  if (activeTab.value === 'source') loadSourceProbeConfig()
   document.addEventListener('click', onSourcePlatformDocClick)
   document.addEventListener('keydown', onSourcePlatformKeydown)
   window.addEventListener('resize', onPlatformPopoverReposition)
@@ -3674,8 +4149,21 @@ onMounted(async () => {
 onActivated(() => {
   scrollSettingsToTop()
   // 从手机端监测页返回时同步 probe / 自动关闭后的音源列表
-  if (activeTab.value === 'source') refreshSourceListQuiet()
+  if (activeTab.value === 'source') {
+    refreshSourceListQuiet()
+    loadSourceProbeConfig()
+  }
 })
+
+watch(
+  () => activeTab.value,
+  (tab) => {
+    if (tab === 'source') {
+      refreshSourceListQuiet()
+      loadSourceProbeConfig()
+    }
+  },
+)
 
 onUnmounted(() => {
   stopFfmpegPoll()
@@ -6047,17 +6535,19 @@ function showToast(text, type = 'info') {
   gap: 12px;
   margin-bottom: 16px;
   justify-content: start;
-  align-items: start;
+  align-items: stretch;
 }
 .source-item {
   --source-card-w: 248px;
-  --source-card-h: 292px;
+  --source-card-h: 336px;
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   width: var(--source-card-w);
   height: var(--source-card-h);
+  min-height: var(--source-card-h);
+  max-height: var(--source-card-h);
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -6071,6 +6561,36 @@ function showToast(text, type = 'info') {
 .source-item.active {
   border-color: color-mix(in srgb, var(--accent) 42%, var(--border-light));
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.source-item.inactive {
+  filter: grayscale(0.72);
+  opacity: 0.72;
+}
+.source-item.inactive:hover {
+  filter: grayscale(0.35);
+  opacity: 0.9;
+}
+.source-probe-config-actions {
+  align-items: center;
+}
+.source-probe-inline-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.source-probe-updated {
+  display: block;
+  flex-shrink: 0;
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .source-item > .source-check {
   position: absolute;
@@ -6094,7 +6614,7 @@ function showToast(text, type = 'info') {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   overflow: hidden;
 }
 .source-status-line {
@@ -6134,11 +6654,12 @@ function showToast(text, type = 'info') {
 .source-probe-ratio.level-down { color: var(--error, #ef4444); }
 .source-probe-zone {
   flex: 1 1 auto;
-  min-height: 44px;
-  max-height: 72px;
+  min-height: 52px;
+  max-height: 84px;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
+  gap: 0;
   overflow: hidden;
 }
 .source-probe-pills {
@@ -6146,6 +6667,8 @@ function showToast(text, type = 'info') {
   flex-wrap: wrap;
   gap: 5px;
   align-content: flex-start;
+  max-height: 52px;
+  overflow: hidden;
 }
 .source-probe-pill {
   display: inline-flex;
@@ -6185,9 +6708,11 @@ function showToast(text, type = 'info') {
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  min-height: 40px;
-  margin-top: auto;
+  flex-shrink: 0;
+  height: 38px;
+  margin-top: 2px;
   padding-top: 2px;
+  overflow: hidden;
 }
 .source-card-notices.empty {
   visibility: hidden;
@@ -6382,7 +6907,7 @@ function showToast(text, type = 'info') {
   margin: 0;
   font-size: 12px;
   color: var(--warning, #e6a23c);
-  line-height: 1.4;
+  line-height: 1.35;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -6745,9 +7270,11 @@ function showToast(text, type = 'info') {
   }
   .source-item {
     --source-card-w: 100%;
-    --source-card-h: 268px;
+    --source-card-h: 320px;
     width: var(--source-card-w);
     height: var(--source-card-h);
+    min-height: var(--source-card-h);
+    max-height: var(--source-card-h);
     gap: 8px;
     padding: 10px 10px 12px;
   }
@@ -6768,11 +7295,12 @@ function showToast(text, type = 'info') {
     font-size: 11px;
   }
   .source-probe-zone {
-    min-height: 36px;
-    max-height: 56px;
+    min-height: 44px;
+    max-height: 72px;
   }
   .source-probe-pills {
     gap: 4px;
+    max-height: 44px;
   }
   .source-probe-pill {
     padding: 0 6px;
@@ -6782,18 +7310,14 @@ function showToast(text, type = 'info') {
   .source-probe-empty {
     font-size: 11px;
   }
-  /* 无提示时不占位，避免手机端大块留白 */
   .source-card-notices {
-    min-height: 0;
-    margin-top: 0;
+    height: 34px;
+    margin-top: 2px;
     padding-top: 0;
   }
   .source-card-notices.empty {
-    display: none;
-  }
-  .source-card-notices:not(.empty) {
-    margin-top: 4px;
-    min-height: 0;
+    visibility: hidden;
+    display: flex;
   }
   .source-health-tip,
   .source-autoclose-tip {
@@ -6899,9 +7423,11 @@ function showToast(text, type = 'info') {
   }
   .source-item {
     --source-card-w: 100%;
-    --source-card-h: 260px;
+    --source-card-h: 330px;
     width: var(--source-card-w);
     height: var(--source-card-h);
+    min-height: var(--source-card-h);
+    max-height: var(--source-card-h);
     padding: 12px 12px 12px;
   }
   .source-name {
@@ -7068,6 +7594,13 @@ function showToast(text, type = 'info') {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+  align-items: start;
+}
+.subsonic-layout-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.account-block-guest {
+  min-width: 0;
 }
 .subsonic-divider {
   height: 1px;
@@ -7145,7 +7678,7 @@ function showToast(text, type = 'info') {
   color: var(--text-secondary);
 }
 .subsonic-reveal-value {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   display: block;
   padding: 8px 10px;
@@ -7157,12 +7690,16 @@ function showToast(text, type = 'info') {
   font-size: 13px;
   line-height: 1.4;
   letter-spacing: 0.12em;
-  word-break: break-all;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   user-select: none;
 }
 .subsonic-reveal-value.plain {
   color: var(--text);
   letter-spacing: normal;
+  white-space: normal;
+  word-break: break-all;
   user-select: all;
 }
 .subsonic-peek-btn {
@@ -7190,6 +7727,243 @@ function showToast(text, type = 'info') {
 .subsonic-peek-btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+.modal-card-guest-list {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+.subsonic-guest-list-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-light);
+  flex-shrink: 0;
+}
+.subsonic-guest-list-head-text {
+  min-width: 0;
+  flex: 1;
+}
+.subsonic-guest-list-head .modal-title {
+  margin: 0 0 6px;
+  font-size: 18px;
+}
+.subsonic-guest-list-head .modal-desc {
+  margin: 0;
+}
+.subsonic-guest-close {
+  flex-shrink: 0;
+}
+.subsonic-guest-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  margin-top: 16px;
+  overflow: hidden;
+  width: 100%;
+}
+.subsonic-guest-aside {
+  flex-shrink: 0;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border-light);
+  background: color-mix(in srgb, var(--bg, #fff) 72%, transparent);
+}
+.subsonic-guest-aside-title {
+  margin-bottom: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.subsonic-guest-form-modal {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 14px;
+  width: 100%;
+}
+.subsonic-guest-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.subsonic-guest-field-name {
+  flex: 1 1 260px;
+}
+.subsonic-guest-field-type {
+  flex: 0 0 160px;
+}
+.subsonic-guest-field-secret {
+  flex: 1 1 220px;
+}
+.subsonic-guest-field input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text);
+}
+.subsonic-guest-form-actions {
+  display: flex;
+  align-items: flex-end;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.subsonic-guest-form-actions .btn-primary {
+  white-space: nowrap;
+}
+.subsonic-guest-main-pane {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+}
+.subsonic-guest-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+  width: 100%;
+}
+.subsonic-guest-toolbar .subsonic-guest-aside-title {
+  margin: 0;
+}
+.subsonic-guest-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.subsonic-guest-filter-btn {
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-light);
+  background: var(--bg, #fff);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.subsonic-guest-filter-btn:hover {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--accent, #3d7eff) 30%, var(--border-light));
+}
+.subsonic-guest-filter-btn.active {
+  color: var(--accent, #3d7eff);
+  border-color: color-mix(in srgb, var(--accent, #3d7eff) 45%, var(--border-light));
+  background: color-mix(in srgb, var(--accent, #3d7eff) 10%, var(--bg, #fff));
+  font-weight: 600;
+}
+.subsonic-guest-list-modal {
+  width: 100%;
+  min-width: 0;
+  flex: 1;
+  min-height: 180px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+  box-sizing: border-box;
+}
+.subsonic-guest-empty {
+  margin: 0;
+  padding: 28px 20px;
+  border-radius: 8px;
+  border: 1px dashed var(--border-light);
+  text-align: center;
+}
+.subsonic-guest-row {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border-light);
+  background: color-mix(in srgb, var(--bg-elevated, var(--bg)) 88%, transparent);
+}
+.subsonic-guest-row.disabled {
+  opacity: 0.72;
+}
+.subsonic-guest-meta {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.subsonic-guest-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.subsonic-guest-type {
+  font-size: 11px;
+  line-height: 1.3;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-light);
+  color: var(--text-secondary);
+}
+.subsonic-guest-type.apiKey {
+  color: var(--accent, #3d7eff);
+  border-color: color-mix(in srgb, var(--accent, #3d7eff) 35%, var(--border-light));
+}
+.subsonic-guest-off {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.subsonic-guest-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.subsonic-guest-actions .danger {
+  color: var(--danger, #e25555);
+}
+.subsonic-guest-row .subsonic-reveal-row {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.subsonic-guest-row .subsonic-reveal-value {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: normal;
+  letter-spacing: 0.08em;
 }
 .user-table { display: flex; flex-direction: column; gap: 8px; }
 /* 表头与每行是独立 grid：操作列不能用 auto，否则列宽互不相同导致对不齐 */
@@ -7262,6 +8036,13 @@ function showToast(text, type = 'info') {
   border: 1px solid var(--border);
   box-shadow: var(--shadow-lg);
 }
+/* 必须写在 .modal-card 之后，否则 420px 宽度会盖掉访客凭证弹窗 */
+.modal-card.modal-card-guest-list {
+  width: min(1100px, 96vw);
+  max-width: 96vw;
+  max-height: min(88vh, 820px);
+  padding: 22px 24px;
+}
 .modal-title { margin: 0 0 8px; font-size: 16px; color: var(--text); }
 .modal-desc { margin: 0 0 16px; font-size: 13px; color: var(--text-muted); line-height: 1.5; }
 .modal-actions {
@@ -7270,11 +8051,58 @@ function showToast(text, type = 'info') {
   gap: 8px;
   margin-top: 16px;
 }
+@media (max-width: 1280px) {
+  .subsonic-layout-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .subsonic-layout-3 .account-block-guest {
+    grid-column: 1 / -1;
+  }
+}
 @media (max-width: 1100px) {
   .account-zone-grid,
   .subsonic-layout,
   .subsonic-auth-ways {
     grid-template-columns: 1fr;
+  }
+  .subsonic-layout-3 .account-block-guest {
+    grid-column: auto;
+  }
+}
+@media (max-width: 900px) {
+  .modal-card.modal-card-guest-list {
+    width: min(720px, 96vw);
+    padding: 18px;
+  }
+}
+@media (max-width: 720px) {
+  .modal-card.modal-card-guest-list {
+    width: min(96vw, 560px);
+    max-height: min(92vh, 800px);
+  }
+  .subsonic-guest-field-name,
+  .subsonic-guest-field-type,
+  .subsonic-guest-field-secret {
+    flex: 1 1 100%;
+  }
+  .subsonic-guest-form-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+  .subsonic-guest-form-actions .btn-primary {
+    width: 100%;
+  }
+  .subsonic-guest-toolbar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .subsonic-guest-list-modal {
+    max-height: min(42vh, 360px);
+  }
+  .subsonic-guest-actions {
+    margin-left: 0;
+    width: 100%;
+    justify-content: flex-end;
   }
 }
 @media (max-width: 768px) {

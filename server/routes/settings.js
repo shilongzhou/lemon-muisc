@@ -25,6 +25,12 @@ import {
   rotateSubsonicApiKey,
   setSubsonicAppPassword,
 } from '../utils/subsonicAuth.js'
+import {
+  listSubsonicCredentials,
+  createSubsonicCredential,
+  updateSubsonicCredential,
+  deleteSubsonicCredential,
+} from '../utils/subsonicCredentials.js'
 
 export const settingsRouter = Router()
 
@@ -34,6 +40,8 @@ function sanitizeSettings(settings) {
   const out = { ...settings }
   if (out['mail.smtp.pass']) out['mail.smtp.pass'] = '********'
   if (out['subsonic.appPassword']) out['subsonic.appPassword'] = '********'
+  // 访客凭证仅通过 /settings/subsonic 返回，避免混入通用设置接口
+  if (out['subsonic.credentials'] != null) delete out['subsonic.credentials']
   // apiKey 可在设置页展示，便于复制到客户端
   return out
 }
@@ -112,6 +120,7 @@ settingsRouter.get('/subsonic', (req, res) => {
   try {
     const apiKey = ensureSubsonicApiKey(req.user.id)
     const appPassword = getSubsonicAppPassword(req.user.id)
+    const credentials = listSubsonicCredentials(req.user.id)
     const proto = req.protocol || 'http'
     const host = req.get('host') || 'localhost:7983'
     res.json({
@@ -121,12 +130,14 @@ settingsRouter.get('/subsonic', (req, res) => {
       /** 仅返回给当前登录用户本人，便于设置页展开查看 / 复制到客户端 */
       appPassword,
       apiKey,
+      credentials,
       restBaseUrl: `${proto}://${host}/rest`,
       serverUrl: `${proto}://${host}`,
       tips: {
         password: '三种鉴权：① 密码 u+p（登录密码或连接密码）；② Token u+t+s（必须先设连接密码）；③ apiKey（OpenSubsonic，勿与 u/p/t/s 混用）。',
         apiKey: '支持 OpenSubsonic apiKey 的客户端可只填 API Key，无需用户名密码。',
         token: 'Token 鉴权客户端（如 Flacbox 默认）须先设置连接密码；密码框填连接密码，不是登录密码。',
+        guests: '可为家人朋友单独创建 API Key 或连接密码，随时停用或删除，不影响主凭证。',
       },
     })
   } catch (e) {
@@ -162,6 +173,55 @@ settingsRouter.get('/subsonic/api-key', (req, res) => {
     res.json({ ok: true, apiKey })
   } catch (e) {
     res.status(500).json({ error: e.message })
+  }
+})
+
+/** 访客凭证列表 */
+settingsRouter.get('/subsonic/credentials', (req, res) => {
+  try {
+    res.json({ ok: true, credentials: listSubsonicCredentials(req.user.id) })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+/** 新增访客凭证：type=apiKey|password，name=备注；apiKey 可不填 secret（自动生成） */
+settingsRouter.post('/subsonic/credentials', (req, res) => {
+  try {
+    const item = createSubsonicCredential(req.user.id, {
+      name: req.body?.name,
+      type: req.body?.type,
+      secret: req.body?.secret,
+    })
+    res.json({ ok: true, credential: item, credentials: listSubsonicCredentials(req.user.id) })
+  } catch (e) {
+    res.status(400).json({ error: e.message })
+  }
+})
+
+/** 更新访客凭证：备注 / 启停 / 重设 secret */
+settingsRouter.patch('/subsonic/credentials/:id', (req, res) => {
+  try {
+    const item = updateSubsonicCredential(req.user.id, req.params.id, {
+      name: req.body?.name,
+      enabled: req.body?.enabled,
+      secret: req.body?.secret,
+    })
+    res.json({ ok: true, credential: item, credentials: listSubsonicCredentials(req.user.id) })
+  } catch (e) {
+    const status = /不存在/.test(e.message || '') ? 404 : 400
+    res.status(status).json({ error: e.message })
+  }
+})
+
+/** 删除访客凭证 */
+settingsRouter.delete('/subsonic/credentials/:id', (req, res) => {
+  try {
+    deleteSubsonicCredential(req.user.id, req.params.id)
+    res.json({ ok: true, credentials: listSubsonicCredentials(req.user.id) })
+  } catch (e) {
+    const status = /不存在/.test(e.message || '') ? 404 : 400
+    res.status(status).json({ error: e.message })
   }
 })
 

@@ -154,7 +154,8 @@ export function getProbeCell(sourceId, platform) {
 }
 
 /**
- * 取链权重分：成功越快越高；失败/宕机大幅降权。
+ * 取链权重分：同平台成功音源按监测耗时连续打分（越快越高），
+ * 例如 0.2s > 0.5s > 1.2s > 3s；失败/宕机大幅降权。
  * 与播放健康分叠加使用。
  */
 export function getProbeScore(sourceId, platform) {
@@ -162,14 +163,25 @@ export function getProbeScore(sourceId, platform) {
   if (!summary || summary.sampleCount < 1) return 0
   if (summary.level === 'down') return -220
   if (summary.level === 'fail') return -120
-  if (summary.level === 'watch') return 10
-  // ok：按延迟给 20~80
-  const ms = summary.avgMs || summary.lastMs || 5000
-  if (ms <= 1500) return 80
-  if (ms <= 3000) return 55
-  if (ms <= 6000) return 35
-  if (ms <= 12000) return 20
-  return 10
+  if (summary.level === 'watch') {
+    // 观察态仍按最近耗时给一点正分，避免完全打乱排序
+    const watchMs = Math.max(80, Number(summary.lastMs) || Number(summary.avgMs) || 8000)
+    return Math.max(5, Math.min(25, latencyScoreFromMs(watchMs) - 40))
+  }
+  // ok：优先用最近一次成功耗时，更能反映时效
+  const ms = Math.max(
+    50,
+    (summary.recentOk && Number(summary.lastMs) > 0)
+      ? Number(summary.lastMs)
+      : (Number(summary.avgMs) || Number(summary.lastMs) || 5000),
+  )
+  return latencyScoreFromMs(ms)
+}
+
+/** 连续延迟分：约 0.1s→90 … 0.5s→72 … 1.2s→58 … 3s→42 … 10s→22 */
+function latencyScoreFromMs(ms) {
+  const n = Math.max(50, Number(ms) || 5000)
+  return Math.round(Math.max(10, Math.min(90, 118 - Math.log10(n) * 32)))
 }
 
 export function setProbeMeta(patch = {}) {

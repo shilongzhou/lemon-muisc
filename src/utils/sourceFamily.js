@@ -94,7 +94,7 @@ function pickNewestVersion(members) {
  *   primary: object,
  * }>}
  */
-export function buildSourceDisplayRows(list = []) {
+export function buildSourceDisplayRows(list = [], { activeFirst = false } = {}) {
   const buckets = new Map()
   for (const s of list) {
     if (!s?.id) continue
@@ -129,7 +129,25 @@ export function buildSourceDisplayRows(list = []) {
       primary: members[0],
     })
   }
-  return rows
+
+  if (!activeFirst) return rows
+  const activeIds = (list || []).filter((s) => s?.active).map((s) => s.id)
+  return sortSourceDisplayRowsByActive(rows, activeIds)
+}
+
+/** 已激活（含部分激活）排前，便于管理正在使用的音源 */
+export function sortSourceDisplayRowsByActive(rows = [], activeIds = []) {
+  const rank = (row) => {
+    if (isRowFullyActive(row, activeIds)) return 0
+    if (isRowPartiallyActive(row, activeIds)) return 1
+    if (isRowAnyActive(row, activeIds)) return 2
+    return 3
+  }
+  return [...rows].sort((a, b) => {
+    const d = rank(a) - rank(b)
+    if (d) return d
+    return String(a?.name || '').localeCompare(String(b?.name || ''), 'zh')
+  })
 }
 
 export function rowMemberIds(row) {
