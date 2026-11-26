@@ -28,6 +28,7 @@ import {
   setPathsAccessPolicy,
   normalizePathsAccessPolicy,
 } from '../utils/filePaths.js'
+import { recordClientApp, recordClientSurface, resolveLemonClientId } from '../utils/featureUsage.js'
 import {
   getDownloadAllowed,
   setDownloadAllowed,
@@ -241,6 +242,10 @@ authRouter.post('/login', (req, res) => {
     }
 
     recordLoginAttempt(req, true)
+    try {
+      recordClientSurface(user.id, req.headers?.['user-agent'])
+      recordClientApp(user.id, resolveLemonClientId(req))
+    } catch {}
     const session = createSession(user.id, Boolean(remember))
     setAuthCookie(res, session.token, session.ttl || Math.max(0, session.expiresAt - Math.floor(Date.now() / 1000)))
     res.json({

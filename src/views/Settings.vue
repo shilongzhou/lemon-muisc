@@ -87,13 +87,55 @@
                   <span class="slider"></span>
                 </label>
               </div>
+              <template v-if="isAdminUser">
+                <div class="account-block-title" style="margin-top: 1rem">自动备份（全站）</div>
+                <p class="account-block-desc">
+                  歌单、收藏、音源、播客等变更后，停止操作一段时间再写入下载目录下的 <code>lemon-backups</code>；也可立刻手动备份一份。
+                </p>
+                <div class="setting-item">
+                  <div class="setting-item-info">
+                    <div class="setting-item-label">停止操作后多久备份</div>
+                    <div class="setting-item-desc">连续操作会不断延后；听歌历史不触发</div>
+                  </div>
+                  <div class="setting-item-action">
+                    <AppSelect
+                      v-model="settings['backup.autoQuietMinutes']"
+                      :options="backupQuietMinuteOptions"
+                      min-width="120px"
+                      @change="saveSetting('backup.autoQuietMinutes')"
+                    />
+                  </div>
+                </div>
+                <div class="account-actions">
+                  <button class="btn-primary btn-sm" type="button" :disabled="manualBackupBusy" @click="runManualBackup">
+                    {{ manualBackupBusy ? '备份中…' : '立即备份到下载目录' }}
+                  </button>
+                </div>
+              </template>
             </div>
-            <div class="account-block">
-              <div class="account-block-title">Subsonic 协议</div>
-              <p class="account-block-desc">
-                让 Symfonium、Amperfy、Ultrasonic 等 Subsonic / OpenSubsonic 客户端连接本机音乐库。
-                服务器地址填下方「服务根地址」，路径为 <code>/rest</code>。
+          </div>
+        </section>
+
+        <section class="account-zone account-zone-subsonic">
+          <header class="account-zone-head">
+            <div>
+              <h4 class="account-zone-title">Subsonic 连接</h4>
+              <p class="account-zone-desc">
+                用 Symfonium、Amperfy、Ultrasonic、Flacbox 等连接本机音乐库。客户端一般只填「服务根地址」，多数 App 会自动加 <code>/rest</code>，不必手填路径。
               </p>
+            </div>
+            <button class="btn-ghost btn-sm" type="button" :disabled="subsonicBusy" @click="loadSubsonicInfo">刷新</button>
+          </header>
+
+          <ul class="subsonic-auth-ways">
+            <li><strong>密码</strong>：用户名 + 登录密码（或连接密码）</li>
+            <li><strong>Token</strong>：须先设连接密码，客户端用其计算 t/s</li>
+            <li><strong>API Key</strong>：只填下方 Key（OpenSubsonic，勿与前两种混用）</li>
+          </ul>
+
+          <div class="subsonic-layout">
+            <div class="account-block">
+              <div class="account-block-title">连接信息</div>
               <label class="field-inline account-field">
                 <span>服务根地址</span>
                 <input :value="subsonicInfo.serverUrl" readonly @focus="$event.target.select()" />
@@ -106,6 +148,11 @@
                 <span>用户名</span>
                 <input :value="subsonicInfo.username" readonly @focus="$event.target.select()" />
               </label>
+              <p class="account-block-desc">服务器栏填服务根地址即可；仅当客户端要求填完整 REST 地址时才用下方带 <code>/rest</code> 的地址。详见 <code>docs/subsonic.md</code>。</p>
+            </div>
+
+            <div class="account-block">
+              <div class="account-block-title">鉴权凭证</div>
               <label class="field-inline account-field">
                 <span>API Key</span>
                 <input :value="subsonicInfo.apiKey" readonly @focus="$event.target.select()" />
@@ -113,21 +160,68 @@
               <div class="account-actions">
                 <button class="btn-ghost btn-sm" type="button" :disabled="subsonicBusy" @click="copySubsonicApiKey">复制 API Key</button>
                 <button class="btn-ghost btn-sm" type="button" :disabled="subsonicBusy" @click="rotateSubsonicApiKey">更换 API Key</button>
-                <button class="btn-ghost btn-sm" type="button" :disabled="subsonicBusy" @click="loadSubsonicInfo">刷新</button>
               </div>
+
+              <div class="subsonic-divider"></div>
+
               <label class="field-inline account-field">
                 <span>连接密码</span>
                 <input
                   v-model="subsonicAppPassword"
                   type="password"
                   autocomplete="new-password"
-                  :placeholder="subsonicInfo.hasAppPassword ? '已设置，留空保存可清除' : '可选；Token 鉴权客户端需要'"
+                  :placeholder="subsonicInfo.hasAppPassword ? '已设置，留空保存可清除' : '可选；不想填登录密码时再设'"
                 />
               </label>
               <p class="account-block-desc">
-                默认可直接用柠檬登录密码（明文密码鉴权）。Flacbox 等客户端常用 Token（t/s）鉴权，必须先设置下方连接密码，否则会报登录错误。
-                当前：{{ subsonicInfo.hasAppPassword ? '已设置连接密码' : '未设置连接密码' }}
+                可选专用音乐密码，给家人朋友使用情况下不泄露密码，避免填写柠檬登录密码。Token 鉴权必须设置；密码鉴权可不设。
               </p>
+              <div v-if="subsonicInfo.hasAppPassword" class="subsonic-saved-password">
+                <button
+                  class="subsonic-reveal-toggle"
+                  type="button"
+                  :aria-expanded="subsonicAppPasswordRevealed ? 'true' : 'false'"
+                  @click="toggleSubsonicAppPasswordReveal"
+                >
+                  {{ subsonicAppPasswordRevealed ? '收起已保存的连接密码' : '已设置连接密码 · 点击展开' }}
+                </button>
+                <div v-if="subsonicAppPasswordRevealed" class="subsonic-reveal-panel">
+                  <div class="subsonic-reveal-row">
+                    <span class="subsonic-reveal-label">已保存</span>
+                    <code class="subsonic-reveal-value" :class="{ plain: subsonicAppPasswordPeeking }">{{
+                      subsonicInfo.appPassword
+                        ? (subsonicAppPasswordPeeking ? subsonicInfo.appPassword : '•'.repeat(Math.max(8, subsonicInfo.appPassword.length)))
+                        : '（读取中…）'
+                    }}</code>
+                    <button
+                      class="subsonic-peek-btn"
+                      type="button"
+                      title="按住显示"
+                      aria-label="按住显示连接密码"
+                      :disabled="!subsonicInfo.appPassword"
+                      @pointerdown.prevent="startSubsonicAppPasswordPeek"
+                      @pointerup="stopSubsonicAppPasswordPeek"
+                      @pointerleave="stopSubsonicAppPasswordPeek"
+                      @pointercancel="stopSubsonicAppPasswordPeek"
+                      @blur="stopSubsonicAppPasswordPeek"
+                    >
+                      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                        <path
+                          v-if="!subsonicAppPasswordPeeking"
+                          fill="currentColor"
+                          d="M12 5c-5 0-9.3 3.1-11 7 1.7 3.9 6 7 11 7s9.3-3.1 11-7c-1.7-3.9-6-7-11-7zm0 12a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-2.5A2.5 2.5 0 1 0 12 9a2.5 2.5 0 0 0 0 5z"
+                        />
+                        <path
+                          v-else
+                          fill="currentColor"
+                          d="M2.1 3.5 3.5 2.1l18.4 18.4-1.4 1.4-3.1-3.1A12.6 12.6 0 0 1 12 19c-5 0-9.3-3.1-11-7a13.5 13.5 0 0 1 4.7-5.2L2.1 3.5zM12 7c5 0 9.3 3.1 11 7a13.4 13.4 0 0 1-3.3 4.1l-2.3-2.3A5 5 0 0 0 9.2 8.6L7.1 6.5C8.6 6.1 10.3 7 12 7zm-2.8 2.8A2.5 2.5 0 0 1 14.2 14l-5-5z"
+                        />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <p v-else class="account-block-desc">当前：未设置连接密码</p>
               <div class="account-actions">
                 <button class="btn-primary btn-sm" type="button" :disabled="subsonicBusy" @click="saveSubsonicAppPassword">
                   {{ subsonicBusy ? '保存中…' : '保存连接密码' }}
@@ -1799,17 +1893,29 @@ const deleteConfirmUser = ref(null)
 const deletingUser = ref(false)
 const accountSaving = ref(false)
 const backupBusy = ref(false)
+const manualBackupBusy = ref(false)
 const backupMerge = ref(false)
 const backupFileInput = ref(null)
+const BACKUP_QUIET_MINUTES_KEY = 'backup.autoQuietMinutes'
+const backupQuietMinuteOptions = [
+  { value: '5', label: '5 分钟' },
+  { value: '10', label: '10 分钟' },
+  { value: '15', label: '15 分钟' },
+  { value: '30', label: '30 分钟' },
+  { value: '60', label: '60 分钟' },
+]
 const passwordChanging = ref(false)
 const subsonicBusy = ref(false)
 const subsonicAppPassword = ref('')
+const subsonicAppPasswordRevealed = ref(false)
+const subsonicAppPasswordPeeking = ref(false)
 const subsonicInfo = reactive({
   username: '',
   serverUrl: '',
   restBaseUrl: '',
   apiKey: '',
   hasAppPassword: false,
+  appPassword: '',
 })
 const accountForm = reactive({
   username: '',
@@ -3009,19 +3115,54 @@ async function loadSubsonicInfo() {
     subsonicInfo.serverUrl = res.serverUrl || ''
     subsonicInfo.restBaseUrl = res.restBaseUrl || ''
     subsonicInfo.apiKey = res.apiKey || ''
-    subsonicInfo.hasAppPassword = Boolean(res.hasAppPassword)
+    subsonicInfo.hasAppPassword = Boolean(res.hasAppPassword || res.appPassword)
+    subsonicInfo.appPassword = String(res.appPassword || '')
+    if (!subsonicInfo.hasAppPassword) {
+      subsonicInfo.appPassword = ''
+      subsonicAppPasswordRevealed.value = false
+    }
   } catch (e) {
     showToast(e.message || '读取 Subsonic 信息失败', 'error')
   }
+}
+
+async function toggleSubsonicAppPasswordReveal() {
+  if (subsonicAppPasswordRevealed.value) {
+    subsonicAppPasswordRevealed.value = false
+    subsonicAppPasswordPeeking.value = false
+    return
+  }
+  subsonicAppPasswordRevealed.value = true
+  subsonicAppPasswordPeeking.value = false
+  // 展开时再拉一次，避免热更新 / 旧缓存导致空白
+  try {
+    await loadSubsonicInfo()
+    if (subsonicInfo.hasAppPassword && !subsonicInfo.appPassword) {
+      showToast('未能读取连接密码，请确认后端已更新并刷新页面', 'error')
+    }
+  } catch {}
+}
+
+function startSubsonicAppPasswordPeek(ev) {
+  if (!subsonicInfo.appPassword) return
+  subsonicAppPasswordPeeking.value = true
+  try { ev.currentTarget?.setPointerCapture?.(ev.pointerId) } catch {}
+}
+
+function stopSubsonicAppPasswordPeek() {
+  subsonicAppPasswordPeeking.value = false
 }
 
 async function saveSubsonicAppPassword() {
   if (subsonicBusy.value) return
   subsonicBusy.value = true
   try {
-    await api.settings.subsonicSetAppPassword(subsonicAppPassword.value)
+    const res = await api.settings.subsonicSetAppPassword(subsonicAppPassword.value)
     subsonicAppPassword.value = ''
+    subsonicInfo.hasAppPassword = Boolean(res?.hasAppPassword || res?.appPassword)
+    subsonicInfo.appPassword = String(res?.appPassword || '')
     await loadSubsonicInfo()
+    if (subsonicInfo.hasAppPassword) subsonicAppPasswordRevealed.value = true
     showToast(subsonicInfo.hasAppPassword ? '连接密码已保存' : '连接密码已清除', 'success')
   } catch (e) {
     showToast(e.message || '保存失败', 'error')
@@ -3083,6 +3224,21 @@ async function exportBackup() {
     showToast(e.message || '导出失败', 'error')
   } finally {
     backupBusy.value = false
+  }
+}
+
+async function runManualBackup() {
+  if (!isAdminUser.value || manualBackupBusy.value) return
+  manualBackupBusy.value = true
+  try {
+    const res = await api.backup.manual()
+    const name = res?.fileName || '备份文件'
+    const dir = res?.relativeDir || 'lemon-backups'
+    showToast(`已备份到下载目录「${dir}」：${name}`, 'success')
+  } catch (e) {
+    showToast(e.message || '手动备份失败', 'error')
+  } finally {
+    manualBackupBusy.value = false
   }
 }
 
@@ -3464,6 +3620,10 @@ onMounted(async () => {
       settings['download.playlistBatchSize'] = '50'
     }
     if (!settings['download.playlistIntervalHours']) settings['download.playlistIntervalHours'] = '24'
+    const quietAllowed = backupQuietMinuteOptions.map((o) => o.value)
+    if (!quietAllowed.includes(String(settings[BACKUP_QUIET_MINUTES_KEY] || ''))) {
+      settings[BACKUP_QUIET_MINUTES_KEY] = '10'
+    }
     if (!['ask', 'skip', 'overwrite'].includes(settings['download.existFileMode'])) {
       settings['download.existFileMode'] = settings['download.skipExistFile'] === 'false' ? 'overwrite' : 'ask'
     }
@@ -6879,6 +7039,41 @@ function showToast(text, type = 'info') {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
+.account-zone-subsonic {
+  gap: 14px;
+}
+.subsonic-auth-ways {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.subsonic-auth-ways li {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-card, var(--bg));
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+.subsonic-auth-ways strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.subsonic-layout {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.subsonic-divider {
+  height: 1px;
+  margin: 2px 0;
+  background: var(--border-light);
+}
 .account-block {
   display: flex;
   flex-direction: column;
@@ -6908,6 +7103,94 @@ function showToast(text, type = 'info') {
 }
 .account-field input { width: 100%; min-width: 0; }
 .account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.subsonic-saved-password {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.subsonic-reveal-toggle {
+  align-self: flex-start;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent, #3d7eff);
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+  text-align: left;
+}
+.subsonic-reveal-toggle:hover {
+  text-decoration: underline;
+}
+.subsonic-reveal-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-light);
+  background: color-mix(in srgb, var(--bg-elevated, var(--bg)) 88%, transparent);
+}
+.subsonic-reveal-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.subsonic-reveal-label {
+  flex-shrink: 0;
+  width: 3.5em;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.subsonic-reveal-value {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-light);
+  background: var(--bg, #fff);
+  color: var(--text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.4;
+  letter-spacing: 0.12em;
+  word-break: break-all;
+  user-select: none;
+}
+.subsonic-reveal-value.plain {
+  color: var(--text);
+  letter-spacing: normal;
+  user-select: all;
+}
+.subsonic-peek-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  margin: 0;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-elevated, var(--bg));
+  color: var(--text-secondary);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+.subsonic-peek-btn:hover:not(:disabled),
+.subsonic-peek-btn:active:not(:disabled) {
+  color: var(--accent, #3d7eff);
+  border-color: color-mix(in srgb, var(--accent, #3d7eff) 35%, var(--border-light));
+}
+.subsonic-peek-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .user-table { display: flex; flex-direction: column; gap: 8px; }
 /* 表头与每行是独立 grid：操作列不能用 auto，否则列宽互不相同导致对不齐 */
 .user-table-head,
@@ -6988,12 +7271,16 @@ function showToast(text, type = 'info') {
   margin-top: 16px;
 }
 @media (max-width: 1100px) {
-  .account-zone-grid {
+  .account-zone-grid,
+  .subsonic-layout,
+  .subsonic-auth-ways {
     grid-template-columns: 1fr;
   }
 }
 @media (max-width: 768px) {
-  .account-zone-grid {
+  .account-zone-grid,
+  .subsonic-layout,
+  .subsonic-auth-ways {
     grid-template-columns: 1fr;
   }
   .account-zone-head {

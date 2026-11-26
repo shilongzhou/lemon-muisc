@@ -275,26 +275,20 @@ server.listen(PORT, '::', () => {
       .catch(() => {})
   }, 10 * 60 * 1000).unref?.()
 
-  // 5) ~12min：版本检查 / 自动备份
-  setTimeout(() => {
-    import('./utils/autoUserBackup.js')
-      .then(({ runAutoBackupVersionCheck }) => runAutoBackupVersionCheck())
-      .catch(() => {})
-  }, 12 * 60 * 1000).unref?.()
-
-  // 6) ~15min：音乐库目录监测（大库指纹 walk 很重）
+  // 5) ~15min：音乐库目录监测（大库指纹 walk 很重）
+  // 自动备份改为「用户数据变更后安静 10 分钟」触发，不再拉 GitHub 新版本备份
   setTimeout(() => {
     startLibraryAutoWatch()
   }, 15 * 60 * 1000).unref?.()
 
-  // 7) ~30min：发现页预热（内部默认再隔 6h）
+  // 6) ~30min：发现页预热（内部默认再隔 6h）
   setTimeout(() => {
     import('./utils/discoverFeedWarm.js')
       .then(({ startDiscoverFeedWarm }) => startDiscoverFeedWarm())
       .catch(() => {})
   }, 30 * 60 * 1000).unref?.()
 
-  // 8) ~35min：情绪分析补跑（最耗 CPU，最后）
+  // 7) ~35min：情绪分析补跑（最耗 CPU，最后）
   setTimeout(() => {
     import('./utils/moodAnalyzeJob.js')
       .then(({ scheduleMoodAutoAnalyze }) => scheduleMoodAutoAnalyze({ delayMs: 5000 }))

@@ -1,31 +1,35 @@
 /**
  * 自动把音源 / 歌单 / 收藏等用户数据备份到下载目录。
  *
- * 触发条件：
- * 1) 检测到 GitHub 有新版本（latest > current）且尚未备份过该版本；
- * 2) 新版本窗口内用户数据（音源/歌单/收藏等）有变化 → 追加完整快照；
- * 3) 没有新版本时，用户数据新增或变更也直接备份（不再依赖版本检查）。
+ * 触发条件：歌单 / 收藏 / 音源 / 播客 / 相关设置等用户数据变更后，
+ * 进入「安静窗口」——期间若持续有操作则不断延后；安静满设定分钟数
+ * 且内容指纹相对上次备份有变化，才写入一份。
  *
+ * 不再因 GitHub 检测到新版本而备份。
  * 备份文件最多保留 MAX_AUTO_BACKUP_FILES 份，超出时删除最早的。
  */
 import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
-import needle from 'needle'
 import { getDB } from '../db.js'
 import { listUsers } from './auth.js'
 import { getLibraryUserData } from './libraryUserData.js'
 import { getUserSettings, setGlobalSettings, USER_SETTING_KEYS } from './userSettings.js'
 import { getSharedDownloadSavePath } from './filePaths.js'
-import { compareVersion, getAppVersion } from './version.js'
+import { getAppVersion } from './version.js'
 import { ensurePodcastTables, listFeeds } from './podcastStore.js'
 
-const REPO = 'jia070310/lemon-muisc'
+/** @deprecated 已取消「检测新版本即备份」，保留键名仅兼容旧数据清理 */
 const STAMP_KEY = 'backup.autoForLatestVersion'
 const FINGERPRINT_KEY = 'backup.autoContentFingerprint'
+const QUIET_MINUTES_KEY = 'backup.autoQuietMinutes'
 const BACKUP_SUBDIR = 'lemon-backups'
 /** 自动备份最多保留份数，超出后删除最早的文件 */
 export const MAX_AUTO_BACKUP_FILES = 20
+/** 可选的安静窗口（分钟） */
+export const AUTO_BACKUP_QUIET_MINUTE_OPTIONS = [5, 10, 15, 30, 60]
+/** 默认安静窗口（毫秒）；实际以设置 backup.autoQuietMinutes 为准 */
+export const AUTO_BACKUP_QUIET_MS = 10 * 60 * 1000
 
 /** 与设置页「导出备份」一致的用户设置键 */
 export const EXPORTABLE_USER_KEYS = [
@@ -55,22 +59,22 @@ function readSetting(key) {
   }
 }
 
-function readStamp() {
-  return readSetting(STAMP_KEY)
-}
-
 function readSavedFingerprint() {
   return readSetting(FINGERPRINT_KEY)
 }
 
-function writeBackupMeta(latestVersion, fingerprint) {
-  setGlobalSettings({
-    [STAMP_KEY]: String(latestVersion || ''),
-    [FINGERPRINT_KEY]: String(fingerprint || ''),
-  })
+/** 读取可配置的安静窗口（毫秒） */
+export function getAutoBackupQuietMs() {
+  const raw = Number.parseInt(String(readSetting(QUIET_MINUTES_KEY) || '10'), 10)
+  const mins = AUTO_BACKUP_QUIET_MINUTE_OPTIONS.includes(raw) ? raw : 10
+  return mins * 60 * 1000
 }
 
-/** 仅更新指纹，不动待升级版本标记 */
+export function getAutoBackupQuietMinutes() {
+  return Math.round(getAutoBackupQuietMs() / 60000)
+}
+
+/** 仅更新内容指纹 */
 function writeFingerprint(fingerprint) {
   setGlobalSettings({ [FINGERPRINT_KEY]: String(fingerprint || '') })
 }
@@ -192,8 +196,8 @@ export function buildUserBackupPayload(user, { includeSources = false } = {}) {
   return payload
 }
 
-/** 全站自动升级备份（含全部用户 + 音源脚本） */
-export function buildAutoBackupPayload({ currentVersion, latestVersion, reason = 'version' } = {}) {
+/** 全站自动备份（含全部用户 + 音源脚本）；reason 多为 content-changed */
+export function buildAutoBackupPayload({ currentVersion, latestVersion, reason = 'content-changed' } = {}) {
   const users = listUsers().map((u) => {
     const userData = getLibraryUserData(u.id)
     return {
@@ -219,7 +223,7 @@ export function buildAutoBackupPayload({ currentVersion, latestVersion, reason =
     exportedAt: new Date().toISOString(),
     currentVersion: String(currentVersion || getAppVersion()),
     latestVersion: String(latestVersion || ''),
-    reason: reason === 'content-changed' ? 'content-changed' : 'version',
+    reason: reason === 'manual' || reason === 'content-changed' ? reason : 'version',
     data: {
       sources: listSourceScripts().map(({ updatedAt, ...rest }) => rest),
       users,
@@ -319,23 +323,16 @@ export function restorePodcastFeeds(userId, feeds) {
 }
 
 /**
+ * @deprecated 已取消版本触发；保留空实现避免旧调用报错。
  * @returns {{ should: boolean, reason: string }}
- * reason: no-update | already-backed-up | version | content-changed
  */
-export function getAutoBackupDecision(currentVersion, latestVersion, fingerprint = null) {
-  if (!latestVersion) return { should: false, reason: 'no-update' }
-  if (compareVersion(latestVersion, currentVersion) <= 0) {
-    return { should: false, reason: 'no-update' }
-  }
-  const fp = fingerprint ?? computeUserDataFingerprint()
-  const stamped = readStamp() === String(latestVersion)
-  if (!stamped) return { should: true, reason: 'version' }
-  if (fp !== readSavedFingerprint()) return { should: true, reason: 'content-changed' }
-  return { should: false, reason: 'already-backed-up' }
+export function getAutoBackupDecision(_currentVersion, _latestVersion, _fingerprint = null) {
+  return { should: false, reason: 'version-backup-disabled' }
 }
 
-export function shouldAutoBackup(currentVersion, latestVersion) {
-  return getAutoBackupDecision(currentVersion, latestVersion).should
+/** @deprecated 已取消版本触发 */
+export function shouldAutoBackup(_currentVersion, _latestVersion) {
+  return false
 }
 
 function safeFilePart(v) {
@@ -381,8 +378,8 @@ export function writeAutoBackupFile(payload, downloadRoot) {
   const dir = path.join(root, BACKUP_SUBDIR)
   fs.mkdirSync(dir, { recursive: true })
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 23)
-  const isContent = payload.reason === 'content-changed'
-  const tag = isContent ? 'upd' : 'ver'
+  const reason = String(payload.reason || '')
+  const tag = reason === 'content-changed' ? 'upd' : reason === 'manual' ? 'manual' : 'ver'
   const current = safeFilePart(payload.currentVersion)
   const latest = safeFilePart(payload.latestVersion)
   const versionPart = latest && latest !== current ? `${current}-to-${latest}` : current
@@ -394,93 +391,26 @@ export function writeAutoBackupFile(payload, downloadRoot) {
 }
 
 /**
- * 若有新版本，且（未备份过该版本 或 用户数据相对上次备份有变化），则写入下载目录。
+ * @deprecated 已取消「检测 GitHub 新版本即备份」；请改用 maybeAutoBackupAfterUserDataChange。
  */
-export function maybeAutoBackupOnUpdate({ currentVersion, latestVersion, downloadRoot } = {}) {
-  const current = String(currentVersion || getAppVersion())
-  const latest = String(latestVersion || '')
-  const fingerprint = computeUserDataFingerprint()
-  const decision = getAutoBackupDecision(current, latest, fingerprint)
-  if (!decision.should) {
-    return { ok: false, skipped: true, reason: decision.reason }
-  }
-  const root = downloadRoot || getSharedDownloadSavePath()
-  if (!root) {
-    return { ok: false, skipped: true, reason: 'no-download-path' }
-  }
-  const payload = buildAutoBackupPayload({
-    currentVersion: current,
-    latestVersion: latest,
-    reason: decision.reason,
-  })
-  const written = writeAutoBackupFile(payload, root)
-  writeBackupMeta(latest, fingerprint)
-  const tip = decision.reason === 'content-changed'
-    ? `新版本窗口内用户数据有变更，已追加备份 → ${written.filePath}`
-    : `检测到新版本 ${latest}（当前 ${current}），已备份 → ${written.filePath}`
-  console.log(`[backup] ${tip}`)
-  return {
-    ok: true,
-    skipped: false,
-    reason: decision.reason,
-    currentVersion: current,
-    latestVersion: latest,
-    fingerprint,
-    ...written,
-    sourceCount: payload.data.sources?.length || 0,
-    userCount: payload.data.users?.length || 0,
-  }
+export function maybeAutoBackupOnUpdate(_opts = {}) {
+  return { ok: false, skipped: true, reason: 'version-backup-disabled' }
 }
 
-export async function fetchLatestVersionTag() {
-  const resp = await needle('get', `https://api.github.com/repos/${REPO}/releases/latest`, {
-    headers: {
-      Accept: 'application/vnd.github+json',
-      'User-Agent': 'lemon-music-nas',
-    },
-    timeout: 12000,
-    parse_response: true,
-  })
-  if (resp.statusCode === 200 && resp.body?.tag_name) {
-    return String(resp.body.tag_name).replace(/^v/i, '')
-  }
-  const tags = await needle('get', `https://api.github.com/repos/${REPO}/tags?per_page=1`, {
-    headers: {
-      Accept: 'application/vnd.github+json',
-      'User-Agent': 'lemon-music-nas',
-    },
-    timeout: 12000,
-    parse_response: true,
-  })
-  if (tags.statusCode === 200 && Array.isArray(tags.body) && tags.body[0]?.name) {
-    return String(tags.body[0].name).replace(/^v/i, '')
-  }
-  return null
-}
-
-/** 启动 / 定时：拉 GitHub 最新版，有更新则备份 */
+/** @deprecated 已取消版本触发备份 */
 export async function runAutoBackupVersionCheck() {
-  try {
-    const currentVersion = getAppVersion()
-    const latestVersion = await fetchLatestVersionTag()
-    if (!latestVersion) {
-      return { ok: false, skipped: true, reason: 'latest-unknown' }
-    }
-    return maybeAutoBackupOnUpdate({ currentVersion, latestVersion })
-  } catch (e) {
-    console.warn('[backup] 自动备份版本检查失败:', e?.message || e)
-    return { ok: false, skipped: true, reason: e?.message || 'check-failed' }
-  }
+  return { ok: false, skipped: true, reason: 'version-backup-disabled' }
 }
 
 /**
- * 用户数据变更后调用：
- * - 若存在待升级版本（stamp > current），沿用版本窗口逻辑，数据有变化则追加快照；
- * - 没有待升级版本时，只要内容指纹有变化就直接备份（源/歌单/收藏等新增或变更）。
- * 防抖，避免批量导入连写多次。
+ * 用户数据变更后调度备份：每次调用都会重置安静计时。
+ * 连续改歌单 / 连下 / 播客操作期间不会写入；安静满 quietMs 后若指纹有变化才备一份。
+ * @param {number} [delayMs] 显式传入时优先（测试用）；否则读设置 backup.autoQuietMinutes
  */
 let _userDataBackupTimer = null
-export function scheduleAutoBackupAfterUserDataChange(delayMs = 2500) {
+export function scheduleAutoBackupAfterUserDataChange(delayMs) {
+  const n = Number(delayMs)
+  const quietMs = Number.isFinite(n) && n > 0 ? n : getAutoBackupQuietMs()
   if (_userDataBackupTimer) clearTimeout(_userDataBackupTimer)
   _userDataBackupTimer = setTimeout(() => {
     _userDataBackupTimer = null
@@ -489,21 +419,21 @@ export function scheduleAutoBackupAfterUserDataChange(delayMs = 2500) {
     } catch (e) {
       console.warn('[backup] 用户数据变更后备份失败:', e?.message || e)
     }
-  }, delayMs)
+  }, quietMs)
   _userDataBackupTimer.unref?.()
 }
 
-export function maybeAutoBackupAfterUserDataChange({ downloadRoot } = {}) {
-  const current = getAppVersion()
-  const latest = readStamp()
-  if (latest && compareVersion(latest, current) > 0) {
-    return maybeAutoBackupOnUpdate({ currentVersion: current, latestVersion: latest, downloadRoot })
+/** 取消待执行的安静备份（测试 / 关服） */
+export function cancelScheduledAutoBackup() {
+  if (_userDataBackupTimer) {
+    clearTimeout(_userDataBackupTimer)
+    _userDataBackupTimer = null
   }
+}
 
+function writeUserDataBackupFile({ downloadRoot, reason }) {
+  const current = getAppVersion()
   const fingerprint = computeUserDataFingerprint()
-  if (fingerprint === readSavedFingerprint()) {
-    return { ok: false, skipped: true, reason: 'already-backed-up' }
-  }
   const root = downloadRoot || getSharedDownloadSavePath()
   if (!root) {
     return { ok: false, skipped: true, reason: 'no-download-path' }
@@ -511,15 +441,14 @@ export function maybeAutoBackupAfterUserDataChange({ downloadRoot } = {}) {
   const payload = buildAutoBackupPayload({
     currentVersion: current,
     latestVersion: current,
-    reason: 'content-changed',
+    reason,
   })
   const written = writeAutoBackupFile(payload, root)
   writeFingerprint(fingerprint)
-  console.log(`[backup] 用户数据有新增/变更（当前版本 ${current}），已自动备份 → ${written.filePath}`)
   return {
     ok: true,
     skipped: false,
-    reason: 'content-changed',
+    reason,
     currentVersion: current,
     latestVersion: current,
     fingerprint,
@@ -527,6 +456,31 @@ export function maybeAutoBackupAfterUserDataChange({ downloadRoot } = {}) {
     sourceCount: payload.data.sources?.length || 0,
     userCount: payload.data.users?.length || 0,
   }
+}
+
+export function maybeAutoBackupAfterUserDataChange({ downloadRoot } = {}) {
+  const fingerprint = computeUserDataFingerprint()
+  if (fingerprint === readSavedFingerprint()) {
+    return { ok: false, skipped: true, reason: 'already-backed-up' }
+  }
+  const result = writeUserDataBackupFile({ downloadRoot, reason: 'content-changed' })
+  if (result.ok) {
+    console.log(`[backup] 用户操作已安静一段时间，数据有变更（当前版本 ${result.currentVersion}），已自动备份 → ${result.filePath}`)
+  }
+  return result
+}
+
+/**
+ * 手动立即备份到下载目录 lemon-backups/（忽略指纹是否变化）。
+ * 写入成功后更新指纹并取消待执行的安静备份。
+ */
+export function runManualUserDataBackup({ downloadRoot } = {}) {
+  const result = writeUserDataBackupFile({ downloadRoot, reason: 'manual' })
+  if (result.ok) {
+    cancelScheduledAutoBackup()
+    console.log(`[backup] 手动备份完成（当前版本 ${result.currentVersion}）→ ${result.filePath}`)
+  }
+  return result
 }
 
 /** 供测试重置 stamp + fingerprint */
@@ -539,4 +493,4 @@ export function _resetAutoBackupStampForTests() {
   } catch {}
 }
 
-export { STAMP_KEY, FINGERPRINT_KEY, BACKUP_SUBDIR }
+export { STAMP_KEY, FINGERPRINT_KEY, BACKUP_SUBDIR, QUIET_MINUTES_KEY }

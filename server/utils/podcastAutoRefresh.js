@@ -4,7 +4,8 @@
 import { listPodcastUserIds, refreshAllFeeds } from './podcastStore.js'
 import { broadcast } from '../ws.js'
 
-const DEFAULT_INTERVAL_MS = 30 * 60 * 1000
+const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000
+const MIN_INTERVAL_MS = 60 * 60 * 1000
 let timer = null
 let running = false
 let started = false
@@ -42,14 +43,16 @@ async function tick() {
 export function startPodcastAutoRefresh(intervalMs = DEFAULT_INTERVAL_MS) {
   if (started) return
   started = true
-  const ms = Math.max(10 * 60 * 1000, Number(intervalMs) || DEFAULT_INTERVAL_MS)
+  const ms = Math.max(MIN_INTERVAL_MS, Number(intervalMs) || DEFAULT_INTERVAL_MS)
   // 启动后错开一段时间再首次刷新，避免开机 IO 高峰
   setTimeout(() => {
     tick().catch(() => {})
     timer = setInterval(() => { tick().catch(() => {}) }, ms)
     timer.unref?.()
   }, 120000).unref?.()
-  console.log(`[podcast-auto] 已安排订阅自动刷新（间隔 ${Math.round(ms / 60000)} 分钟）`)
+  const mins = Math.round(ms / 60000)
+  const label = mins >= 60 ? `${Math.round(mins / 60)} 小时` : `${mins} 分钟`
+  console.log(`[podcast-auto] 已安排订阅自动刷新（间隔 ${label}）`)
 }
 
 export function stopPodcastAutoRefresh() {

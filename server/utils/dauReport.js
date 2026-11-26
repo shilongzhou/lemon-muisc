@@ -177,12 +177,14 @@ export async function reportDailyActive(opts = {}) {
   if (Object.keys(features).length) body.features = features
   if (quality) body.quality = quality
   if (tagVolumes?.length) body.tagVolumes = tagVolumes
-  // 当日访问端绝对值（按登录用户 + UA 粗分）；失败无需回滚
+  // 当日访问端绝对值（UA 粗分 + 柠檬客户端 ID + Subsonic）；失败无需回滚
   if (clientSurfaceSnap?.day) {
     body.clientSurface = {
       day: clientSurfaceSnap.day,
       users: clientSurfaceSnap.users,
       hits: clientSurfaceSnap.hits,
+      apps: clientSurfaceSnap.apps || {},
+      subsonic: clientSurfaceSnap.subsonic || { users: 0, hits: 0 },
     }
   }
 

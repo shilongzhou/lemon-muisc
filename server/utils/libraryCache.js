@@ -9,6 +9,7 @@ import { readMetaLite, isLikelyTagMojibake } from '../meta.js'
 import { mapWithConcurrency } from './asyncPool.js'
 import { splitArtists } from './artistTag.js'
 import { bumpLibraryIndexRevision, getLibraryIndexRevision } from './libraryIndexState.js'
+import { isSameSongForLibraryMatch, normalizeSongTitle, normalizeSongArtist } from './sameSong.js'
 
 let tableReady = false
 let columnsReady = false
@@ -311,34 +312,43 @@ export function findIndexedExistingForDownload(task, { baseName = '', userId = n
     } catch { /* ignore */ }
   }
 
-  // 身份匹配：索引 title/artist（扫描入库后可用），不依赖文件名顺序
-  const title = collapseDupField(task?.name)
-  const artistRaw = collapseDupField(task?.singer || task?.albumArtist)
-  const artist = artistRaw.split(/[/／,，&＆+、]/)[0]?.trim() || ''
-  if (title && artist) {
+  // 身份匹配：与查重/同曲统一口径（繁简、尾部杂文）；读索引字段后在 JS 比对
+  const wantTitle = String(task?.name || '').trim()
+  const wantArtist = String(task?.singer || task?.albumArtist || '').trim()
+  if (wantTitle && wantArtist && normalizeSongTitle(wantTitle) && normalizeSongArtist(wantArtist)) {
     try {
       const rows = db.prepare(`
-        SELECT file_path FROM library_index
-        WHERE lower(trim(title)) = ?
-          AND (
-            lower(trim(artist)) = ?
-            OR lower(trim(artist)) LIKE ?
-            OR lower(trim(artist)) LIKE ?
-          )
-        LIMIT 50
-      `).all(title, artist, `${artist}/%`, `${artist},%`)
-      pushRows(rows)
+        SELECT file_path, title, artist FROM library_index
+        LIMIT 20000
+      `).all()
+      const probe = { name: wantTitle, singer: wantArtist }
+      const matched = []
+      for (const row of rows || []) {
+        if (!row?.file_path) continue
+        if (isSameSongForLibraryMatch(probe, {
+          name: row.title || '',
+          singer: row.artist || '',
+        })) {
+          matched.push({ file_path: row.file_path })
+          if (matched.length >= 50) break
+        }
+      }
+      pushRows(matched)
     } catch { /* ignore */ }
 
-    // 文件名解析兜底：file_base 含歌名与歌手（顺序不限）
-    try {
-      const rows = db.prepare(`
-        SELECT file_path, file_base FROM library_index
-        WHERE file_base LIKE ? AND file_base LIKE ?
-        LIMIT 80
-      `).all(`%${title}%`, `%${artist}%`)
-      pushRows(rows)
-    } catch { /* ignore */ }
+    // 文件名解析兜底：file_base 含歌名与歌手片段（顺序不限；原始串，兼容未入库 title）
+    const titleHint = collapseDupField(wantTitle)
+    const artistHint = collapseDupField(wantArtist).split(/[/／,，&＆+、]/)[0]?.trim() || ''
+    if (titleHint && artistHint) {
+      try {
+        const rows = db.prepare(`
+          SELECT file_path, file_base FROM library_index
+          WHERE file_base LIKE ? AND file_base LIKE ?
+          LIMIT 80
+        `).all(`%${titleHint}%`, `%${artistHint}%`)
+        pushRows(rows)
+      } catch { /* ignore */ }
+    }
   }
 
   return out

@@ -2,7 +2,17 @@ import { Router } from 'express'
 import { getLibraryUserData, setLibraryUserData } from '../utils/libraryUserData.js'
 import { setUserSettings, USER_SETTING_KEYS } from '../utils/userSettings.js'
 import { notifyLibraryUserDataChanged } from '../utils/libraryNotify.js'
-import { buildUserBackupPayload, EXPORTABLE_USER_KEYS, restorePodcastFeeds, restoreSourceScripts } from '../utils/autoUserBackup.js'
+import { requireAdmin } from '../middleware/auth.js'
+import {
+  buildUserBackupPayload,
+  EXPORTABLE_USER_KEYS,
+  restorePodcastFeeds,
+  restoreSourceScripts,
+  runManualUserDataBackup,
+  getAutoBackupQuietMinutes,
+  AUTO_BACKUP_QUIET_MINUTE_OPTIONS,
+  BACKUP_SUBDIR,
+} from '../utils/autoUserBackup.js'
 
 export const backupRouter = Router()
 
@@ -13,6 +23,37 @@ backupRouter.get('/export', (req, res) => {
   } catch (e) {
     res.status(500).json({ error: e.message })
   }
+})
+
+/** 管理员：立即将全站用户数据写入下载目录 lemon-backups/ */
+backupRouter.post('/manual', requireAdmin, (req, res) => {
+  try {
+    const result = runManualUserDataBackup()
+    if (!result.ok) {
+      const msg = result.reason === 'no-download-path' ? '未配置下载目录' : (result.reason || '备份失败')
+      return res.status(400).json({ error: msg, reason: result.reason })
+    }
+    res.json({
+      ok: true,
+      fileName: result.fileName,
+      relativeDir: BACKUP_SUBDIR,
+      quietMinutes: getAutoBackupQuietMinutes(),
+      sourceCount: result.sourceCount,
+      userCount: result.userCount,
+      pruned: result.pruned,
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
+backupRouter.get('/auto-options', requireAdmin, (_req, res) => {
+  res.json({
+    ok: true,
+    quietMinutes: getAutoBackupQuietMinutes(),
+    quietMinuteOptions: AUTO_BACKUP_QUIET_MINUTE_OPTIONS,
+    backupSubdir: BACKUP_SUBDIR,
+  })
 })
 
 backupRouter.post('/import', (req, res) => {

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { initDB, getDB } from '../db.js'
 import { createUser, listUsers } from './auth.js'
 import { setLibraryUserData, getLibraryUserData } from './libraryUserData.js'
-import { setUserSettings } from './userSettings.js'
+import { setUserSettings, setGlobalSettings } from './userSettings.js'
 import {
   buildAutoBackupPayload,
   maybeAutoBackupOnUpdate,
@@ -16,20 +16,33 @@ import {
   computeUserDataFingerprint,
   writeAutoBackupFile,
   pruneAutoBackupFiles,
+  scheduleAutoBackupAfterUserDataChange,
+  cancelScheduledAutoBackup,
+  runManualUserDataBackup,
+  getAutoBackupQuietMs,
+  getAutoBackupQuietMinutes,
   _resetAutoBackupStampForTests,
   MAX_AUTO_BACKUP_FILES,
+  AUTO_BACKUP_QUIET_MS,
   BACKUP_SUBDIR,
+  QUIET_MINUTES_KEY,
 } from './autoUserBackup.js'
-import { compareVersion } from './version.js'
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lemon-backup-test-'))
 const configDir = path.join(tmpRoot, 'config')
 const downloadDir = path.join(tmpRoot, 'downloads')
 let testerId = ''
 
+function backupJsonCount() {
+  const dir = path.join(downloadDir, BACKUP_SUBDIR)
+  if (!fs.existsSync(dir)) return 0
+  return fs.readdirSync(dir).filter((n) => /^lemon-music-backup-.*\.json$/i.test(n)).length
+}
+
 test.before(() => {
   fs.mkdirSync(downloadDir, { recursive: true })
   initDB(configDir)
+  setGlobalSettings({ 'download.savePath': downloadDir })
   const user = createUser({
     username: 'backup_tester',
     password: 'testpass1',
@@ -63,18 +76,52 @@ test.before(() => {
 })
 
 test.after(() => {
+  cancelScheduledAutoBackup()
   try {
     getDB()?.close?.()
   } catch {}
   fs.rmSync(tmpRoot, { recursive: true, force: true })
 })
 
-test('compareVersion and shouldAutoBackup gate', () => {
-  assert.ok(compareVersion('1.2.18', '1.2.17.16') > 0)
+test('version-triggered backup is disabled', () => {
+  assert.equal(shouldAutoBackup('1.2.17.16', '1.2.18.0'), false)
+  assert.equal(getAutoBackupDecision('1.2.17.16', '1.2.18.0').reason, 'version-backup-disabled')
+  const r = maybeAutoBackupOnUpdate({
+    currentVersion: '1.2.17.16',
+    latestVersion: '9.9.9.9',
+    downloadRoot: downloadDir,
+  })
+  assert.equal(r.ok, false)
+  assert.equal(r.reason, 'version-backup-disabled')
+})
+
+test('quiet window default is 10 minutes and follows setting', () => {
+  assert.equal(AUTO_BACKUP_QUIET_MS, 10 * 60 * 1000)
+  setGlobalSettings({ [QUIET_MINUTES_KEY]: '10' })
+  assert.equal(getAutoBackupQuietMinutes(), 10)
+  assert.equal(getAutoBackupQuietMs(), 10 * 60 * 1000)
+  setGlobalSettings({ [QUIET_MINUTES_KEY]: '30' })
+  assert.equal(getAutoBackupQuietMinutes(), 30)
+  assert.equal(getAutoBackupQuietMs(), 30 * 60 * 1000)
+  setGlobalSettings({ [QUIET_MINUTES_KEY]: '999' })
+  assert.equal(getAutoBackupQuietMinutes(), 10)
+  setGlobalSettings({ [QUIET_MINUTES_KEY]: '10' })
+})
+
+test('runManualUserDataBackup always writes even if fingerprint unchanged', () => {
+  cancelScheduledAutoBackup()
   _resetAutoBackupStampForTests()
-  assert.equal(shouldAutoBackup('1.2.17.16', '1.2.17.16'), false)
-  assert.equal(shouldAutoBackup('1.2.17.16', '1.2.18.0'), true)
-  assert.equal(getAutoBackupDecision('1.2.17.16', '1.2.18.0').reason, 'version')
+  const first = runManualUserDataBackup({ downloadRoot: downloadDir })
+  assert.equal(first.ok, true)
+  assert.equal(first.reason, 'manual')
+  assert.match(first.fileName, /-manual-/)
+  const second = runManualUserDataBackup({ downloadRoot: downloadDir })
+  assert.equal(second.ok, true)
+  assert.equal(second.reason, 'manual')
+  assert.notEqual(second.fileName, first.fileName)
+  // 指纹已更新，自动备份应跳过
+  const auto = maybeAutoBackupAfterUserDataChange({ downloadRoot: downloadDir })
+  assert.equal(auto.reason, 'already-backed-up')
 })
 
 test('buildAutoBackupPayload includes sources and playlists', () => {
@@ -93,80 +140,15 @@ test('buildAutoBackupPayload includes sources and playlists', () => {
   assert.ok(u.settings['source.active'])
 })
 
-test('maybeAutoBackupOnUpdate writes once; content change triggers again', () => {
-  _resetAutoBackupStampForTests()
-  const first = maybeAutoBackupOnUpdate({
-    currentVersion: '1.2.17.16',
-    latestVersion: '9.9.9.9',
-    downloadRoot: downloadDir,
-  })
-  assert.equal(first.ok, true)
-  assert.equal(first.reason, 'version')
-  assert.ok(fs.existsSync(first.filePath))
-  assert.ok(first.filePath.includes(BACKUP_SUBDIR))
-  assert.match(first.fileName, /-ver-/)
-
-  const second = maybeAutoBackupOnUpdate({
-    currentVersion: '1.2.17.16',
-    latestVersion: '9.9.9.9',
-    downloadRoot: downloadDir,
-  })
-  assert.equal(second.ok, false)
-  assert.equal(second.skipped, true)
-  assert.equal(second.reason, 'already-backed-up')
-
-  // 新增歌单 → 指纹变化 → 应追加备份
-  const cur = getLibraryUserData(testerId)
-  setLibraryUserData(testerId, {
-    ...cur,
-    playlists: [
-      ...(cur.playlists || []),
-      { id: 'pl_new', name: '新歌单', tracks: [{ name: '新歌' }] },
-    ],
-    revision: (cur.revision || 0) + 1,
-  })
-  assert.notEqual(computeUserDataFingerprint(), first.fingerprint)
-
-  const third = maybeAutoBackupOnUpdate({
-    currentVersion: '1.2.17.16',
-    latestVersion: '9.9.9.9',
-    downloadRoot: downloadDir,
-  })
-  assert.equal(third.ok, true)
-  assert.equal(third.reason, 'content-changed')
-  assert.match(third.fileName, /-upd-/)
-  assert.notEqual(third.filePath, first.filePath)
-  const parsed = JSON.parse(fs.readFileSync(third.filePath, 'utf8'))
-  assert.equal(parsed.reason, 'content-changed')
-  const u = parsed.data.users.find((x) => x.username === 'backup_tester')
-  assert.ok(u.playlists.some((p) => p.id === 'pl_new'))
-
-  // 无新变化再检查应跳过
-  const fourth = maybeAutoBackupOnUpdate({
-    currentVersion: '1.2.17.16',
-    latestVersion: '9.9.9.9',
-    downloadRoot: downloadDir,
-  })
-  assert.equal(fourth.ok, false)
-  assert.equal(fourth.reason, 'already-backed-up')
-  assert.equal(getAutoBackupDecision('1.2.17.16', '9.9.9.9').reason, 'already-backed-up')
-
-  // 新版本号仍会备份
-  const fifth = maybeAutoBackupOnUpdate({
-    currentVersion: '1.2.17.16',
-    latestVersion: '9.9.9.10',
-    downloadRoot: downloadDir,
-  })
-  assert.equal(fifth.ok, true)
-  assert.equal(fifth.reason, 'version')
-})
-
-test('maybeAutoBackupAfterUserDataChange backs up without any new version', () => {
+test('maybeAutoBackupAfterUserDataChange backs up on content change only', () => {
+  cancelScheduledAutoBackup()
   _resetAutoBackupStampForTests()
   const first = maybeAutoBackupAfterUserDataChange({ downloadRoot: downloadDir })
   assert.equal(first.ok, true)
   assert.equal(first.reason, 'content-changed')
   assert.match(first.fileName, /-upd-/)
+  assert.ok(fs.existsSync(first.filePath))
+  assert.ok(first.filePath.includes(BACKUP_SUBDIR))
 
   const second = maybeAutoBackupAfterUserDataChange({ downloadRoot: downloadDir })
   assert.equal(second.ok, false)
@@ -190,11 +172,45 @@ test('maybeAutoBackupAfterUserDataChange backs up without any new version', () =
     favorites: [...(mid.favorites || []), { name: '新收藏', singer: 'B' }],
     revision: (mid.revision || 0) + 1,
   })
+  assert.notEqual(computeUserDataFingerprint(), first.fingerprint)
   const third = maybeAutoBackupAfterUserDataChange({ downloadRoot: downloadDir })
   assert.equal(third.ok, true)
   assert.equal(third.reason, 'content-changed')
   const parsed = JSON.parse(fs.readFileSync(third.filePath, 'utf8'))
   assert.ok(parsed.data.users.some((u) => u.username === 'backup_tester' && u.favorites.length === 2))
+})
+
+test('scheduleAutoBackupAfterUserDataChange resets quiet timer', async () => {
+  cancelScheduledAutoBackup()
+  _resetAutoBackupStampForTests()
+
+  const seeded = maybeAutoBackupAfterUserDataChange({ downloadRoot: downloadDir })
+  assert.equal(seeded.ok, true)
+
+  const mid = getLibraryUserData(testerId)
+  setLibraryUserData(testerId, {
+    ...mid,
+    playlists: [
+      ...(mid.playlists || []),
+      { id: `pl_quiet_${Date.now()}`, name: '安静窗口歌单', tracks: [] },
+    ],
+    revision: (mid.revision || 0) + 1,
+  })
+
+  const beforeCount = backupJsonCount()
+  // t0 schedule 120ms；t40 再 schedule → 应在约 t160 才写出，t100 时仍未写
+  scheduleAutoBackupAfterUserDataChange(120)
+  await new Promise((r) => setTimeout(r, 40))
+  scheduleAutoBackupAfterUserDataChange(120)
+  await new Promise((r) => setTimeout(r, 60))
+  assert.equal(backupJsonCount(), beforeCount, 'quiet window should still be open')
+
+  await new Promise((r) => setTimeout(r, 90))
+  assert.equal(backupJsonCount(), beforeCount + 1, 'backup after quiet window')
+
+  const again = maybeAutoBackupAfterUserDataChange({ downloadRoot: downloadDir })
+  assert.equal(again.reason, 'already-backed-up')
+  cancelScheduledAutoBackup()
 })
 
 test('pruneAutoBackupFiles keeps newest MAX_AUTO_BACKUP_FILES', () => {

@@ -41,7 +41,7 @@ export function notifyLibraryRemoved(filePaths, extra = {}) {
 /** 通知前端用户库数据已更新（歌单/收藏/最近播放，多设备同步） */
 export function notifyLibraryUserDataChanged(userId, extra = {}) {
   broadcast('library:user-data-changed', { ...extra }, userId)
-  // 有新版本待升级时：用户数据变更则追加自动备份
+  // 用户数据变更：重置安静窗口，停止操作一段时间后再自动备份
   import('./autoUserBackup.js')
     .then(({ scheduleAutoBackupAfterUserDataChange }) => scheduleAutoBackupAfterUserDataChange())
     .catch(() => {})

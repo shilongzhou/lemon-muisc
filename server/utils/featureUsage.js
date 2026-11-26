@@ -1,9 +1,16 @@
 /**
  * 功能使用计数 + 播放/下载结果 + 访问端形态，供日活心跳附带上报。
  * 更具体的路径须排在通用前缀（如 /library）之前。
+ *
+ * 客户端标识（柠檬 API）：
+ *   优先读请求头 X-Lemon-Client（也可 X-Client-Id / ?client=）
+ *   推荐值：web / lemon-music-ios / lmplayer；自定义用小写 slug（如 lemusic）
+ *
+ * Subsonic：访问 /rest 即计入「Subsonic」用户数，不做客户端名细分
  */
 
 const CLIENT_SURFACE_KEYS = ['mobile', 'pc', 'client', 'other']
+const MAX_CLIENT_APP_KEYS = 40
 const TZ = 'Asia/Shanghai'
 
 /** @type {Array<[string, string]>} path 前缀 → feature key */
@@ -48,12 +55,19 @@ const quality = {
   downloadFail: 0,
 }
 
-/** @type {{ day: string, users: Record<string, Set<string>>, hits: Record<string, number> }} */
-let clientSurfaceState = {
-  day: '',
-  users: emptyClientSurfaceSets(),
-  hits: emptyClientSurfaceHits(),
-}
+/**
+ * @typedef {{
+ *   day: string,
+ *   users: Record<string, Set<string>>,
+ *   hits: Record<string, number>,
+ *   apps: Record<string, { users: Set<string>, hits: number }>,
+ *   subsonicUsers: Set<string>,
+ *   subsonicHits: number,
+ * }} ClientSurfaceState
+ */
+
+/** @type {ClientSurfaceState} */
+let clientSurfaceState = emptyClientSurfaceState()
 
 function emptyClientSurfaceSets() {
   return {
@@ -66,6 +80,52 @@ function emptyClientSurfaceSets() {
 
 function emptyClientSurfaceHits() {
   return { mobile: 0, pc: 0, client: 0, other: 0 }
+}
+
+function emptyClientSurfaceState(day = '') {
+  return {
+    day,
+    users: emptyClientSurfaceSets(),
+    hits: emptyClientSurfaceHits(),
+    apps: Object.create(null),
+    subsonicUsers: new Set(),
+    subsonicHits: 0,
+  }
+}
+
+/**
+ * 规范客户端 ID：小写 slug，最长 64；非法返回空串
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function normalizeClientId(raw) {
+  const s = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s/]+/g, '-')
+    .replace(/[^a-z0-9._+-]/g, '')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64)
+  if (!s) return ''
+  if (!/^[a-z0-9]/.test(s)) return ''
+  return s
+}
+
+/**
+ * 从柠檬 API 请求解析客户端 ID（未传则 unknown）
+ * @param {import('express').Request} req
+ * @returns {string}
+ */
+export function resolveLemonClientId(req) {
+  const h = req?.headers || {}
+  const fromHeader =
+    h['x-lemon-client']
+    || h['x-client-id']
+    || h['x-client-name']
+  const q = req?.query || {}
+  const fromQuery = q.client ?? q.clientId ?? q.client_id
+  const id = normalizeClientId(fromHeader || fromQuery)
+  return id || 'unknown'
 }
 
 function shanghaiDay(date = new Date()) {
@@ -83,11 +143,7 @@ function shanghaiDay(date = new Date()) {
 
 function ensureClientSurfaceDay(day = shanghaiDay()) {
   if (clientSurfaceState.day === day) return
-  clientSurfaceState = {
-    day,
-    users: emptyClientSurfaceSets(),
-    hits: emptyClientSurfaceHits(),
-  }
+  clientSurfaceState = emptyClientSurfaceState(day)
 }
 
 /**
@@ -139,8 +195,88 @@ export function recordClientSurface(userId, ua) {
 }
 
 /**
+ * 柠檬 API：按客户端 ID（X-Lemon-Client）记用户数
+ * @param {string|number} userId
+ * @param {string} [clientId]
+ */
+export function recordClientApp(userId, clientId) {
+  const uid = String(userId || '').trim()
+  if (!uid) return
+  const id = normalizeClientId(clientId) || 'unknown'
+  ensureClientSurfaceDay()
+  let row = clientSurfaceState.apps[id]
+  if (!row) {
+    const keys = Object.keys(clientSurfaceState.apps)
+    if (keys.length >= MAX_CLIENT_APP_KEYS && !clientSurfaceState.apps[id]) {
+      // 超额时并入 other，避免无限膨胀
+      row = clientSurfaceState.apps.other
+      if (!row) {
+        row = { users: new Set(), hits: 0 }
+        clientSurfaceState.apps.other = row
+      }
+    } else {
+      row = { users: new Set(), hits: 0 }
+      clientSurfaceState.apps[id] = row
+    }
+  }
+  row.users.add(uid)
+  row.hits += 1
+}
+
+/**
+ * Subsonic / OpenSubsonic：只按登录用户计入「Subsonic」总数，不做客户端名细分
+ * @param {string|number} userId
+ */
+export function recordSubsonicClient(userId) {
+  const uid = String(userId || '').trim()
+  if (!uid) return
+  ensureClientSurfaceDay()
+  clientSurfaceState.subsonicUsers.add(uid)
+  clientSurfaceState.subsonicHits += 1
+}
+
+/**
+ * 取 Top-N 应用/客户端计数（按 hits）
+ * @param {Record<string, { users: Set<string>|number, hits: number, label?: string }>} map
+ * @param {number} limit
+ */
+function topCountedMap(map, limit) {
+  /** @type {Array<{ key: string, users: number, hits: number, label?: string }>} */
+  const rows = []
+  for (const [key, row] of Object.entries(map || {})) {
+    if (!row) continue
+    const users = row.users instanceof Set ? row.users.size : Math.floor(Number(row.users) || 0)
+    const hits = Math.floor(Number(row.hits) || 0)
+    if (!users && !hits) continue
+    rows.push({
+      key,
+      users,
+      hits,
+      ...(row.label ? { label: String(row.label).slice(0, 64) } : {}),
+    })
+  }
+  rows.sort((a, b) => b.hits - a.hits || b.users - a.users || a.key.localeCompare(b.key))
+  /** @type {Record<string, { users: number, hits: number, label?: string }>} */
+  const out = Object.create(null)
+  for (const row of rows.slice(0, limit)) {
+    out[row.key] = {
+      users: row.users,
+      hits: row.hits,
+      ...(row.label ? { label: row.label } : {}),
+    }
+  }
+  return out
+}
+
+/**
  * 当日绝对值快照（不清空），供心跳上报。
- * @returns {{ day: string, users: Record<string, number>, hits: Record<string, number> }}
+ * @returns {{
+ *   day: string,
+ *   users: Record<string, number>,
+ *   hits: Record<string, number>,
+ *   apps: Record<string, { users: number, hits: number }>,
+ *   subsonic: { users: number, hits: number },
+ * }}
  */
 export function peekClientSurface() {
   ensureClientSurfaceDay()
@@ -152,7 +288,16 @@ export function peekClientSurface() {
     users[k] = clientSurfaceState.users[k].size
     hits[k] = clientSurfaceState.hits[k] || 0
   }
-  return { day: clientSurfaceState.day, users, hits }
+  return {
+    day: clientSurfaceState.day,
+    users,
+    hits,
+    apps: topCountedMap(clientSurfaceState.apps, MAX_CLIENT_APP_KEYS),
+    subsonic: {
+      users: clientSurfaceState.subsonicUsers.size,
+      hits: clientSurfaceState.subsonicHits || 0,
+    },
+  }
 }
 
 /**
@@ -316,6 +461,7 @@ export function featureUsageMiddleware(req, res, next) {
     const userId = req.user?.id
     if (userId != null && String(userId).trim()) {
       recordClientSurface(userId, req.headers?.['user-agent'])
+      recordClientApp(userId, resolveLemonClientId(req))
     }
 
     if (isPlayUrlPath(req.path || '')) {

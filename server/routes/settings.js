@@ -111,19 +111,22 @@ settingsRouter.put('/', (req, res) => {
 settingsRouter.get('/subsonic', (req, res) => {
   try {
     const apiKey = ensureSubsonicApiKey(req.user.id)
-    const hasAppPassword = Boolean(getSubsonicAppPassword(req.user.id))
+    const appPassword = getSubsonicAppPassword(req.user.id)
     const proto = req.protocol || 'http'
     const host = req.get('host') || 'localhost:7983'
     res.json({
       ok: true,
       username: req.user.username,
-      hasAppPassword,
+      hasAppPassword: Boolean(appPassword),
+      /** 仅返回给当前登录用户本人，便于设置页展开查看 / 复制到客户端 */
+      appPassword,
       apiKey,
       restBaseUrl: `${proto}://${host}/rest`,
       serverUrl: `${proto}://${host}`,
       tips: {
-        password: '可用柠檬登录密码连接；若客户端使用 Token（t/s）鉴权，请先设置 Subsonic 连接密码。',
+        password: '三种鉴权：① 密码 u+p（登录密码或连接密码）；② Token u+t+s（必须先设连接密码）；③ apiKey（OpenSubsonic，勿与 u/p/t/s 混用）。',
         apiKey: '支持 OpenSubsonic apiKey 的客户端可只填 API Key，无需用户名密码。',
+        token: 'Token 鉴权客户端（如 Flacbox 默认）须先设置连接密码；密码框填连接密码，不是登录密码。',
       },
     })
   } catch (e) {
@@ -135,8 +138,8 @@ settingsRouter.get('/subsonic', (req, res) => {
 settingsRouter.put('/subsonic/app-password', (req, res) => {
   try {
     const password = String(req.body?.password ?? '')
-    setSubsonicAppPassword(req.user.id, password)
-    res.json({ ok: true, hasAppPassword: Boolean(password) })
+    const saved = setSubsonicAppPassword(req.user.id, password)
+    res.json({ ok: true, hasAppPassword: Boolean(saved), appPassword: saved })
   } catch (e) {
     res.status(400).json({ error: e.message })
   }

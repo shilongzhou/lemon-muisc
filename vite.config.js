@@ -49,7 +49,11 @@ function createStreamProxy() {
 export default defineConfig({
   plugins: [vue()],
   resolve: {
-    alias: { '@': path.resolve('src') },
+    alias: {
+      '@': path.resolve('src'),
+      // 与后端共用同曲身份规则
+      '@shared': path.resolve('shared'),
+    },
   },
   server: {
     port: 5174,

@@ -81,6 +81,7 @@ async function requestOnce(url, options = {}) {
       credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
+        'X-Lemon-Client': 'web',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...rest.headers,
       },
@@ -667,6 +668,9 @@ export const api = {
       body: { ...payload, mode },
       timeout: 60000,
     }),
+    /** 管理员：立即写入下载目录 lemon-backups/ */
+    manual: () => request('/backup/manual', { method: 'POST', timeout: 60000 }),
+    autoOptions: () => request('/backup/auto-options'),
   },
   tag: {
     dirs: {

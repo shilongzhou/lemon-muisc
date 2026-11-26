@@ -34,6 +34,8 @@ export const GLOBAL_SETTING_KEYS = new Set([
   'mail.from',
   'mail.appUrl',
   'ffmpeg.enabled',
+  /** 自动备份：停止相关操作后等待的分钟数 */
+  'backup.autoQuietMinutes',
 ])
 
 /** 用户个人设置 */

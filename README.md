@@ -23,21 +23,25 @@
 
 ### 配套客户端（社区）
 
-本仓库是 **服务端 / Web**；以下客户端以柠檬音乐为后台（`/api/v1`），由社区维护，安装与问题请到对应仓库查看：
+本仓库是 **服务端 / Web**；以下客户端以柠檬音乐为后台（`/api/v1`），由社区维护，安装与问题请到对应仓库查看。
 
-| 平台 | 项目 | 说明 |
-|------|------|------|
-| **iOS** | [liangddyy/lemon-music-ios](https://github.com/liangddyy/lemon-music-ios) | 原生 iPhone 客户端：音乐库、搜索与发现、收藏/歌单、后台播放与歌词；支持 **CarPlay** |
-| **Android** | [zyhub/LMplayer](https://github.com/zyhub/LMplayer) | 高保真无损播放器：手机 / 平板大屏，并面向车机、TV 等 Android 设备；对接柠檬云端曲库与在线检索 |
+对接时请在每个请求带上 **`X-Lemon-Client: <app-id>`**（官方 Web 为 `web`），便于区分各 App 用户；详见 [docs/open-api.md](docs/open-api.md#客户端标识统计用)。
+
+| 平台 | 项目 | `X-Lemon-Client` | 说明 |
+|------|------|------------------|------|
+| **Web** | 本仓库浏览器端 | `web` | 官方 Web UI |
+| **iOS** | [liangddyy/lemon-music-ios](https://github.com/liangddyy/lemon-music-ios) | `lemon-music-ios` | 原生 iPhone 客户端：音乐库、搜索与发现、收藏/歌单、后台播放与歌词；支持 **CarPlay** |
+| **Android** | [zyhub/LMplayer](https://github.com/zyhub/LMplayer) | `lmplayer` | 高保真无损播放器：手机 / 平板大屏，并面向车机、TV 等 Android 设备；对接柠檬云端曲库与在线检索 |
 
 ### Subsonic / OpenSubsonic
 
-柠檬可作为 **Subsonic 兼容服务端**，供 Symfonium、Amperfy、Ultrasonic 等第三方播放器连接本机音乐库：
+柠檬可作为 **Subsonic 兼容服务端**，供 Symfonium、Amperfy、Ultrasonic、Flacbox 等第三方播放器连接本机音乐库（与柠檬 `/api/v1` 并存）：
 
-- 接口根路径：`http://<主机>:7983/rest`
+- 接口根路径：`http://<主机>:7983/rest` · 说明见 [docs/subsonic.md](docs/subsonic.md)
 - 设置 → 账号管理 → **Subsonic 协议**：复制服务地址 / API Key，或设置 Token 鉴权用的连接密码
-- 可用柠檬登录密码（明文 `p`）或 OpenSubsonic `apiKey`；Token（`t`/`s`）需先设置连接密码
-- 覆盖：浏览 / 搜索 / 流媒体 / 封面 / 歌单 / 收藏 / scrobble（仅本地库）
+- 鉴权三选一：密码（`u`+`p`）/ Token（`u`+`t`+`s`，须先设连接密码）/ API Key（OpenSubsonic）；详见 [docs/subsonic.md](docs/subsonic.md)
+- 覆盖：浏览 / 搜索 / 流媒体 / 封面 / 歌词 / 歌单 / 收藏 / scrobble（仅本地库）
+- 统计：走 `/rest` 即计入 Subsonic 用户数，无需 `X-Lemon-Client`、不做客户端名细分
 
 QQ 互动群「飞牛柠檬🍋muisc」（2群号 **1104393408**）  
 ![2群](docs/screenshots/QQ2.PNG)
@@ -138,7 +142,8 @@ QQ 互动群「飞牛柠檬🍋muisc」（2群号 **1104393408**）
 - **音质升级**：按库内格式筛选并循序升到目标无损档（覆盖原文件，需音源）
 
 ### Subsonic 协议
-第三方 Subsonic / OpenSubsonic 客户端可连接柠檬本地库（`/rest`）；账号页可查看地址、API Key 与连接密码。
+
+第三方 Subsonic / OpenSubsonic 客户端可连接柠檬本地库（`/rest`）；账号页可查看地址、API Key 与连接密码。飞牛应用介绍与开放 API 文档均已说明该能力。
 
 ### 设置
 

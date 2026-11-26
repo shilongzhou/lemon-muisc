@@ -79,6 +79,7 @@ import {
   isSameSongIdentity,
   dedupeSameSongs,
   findSameSongIndex,
+  songDupKey,
 } from '../utils/sameSong.js'
 
 export const libraryRouter = Router()
@@ -520,60 +521,18 @@ libraryRouter.post('/scan-batch', async (req, res) => {
   }
 })
 
-/** 规范化查重字段：小写、压缩空白 */
-function normalizeDupField(value) {
-  return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ')
-}
-
-/**
- * 版本/变体标记：用于把「晴天」与「晴天 (Live)」归为同一查重组。
- * 仅剥离像版本说明的括号/后缀，不剥 feat. 等合作信息。
- */
-const DUP_VERSION_INNER_RE =
-  /^(?:.*\b)?(?:live|remix|mix|cover|inst\.?|instrumental|acoustic|demo|edit|ver\.?|version|remaster(?:ed)?|mono|stereo|explicit|clean|radio|extended|bonus|karaoke|unplugged|acoustic|伴奏|纯音乐|钢琴曲|弦乐|现场|完整版|正式版|片头曲|片尾曲|插曲|主题曲|宣传曲|推广曲|剧中曲|抖音|热播|原版|翻唱|慢摇|加速|减速|剪辑|纯享|夜芯|dj)\b|(?:.*版)$/i
-
-const DUP_VERSION_TAIL_RE =
-  /\s*(?:[-–—_～~]\s*)?(?:live|remix|mix|cover|inst\.?|instrumental|acoustic|demo|edit|ver\.?|version|remaster(?:ed)?|karaoke|unplugged|伴奏|纯音乐|钢琴曲|弦乐|现场|完整版|正式版|翻唱|慢摇|dj)(?:\s*版)?\s*$/i
-
-function isDupVersionLabel(inner) {
-  const s = String(inner || '').trim()
-  if (!s) return false
-  if (/(?:feat\.?|ft\.?|featuring|with)\b/i.test(s)) return false
-  return DUP_VERSION_INNER_RE.test(s)
-}
-
-/** 去掉标题末尾的 Live/Remix/现场版 等，得到查重用的基名 */
-function canonicalizeDupTitle(title) {
-  let t = normalizeDupField(title)
-  if (!t) return ''
-  let prev = ''
-  while (t && t !== prev) {
-    prev = t
-    t = t.replace(/\s*[\(\[（【]([^\)\]）】]*)[\)\]）】]\s*$/u, (full, inner) => (
-      isDupVersionLabel(inner) ? '' : full
-    ))
-    t = t.replace(DUP_VERSION_TAIL_RE, '')
-    t = t.replace(/\s+/g, ' ').trim()
-  }
-  return t
-}
-
 /**
  * 查重身份：优先文件名解析的标题/歌手。
  * 内嵌标签常被批量写错（多首共用同一 title），会导致不同文件名被误判为重复。
- * 标题会剥离 Live/Remix 等版本后缀后再分组，便于提示用户自行取舍。
+ * 统一走 shared/songIdentity（繁简、尾部杂文、Live 等），与搜索/下载同口径。
  */
 function resolveDupIdentity(track) {
-  const parsedTitle = normalizeDupField(track.parsedTitle)
-  const parsedArtist = normalizeDupField(track.parsedArtist)
-  const tagTitle = normalizeDupField(track.title)
-  const tagArtist = normalizeDupField(track.artist)
-  const title = parsedTitle || tagTitle
-  const artist = parsedArtist || tagArtist
+  const title = String(track.parsedTitle || track.title || '').trim()
+  const artist = String(track.parsedArtist || track.artist || '').trim()
   return {
     title,
-    baseTitle: canonicalizeDupTitle(title) || title,
     artist,
+    dupKey: songDupKey(title, artist),
     displayTitle: track.parsedTitle || track.title || '',
     displayArtist: track.parsedArtist || track.artist || '',
   }
@@ -588,7 +547,7 @@ function fileSizeOrZero(filePath) {
   }
 }
 
-/** 检测重复曲目（同基名歌名+歌手；含 Live 等版本变体；优先文件名解析） */
+/** 检测重复曲目（同基名歌名+歌手；繁简/杂文/Live 归组；优先文件名解析） */
 libraryRouter.get('/duplicates', (req, res) => {
   try {
     // 读 library_index（音乐库 + 下载目录），不整盘扫
@@ -597,10 +556,9 @@ libraryRouter.get('/duplicates', (req, res) => {
     const groups = new Map()
     for (const t of tracks) {
       const id = resolveDupIdentity(t)
-      if (!id.baseTitle) continue
-      const key = `${id.baseTitle}\n${id.artist}`
-      if (!groups.has(key)) groups.set(key, [])
-      groups.get(key).push({
+      if (!id.dupKey) continue
+      if (!groups.has(id.dupKey)) groups.set(id.dupKey, [])
+      groups.get(id.dupKey).push({
         filePath: t.filePath,
         fileName: t.fileName,
         title: id.displayTitle || t.title || '',

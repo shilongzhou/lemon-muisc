@@ -26,7 +26,7 @@ if (-not $fnpackPath) {
 }
 
 function Clear-AppRuntimeDirs {
-  foreach ($name in @("server", "dist", "node_modules", "bundle", "scripts", "docs")) {
+  foreach ($name in @("server", "dist", "shared", "node_modules", "bundle", "scripts", "docs")) {
     $p = Join-Path $FpkDir "app\$name"
     if (Test-Path $p) { Remove-Item -Recurse -Force $p }
   }
@@ -93,6 +93,10 @@ Clear-AppRuntimeDirs
 New-Item -ItemType Directory -Path $AppBundle | Out-Null
 Copy-Item -Recurse (Join-Path $Root "dist") (Join-Path $AppBundle "dist")
 Copy-Item -Recurse (Join-Path $Root "server") (Join-Path $AppBundle "server")
+# 前后端共用同曲身份规则
+if (Test-Path (Join-Path $Root "shared")) {
+  Copy-Item -Recurse (Join-Path $Root "shared") (Join-Path $AppBundle "shared")
+}
 Copy-Item (Join-Path $Root "package.json") (Join-Path $AppBundle "package.json")
 if (Test-Path (Join-Path $Root "package-lock.json")) {
   Copy-Item (Join-Path $Root "package-lock.json") (Join-Path $AppBundle "package-lock.json")
@@ -104,6 +108,9 @@ if (Test-Path (Join-Path $Root "deps.rev")) {
 # Flatten into fpk/app for fnpack, then drop staging bundle (avoid packing twice)
 Copy-Item -Recurse (Join-Path $AppBundle "server") (Join-Path $FpkDir "app\server")
 Copy-Item -Recurse (Join-Path $AppBundle "dist") (Join-Path $FpkDir "app\dist")
+if (Test-Path (Join-Path $AppBundle "shared")) {
+  Copy-Item -Recurse (Join-Path $AppBundle "shared") (Join-Path $FpkDir "app\shared")
+}
 Copy-Item -Force (Join-Path $AppBundle "package.json") (Join-Path $FpkDir "app\package.json")
 if (Test-Path (Join-Path $AppBundle "package-lock.json")) {
   Copy-Item -Force (Join-Path $AppBundle "package-lock.json") (Join-Path $FpkDir "app\package-lock.json")

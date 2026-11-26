@@ -41,6 +41,7 @@ import {
   trackIdOf,
 } from '../utils/subsonicIds.js'
 import { findLyricsByArtistTitle, lyricsListForSongId } from '../utils/subsonicLyrics.js'
+import { recordSubsonicClient } from '../utils/featureUsage.js'
 import { getAppVersion } from '../utils/version.js'
 
 export const subsonicRouter = Router()
@@ -72,6 +73,11 @@ function requireAuth(req, res) {
   }
   req.user = auth.user
   req.authUser = auth.authUser
+  try {
+    recordSubsonicClient(auth.user?.id)
+  } catch {
+    // 统计失败不影响业务
+  }
   return auth
 }
 

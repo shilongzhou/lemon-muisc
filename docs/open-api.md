@@ -1,4 +1,4 @@
-﻿# 柠檬音乐 · 开放 API
+# 柠檬音乐 · 开放 API
 
 面向自托管 / NAS 上的第三方客户端（原生 APP、脚本等）。机器可读规格：
 
@@ -16,6 +16,38 @@
 | `/api` | 与现有 Web 前端兼容（同一套路由） |
 
 响应头统一带 `X-Lemon-Api-Version: 1`。
+
+## 客户端标识（统计用）
+
+走柠檬开放 API（`/api/v1`）的第三方 / 社区客户端，**请在每个请求**（含登录）带上自己的 App 标识：
+
+| 方式 | 说明 |
+|------|------|
+| **`X-Lemon-Client: <app-id>`** | **推荐** |
+| `X-Client-Id` | 兼容别名 |
+| `?client=<app-id>` | 查询参数兜底（流媒体 URL 也可带） |
+
+`<app-id>` 规则：小写 slug，字母或数字开头，仅 `a-z` `0-9` `.` `_` `+` `-`，最长 64。未传记为 `unknown`。
+
+推荐取值（社区客户端请固定使用，勿随意改名）：
+
+| app-id | 客户端 |
+|--------|--------|
+| `web` | 官方 Web（浏览器） |
+| `lemon-music-ios` | [iOS 社区客户端](https://github.com/liangddyy/lemon-music-ios) |
+| `lmplayer` | [Android LMplayer](https://github.com/zyhub/LMplayer) |
+
+示例（自建 App 也可自选稳定 ID，如 `lemusic`）：
+
+```http
+GET /api/v1/library/tracks?page=1
+Authorization: Bearer <token>
+X-Lemon-Client: lemusic
+```
+
+ID 选定后尽量不要变更，否则统计会拆成两个名字。
+
+> **Subsonic / OpenSubsonic**（`/rest`）无需 `X-Lemon-Client`：访问即计入「Subsonic」用户数，不做客户端名细分。见 [subsonic.md](./subsonic.md)。
 
 未鉴权元信息：
 

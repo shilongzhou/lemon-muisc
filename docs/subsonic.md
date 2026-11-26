@@ -10,17 +10,65 @@
 | REST 路径 | `/rest`（完整如 `http://<主机>:7983/rest`） |
 | 用户名 | 柠檬登录用户名 |
 | 密码 | 柠檬登录密码，或账号页设置的「连接密码」 |
-| API Key | 设置 → 账号管理 → Subsonic 协议（OpenSubsonic） |
+| API Key | 设置 → 账号管理 → Subsonic 连接（OpenSubsonic） |
 
-Web 端：**设置 → 账号管理 → Subsonic 协议** 可复制地址与 API Key。
+**怎么填：** 多数客户端（Symfonium、Amperfy、Ultrasonic、Flacbox 等）服务器栏只需填**服务根地址**，App 会自动请求 `/rest`，**不必**在路径里手写 `/rest`。仅当客户端明确要求「REST / API Base URL」时，再填带 `/rest` 的完整地址。
 
-## 鉴权
+Web 端：**设置 → 账号管理 → Subsonic 连接** 可复制地址与 API Key。
 
-1. **明文 / enc 密码**（`u` + `p`）：可用登录密码，或已设置的连接密码。
-2. **Token**（`u` + `t` + `s`）：`t = md5(连接密码 + salt)`。因登录密码为 scrypt 存储，**Token 鉴权必须先设置连接密码**。
-3. **API Key**（`apiKey`）：OpenSubsonic 客户端可只填 API Key。
+## 鉴权（三种方式）
 
-建议生产环境走 HTTPS；明文密码仅适合内网或测试。
+柠檬同时支持 Subsonic 经典鉴权与 OpenSubsonic API Key。客户端一般在「服务器类型 / 鉴权方式」里二选一或三选一；**不要混用**（例如填了 `apiKey` 就不要再带 `u`/`p`/`t`/`s`）。
+
+| 方式 | 请求参数 | 客户端里通常怎么填 | 何时用 |
+|------|----------|--------------------|--------|
+| **1. 密码（明文 / enc）** | `u` + `p`（可选 `p=enc:` + 十六进制） | 用户名 + 密码；API 类型选 Legacy / Password | 最常见、最好排查 |
+| **2. Token（t/s）** | `u` + `t` + `s` | 用户名 + 密码，但客户端内部会算 Token；API 类型选 Token / Subsonic | Flacbox 等默认 Token 的 App |
+| **3. API Key** | 仅 `apiKey` | 只填 API Key（OpenSubsonic） | 支持 apiKey 的客户端，免用户名密码 |
+
+### 1. 密码鉴权（`u` + `p`）
+
+- **用户名**：柠檬登录用户名  
+- **密码**：柠檬登录密码，**或**账号页设置的「Subsonic 连接密码」（两者任一正确即可）  
+- `p` 可为明文，或 `enc:` + 密码的 hex 编码（协议兼容写法）
+
+适合：Symfonium、Amperfy、Ultrasonic，以及 Flacbox 选择 **Legacy / 密码** 模式时。
+
+```bash
+curl -s "http://127.0.0.1:7983/rest/ping.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json"
+```
+
+### 2. Token 鉴权（`u` + `t` + `s`）
+
+协议规定：`t = md5(密码 + salt)`，`s` 为随机盐。
+
+柠檬登录密码以 **scrypt** 入库，**无法**用原始登录密码校验 Token，因此：
+
+- **必须先在「设置 → 账号管理 → Subsonic 协议」设置「连接密码」**
+- 客户端里填的「密码」= 该连接密码（不是登录密码）
+- 未设置连接密码时 Token 登录会失败（常见报错类似 1013 / Wrong username or password）
+
+适合：Flacbox 等默认走 Token 的客户端。也可改用方式 1（密码）避开这一步。
+
+### 3. API Key 鉴权（`apiKey`）
+
+- 在账号页复制 **API Key**，客户端只填 Key，**不必**再填用户名/密码  
+- 与 `u`/`p`/`t`/`s` **互斥**，不要同时传  
+- 属 OpenSubsonic 扩展；不支持 apiKey 的老客户端请用方式 1 或 2  
+
+账号页可「更换 API Key」使旧 Key 立即失效。
+
+### 选型建议
+
+1. 客户端支持 API Key → 优先方式 3  
+2. 客户端只有密码框、或可选 Legacy → 方式 1（可用登录密码，无需另设连接密码）  
+3. 客户端强制 Token → 先设连接密码，再用方式 2  
+
+建议生产环境走 **HTTPS**；明文 `p=` 仅适合内网或测试。
+
+## 统计说明
+
+访问 `/rest` 且鉴权成功即计入当日 **Subsonic 协议用户数**（按柠檬登录用户去重），**不做**客户端名细分，也**不需要** `X-Lemon-Client`。协议本身仍要求带参数 `c=`（Subsonic 标准），仅作协议兼容，不参与柠檬侧按 App 拆分。
 
 ## 已实现接口（MVP）
 

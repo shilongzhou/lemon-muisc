@@ -8,7 +8,6 @@ import { Transform } from 'stream'
 import { compareVersion, getAppVersion } from '../utils/version.js'
 import { getAppLogInfo, readLogTail } from '../utils/appPaths.js'
 import { peekFpkUpdateDir, getFpkUpdateDir } from '../utils/fpkUpdatePath.js'
-import { maybeAutoBackupOnUpdate } from '../utils/autoUserBackup.js'
 import {
   detectHostArch,
   getBootId,
@@ -607,16 +606,6 @@ aboutRouter.get('/', async (_req, res) => {
   const updateAvailable = Boolean(latestVersion && compareVersion(latestVersion, currentVersion) > 0)
   const logInfo = getAppLogInfo()
 
-  let autoBackup = null
-  if (updateAvailable) {
-    try {
-      autoBackup = maybeAutoBackupOnUpdate({ currentVersion, latestVersion })
-    } catch (e) {
-      autoBackup = { ok: false, skipped: true, reason: e?.message || 'backup-failed' }
-      console.warn('[backup] 关于页触发自动备份失败:', e?.message || e)
-    }
-  }
-
   let community = getCommunityPublicInfo()
   try {
     await ensureCommunityInfo()
@@ -639,15 +628,7 @@ aboutRouter.get('/', async (_req, res) => {
     currentVersion,
     latestVersion,
     updateAvailable,
-    autoBackup: autoBackup
-      ? {
-          ok: Boolean(autoBackup.ok),
-          skipped: Boolean(autoBackup.skipped),
-          reason: autoBackup.reason || undefined,
-          fileName: autoBackup.fileName || undefined,
-          filePath: autoBackup.filePath || undefined,
-        }
-      : null,
+    autoBackup: null,
     releaseUrl,
     releaseName,
     releaseNotes,

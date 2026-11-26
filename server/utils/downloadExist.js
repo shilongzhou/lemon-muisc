@@ -6,6 +6,7 @@ import { resolveDownloadGroupDir } from './downloadPath.js'
 import { getDownloadSavePath, getUserAccessibleRoots } from './filePaths.js'
 import { findIndexedExistingForDownload, normalizeAudioFileBaseKey } from './libraryCache.js'
 import { parseFilename } from './filenameParse.js'
+import { isSameSongForLibraryMatch } from './sameSong.js'
 
 export const EXIST_AUDIO_EXTS = ['.mp3', '.flac', '.wav', '.ape', '.ogg', '.m4a', '.aac', '.wma', '.opus', '.dsf', '.dff']
 
@@ -60,16 +61,17 @@ export function isSameAudioBaseName(entryBase, canonicalBase) {
 
 function entryMatchesDownloadTask(nameOnly, task, baseName) {
   if (isSameAudioBaseName(nameOnly, baseName)) return true
-  const title = String(task?.name || '').trim().toLowerCase()
-  const artist = String(task?.singer || '').trim().toLowerCase().split(/[/／,，&＆+、]/)[0] || ''
+  const title = String(task?.name || '').trim()
+  const artist = String(task?.singer || '').trim()
   if (!title || !artist) return false
   const parsed = parseFilename(`${nameOnly}.flac`)
-  const pt = String(parsed?.title || '').trim().toLowerCase()
-  const pa = String(parsed?.artist || '').trim().toLowerCase()
-  if (pt === title && (pa === artist || pa.includes(artist) || artist.includes(pa))) return true
-  // 文件名里同时出现歌名与歌手即可
+  if (isSameSongForLibraryMatch(
+    { name: title, singer: artist },
+    { name: parsed?.title || '', singer: parsed?.artist || '' },
+  )) return true
+  // 文件名里同时出现歌名与歌手片段（原始小写包含，兜底）
   const low = String(nameOnly || '').toLowerCase()
-  return low.includes(title) && low.includes(artist)
+  return low.includes(title.toLowerCase()) && low.includes(artist.toLowerCase().split(/[/／,，&＆+、]/)[0] || '')
 }
 
 /**

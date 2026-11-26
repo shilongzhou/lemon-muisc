@@ -158,6 +158,7 @@ export function initDB(configPath) {
     'mail.smtp.pass': '',
     'mail.from': '',
     'mail.appUrl': '',
+    'backup.autoQuietMinutes': '10',
   }
 
   const insert = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)')

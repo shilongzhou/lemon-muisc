@@ -568,11 +568,17 @@ const spec = {
       '',
       '鉴权：`Authorization: Bearer <sessionToken>`；音频流可用 `?ticket=` 短时效媒体票（也可兼容 `?token=` 会话 JWT）。',
       '',
+      '客户端标识（强烈建议）：每个请求带请求头 `X-Lemon-Client: <app-id>`，便于服务端统计各 App 用户。',
+      '推荐值：`web`（官方 Web）、`lemon-music-ios`、`lmplayer`；自定义 App 用小写 slug（如 `lemusic`；字母开头，仅 a-z0-9._+-，最长 64）。',
+      '兼容：`X-Client-Id` 或查询参数 `?client=`。未传记为 `unknown`。',
+      '',
       '曲目稳定 ID：库内 `id` / `trackId` 为 UUID；在线曲目请用 `songId`+`source`，勿把平台 id 当作 trackId。',
       '',
       '播放换源：同一次 `/play/url` 内可用 `sourceApiId` / `skipSourceIds` 控制音源脚本；跨平台搜曲由客户端自行完成后再调本接口。',
       '',
       '本地转码：`smooth=true` 请求 AAC 流；关闭用户设置「本地转码」时客户端应直出 `/play/local`（APE / DSF / DFF 除外，始终转码）。',
+      '',
+      '另提供 Subsonic / OpenSubsonic：`/rest`（见 docs/subsonic.md）；与本开放 API 并存。Subsonic 访问即计入协议用户数，无需 X-Lemon-Client。',
       '',
       '稳定性：已公开路径与字段尽量固定；新功能新开路由或可选字段，避免破坏第三方客户端（详见 docs/open-api.md）。',
       '',
@@ -609,6 +615,20 @@ const spec = {
   ],
   paths,
   components: {
+    parameters: {
+      LemonClient: {
+        name: 'X-Lemon-Client',
+        in: 'header',
+        required: false,
+        description:
+          '客户端 App 标识（小写 slug）。推荐：web / lemon-music-ios / lmplayer；自定义用自己的稳定 ID。未传记为 unknown。',
+        schema: {
+          type: 'string',
+          pattern: '^[a-z0-9][a-z0-9._+-]{0,63}$',
+          examples: ['web', 'lemon-music-ios', 'lmplayer'],
+        },
+      },
+    },
     securitySchemes: {
       bearerAuth: {
         type: 'http',
