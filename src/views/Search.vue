@@ -1,7 +1,7 @@
 <template>
   <div class="search-page">
     <div class="page-title">搜索</div>
-    <div class="page-subtitle">搜索歌曲、专辑或歌单，试听、下载；大批量下载按批次与间隔入队，可查看剩余、立即继续或取消</div>
+    <div class="page-subtitle">搜索歌曲、专辑、歌手或歌单，试听、下载；大批量下载按批次与间隔入队，可查看剩余、立即继续或取消</div>
 
     <div v-if="playlistPickTarget" class="pick-hint card">
       点击歌曲右侧「加入歌单」，或勾选后点「加入歌单」，添加到「{{ playlistPickTarget.name }}」
@@ -34,6 +34,10 @@
           @click="switchSearchMode('album')"
         >专辑</button>
         <button
+          :class="['mode-tab', { active: searchState.searchMode === 'artist' }]"
+          @click="switchSearchMode('artist')"
+        >歌手</button>
+        <button
           :class="['mode-tab', { active: searchState.searchMode === 'playlist' }]"
           @click="switchSearchMode('playlist')"
         >歌单</button>
@@ -51,6 +55,10 @@
       <button class="btn-ghost btn-sm" @click="backToAlbumList">
         {{ searchState.detailKind === 'book' ? '← 返回书单' : '← 返回专辑列表' }}
       </button>
+    </div>
+
+    <div v-if="searchState.viewMode === 'artist-detail' && searchState.artistInfo" class="album-detail-toolbar">
+      <button class="btn-ghost btn-sm" @click="backToArtistList">← 返回歌手列表</button>
     </div>
 
     <div v-if="searchState.viewMode === 'playlist-detail' && searchState.playlistInfo" class="album-detail-toolbar">
@@ -78,6 +86,50 @@
           </span>
         </div>
         <p v-if="searchState.albumInfo.desc" class="album-desc">{{ cleanText(searchState.albumInfo.desc) }}</p>
+        <div v-if="searchState.detailKind !== 'book'" class="album-actions">
+          <button
+            class="btn-ghost btn-sm"
+            type="button"
+            :class="{ 'fav-active': albumFavorited }"
+            @click="onToggleAlbumFavorite"
+          >
+            {{ albumFavorited ? '已收藏专辑' : '收藏专辑' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="searchState.viewMode === 'artist-detail' && searchState.artistInfo" class="album-info card">
+      <div class="album-cover-wrap artist-avatar-wrap">
+        <CoverArt :src="searchState.artistInfo.img" />
+      </div>
+      <div class="album-meta">
+        <h2 class="album-name">{{ cleanText(searchState.artistInfo.name) || '未命名歌手' }}</h2>
+        <div class="album-tags">
+          <span v-if="searchState.artistInfo.albumCount">专辑 {{ searchState.artistInfo.albumCount }}</span>
+          <span>共 {{ searchState.results.length }} 首</span>
+        </div>
+        <p
+          v-if="searchState.artistInfo.desc"
+          class="album-desc artist-desc"
+          :class="{ expanded: artistDescExpanded }"
+        >{{ cleanText(searchState.artistInfo.desc) }}</p>
+        <button
+          v-if="searchState.artistInfo.desc && String(searchState.artistInfo.desc).length > 90"
+          type="button"
+          class="btn-ghost btn-xs artist-desc-toggle"
+          @click="artistDescExpanded = !artistDescExpanded"
+        >{{ artistDescExpanded ? '收起简介' : '展开简介' }}</button>
+        <div class="album-actions">
+          <button
+            class="btn-ghost btn-sm"
+            type="button"
+            :class="{ 'fav-active': artistFavorited }"
+            @click="onToggleArtistFavorite"
+          >
+            {{ artistFavorited ? '已收藏歌手' : '收藏歌手' }}
+          </button>
+        </div>
       </div>
     </div>
 
@@ -141,11 +193,45 @@
           v-model:page="searchState.page"
           :total-pages="searchState.totalPages"
           :show-size="false"
-          @change-page="doSearch"
+          @change-page="onRemoteSearchPageChange"
         />
       </template>
         <div v-else-if="searchState.searched" class="empty">暂无专辑结果</div>
         <div v-else class="empty album-hint">输入专辑名或歌手后搜索</div>
+    </div>
+
+    <div v-if="showArtistGrid" class="album-results card">
+      <div v-if="searchState.artistLoading" class="album-loading">正在搜索歌手...</div>
+      <template v-else-if="searchState.artistResults.length">
+        <div class="album-grid artist-grid">
+          <button
+            v-for="item in searchState.artistResults"
+            :key="`${item.source}-${item.id}`"
+            class="album-card artist-card"
+            @click="openArtist(item)"
+          >
+            <div class="album-card-cover-wrap artist-card-cover">
+              <CoverArt :src="item.img" />
+            </div>
+            <div class="album-card-meta">
+              <div class="album-card-name" :title="cleanText(item.name)">{{ cleanText(item.name) }}</div>
+              <div class="album-card-stats">
+                <span v-if="item.songCount">{{ item.songCount }} 首</span>
+                <span v-if="item.albumCount">{{ item.albumCount }} 张专辑</span>
+              </div>
+              <p v-if="item.desc" class="artist-card-desc" :title="cleanText(item.desc)">{{ cleanText(item.desc) }}</p>
+            </div>
+          </button>
+        </div>
+        <ListPager
+          v-model:page="searchState.page"
+          :total-pages="searchState.totalPages"
+          :show-size="false"
+          @change-page="onRemoteSearchPageChange"
+        />
+      </template>
+      <div v-else-if="searchState.searched" class="empty">暂无歌手结果</div>
+      <div v-else class="empty album-hint">输入歌手名后搜索</div>
     </div>
 
     <div v-if="showPlaylistGrid" class="album-results card">
@@ -175,7 +261,7 @@
           v-model:page="searchState.page"
           :total-pages="searchState.totalPages"
           :show-size="false"
-          @change-page="doSearch"
+          @change-page="onRemoteSearchPageChange"
         />
       </template>
       <div v-else-if="searchState.searched" class="empty">暂无歌单结果</div>
@@ -217,7 +303,7 @@
           v-model:page="searchState.page"
           :total-pages="searchState.totalPages"
           :show-size="false"
-          @change-page="doSearch"
+          @change-page="onRemoteSearchPageChange"
         />
       </template>
     </div>
@@ -244,7 +330,8 @@
               : searchState.results.length
           }}
           {{ searchState.detailKind === 'book' ? '章' : '首' }}
-          <template v-if="showPagination"> · 第 {{ albumTrackPage }}/{{ albumTrackTotalPages }} 页</template>
+          <template v-if="isDetailTrackPaging && showPagination"> · 第 {{ albumTrackPage }}/{{ albumTrackTotalPages }} 页</template>
+          <template v-else-if="showRemoteSearchPager"> · 第 {{ searchState.page }}/{{ searchState.totalPages }} 页</template>
           <template v-if="searchState.viewMode === 'playlist-detail' && searchState.playlistLoadingMore"> · 加载剩余歌曲...</template>
           <template v-if="selectedCount"> · 已选 {{ selectedCount }}</template>
         </span>
@@ -315,6 +402,14 @@
             {{ importingPlaylist ? '导入中...' : '导入到音乐库' }}
           </button>
           <button class="btn-ghost btn-sm" @click="addAllToQueue">全部加入列表</button>
+          <button
+            v-if="hasDlnaCastActivity"
+            class="btn-ghost btn-sm"
+            :disabled="!castBatchCount"
+            @click="addBatchToCast"
+          >
+            {{ selectedCount ? `加入投屏 (${selectedCount})` : '全部加入投屏' }}
+          </button>
           <button class="btn-primary btn-sm" @click="playAll">播放全部</button>
         </div>
       </div>
@@ -326,7 +421,7 @@
           @toast="({ text, type }) => showToast(text, type)"
         />
       </div>
-      <div class="result-header">
+      <div class="result-header" :class="{ 'show-cast': hasDlnaCastActivity }">
         <span class="col-check">
           <input type="checkbox" :checked="allSelected" :indeterminate.prop="someSelected && !allSelected" @change="toggleSelectAll" title="全选" />
         </span>
@@ -337,6 +432,7 @@
         <span class="col-duration">时长</span>
         <span class="col-play">试听</span>
         <span class="col-queue">列表</span>
+        <span v-if="hasDlnaCastActivity" class="col-cast">投屏</span>
         <span class="col-action">操作</span>
       </div>
       <div
@@ -358,12 +454,15 @@
         :paused="isPaused"
         :loading="loadingPlay === item.id"
         :in-queue="isInQueue(item, searchState.activeSource)"
+        :show-cast="hasDlnaCastActivity"
+        :in-cast-queue="isInCastQueue(item, searchState.activeSource)"
         :show-playlist-pick="Boolean(playlistPickTarget)"
         :quality-menu-open="qualityMenuId === trackSelectKey(item, i)"
         :menu-style="menuStyle"
         @toggle-select="toggleSelect(item, i)"
         @toggle-play="togglePlay(item)"
         @add-queue="addOneToQueue(item)"
+        @add-cast="addOneToCast(item)"
         @add-playlist="addToPlaylist(item)"
         @toggle-quality-menu="toggleQualityMenu(item, i, $event)"
         @download="downloadOne(item, $event)"
@@ -372,7 +471,7 @@
       </div>
 
       <ListPager
-        v-if="showPagination"
+        v-if="isDetailTrackPaging && showPagination"
         v-model:page="albumTrackPage"
         v-model:page-size="albumTrackPageSize"
         :total="searchState.results.length"
@@ -380,11 +479,11 @@
       />
 
       <ListPager
-        v-if="searchState.totalPages > 1 && searchState.viewMode !== 'album-detail' && searchState.viewMode !== 'playlist-detail'"
+        v-if="showRemoteSearchPager"
         v-model:page="searchState.page"
         :total-pages="searchState.totalPages"
         :show-size="false"
-        @change-page="doSearch"
+        @change-page="onRemoteSearchPageChange"
       />
     </div>
 
@@ -439,8 +538,8 @@
 
 <script setup>
 defineOptions({ name: 'Search' })
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, computed, onMounted, onActivated, onUnmounted, watch, nextTick } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import BatchQualityDialog from '../components/BatchQualityDialog.vue'
 import PlaylistPacedDownloadDialog from '../components/PlaylistPacedDownloadDialog.vue'
 import ConfirmModal from '../components/ConfirmModal.vue'
@@ -457,8 +556,11 @@ import { useTrackListView } from '../composables/useTrackListView.js'
 import { useProgressiveTrackCovers } from '../composables/useProgressiveTrackCovers.js'
 import { api } from '../api.js'
 import { assertActiveSourceForDownload } from '../stores/downloadGuard.js'
-import { searchState, loadSearchSources } from '../stores/search.js'
-import { loadingPlay, isPaused, isPlayingItem, playItem, addToQueue, isInQueue } from '../stores/player.js'
+import { searchState, loadSearchSources, pendingOpenAlbum, pendingOpenArtist } from '../stores/search.js'
+import {
+  loadingPlay, isPaused, isPlayingItem, playItem, addToQueue, isInQueue,
+  hasDlnaCastActivity, isInCastQueue, requestAddToCastQueue, requestAddManyToCastQueue,
+} from '../stores/player.js'
 import { getQualityLabel } from '../utils/quality.js'
 import { platformLabel } from '../utils/platforms.js'
 import { cleanText, cleanTrackItem, formatArtists } from '../utils/text.js'
@@ -469,12 +571,23 @@ import {
   buildBatchDownloadTasks,
 } from '../utils/musicPayload.js'
 import { useQualityMenuPosition } from '../utils/qualityMenu.js'
-import { playlistPickTarget, addToPickingPlaylist, addTracksToPickingPlaylist, importPlaylistFromLoaded } from '../stores/library.js'
+import {
+  playlistPickTarget,
+  addToPickingPlaylist,
+  addTracksToPickingPlaylist,
+  importPlaylistFromLoaded,
+  isFavoriteAlbum,
+  toggleFavoriteAlbum,
+  isFavoriteArtist,
+  toggleFavoriteArtist,
+} from '../stores/library.js'
 
+const route = useRoute()
 const router = useRouter()
 const searchInputRef = ref(null)
 const MAX_PLAYLIST_QUEUE = 100
 const toast = ref(null)
+const artistDescExpanded = ref(false)
 const importingPlaylist = ref(false)
 const importConfirm = ref(null)
 const qualityMenuId = ref(null)
@@ -500,6 +613,11 @@ function resolveSearchPacedJobId() {
     const id = info.id || info.albumId || info.name || ''
     return `album:${src}:${id}`
   }
+  if (searchState.viewMode === 'artist-detail') {
+    const info = searchState.artistInfo || {}
+    const id = info.id || info.name || ''
+    return `artist:${src}:${id}`
+  }
   return ''
 }
 
@@ -509,6 +627,7 @@ function searchPacedJobName() {
     if (searchState.detailKind === 'book') return cleanText(searchState.albumInfo?.name) || '听书'
     return cleanText(searchState.albumInfo?.name) || '专辑'
   }
+  if (searchState.viewMode === 'artist-detail') return cleanText(searchState.artistInfo?.name) || '歌手'
   return '批量下载'
 }
 
@@ -565,6 +684,12 @@ const pacedPreferredLabel = computed(() => {
 })
 const searchPlaylistJobId = computed(() => resolveSearchPacedJobId())
 
+const isDetailTrackPaging = computed(() =>
+  searchState.viewMode === 'album-detail'
+  || searchState.viewMode === 'artist-detail'
+  || searchState.viewMode === 'playlist-detail',
+)
+
 const {
   page: albumTrackPage,
   totalPages: albumTrackTotalPages,
@@ -579,22 +704,35 @@ const {
   showPagination,
   measureViewport,
 } = useTrackListView(() => searchState.results, {
-  paginateWhen: () => searchState.viewMode === 'album-detail' || searchState.viewMode === 'playlist-detail',
+  paginateWhen: () => isDetailTrackPaging.value,
 })
+
+const showRemoteSearchPager = computed(() =>
+  searchState.totalPages > 1
+  && searchState.viewMode !== 'album-detail'
+  && searchState.viewMode !== 'artist-detail'
+  && searchState.viewMode !== 'playlist-detail',
+)
 
 useProgressiveTrackCovers(() => displayRows.value, {
   getSource: () => searchState.activeSource,
-  enabled: () => searchState.viewMode === 'playlist-detail' || searchState.viewMode === 'album-detail',
+  enabled: () => (
+    searchState.viewMode === 'playlist-detail'
+    || searchState.viewMode === 'album-detail'
+    || searchState.viewMode === 'artist-detail'
+  ),
 })
 
 const searchPlaceholder = computed(() => {
   if (searchState.searchMode === 'album') return '搜索专辑名、歌手...'
+  if (searchState.searchMode === 'artist') return '搜索歌手名...'
   if (searchState.searchMode === 'playlist') return '搜索歌单名、关键词...'
   return '搜索歌曲、歌手...'
 })
 
 const isSearching = computed(() => {
   if (searchState.searchMode === 'album') return searchState.albumLoading
+  if (searchState.searchMode === 'artist') return searchState.artistLoading
   if (searchState.searchMode === 'playlist') {
     return searchState.playlistLoading || searchState.playlistLoadingMore
   }
@@ -602,6 +740,9 @@ const isSearching = computed(() => {
 })
 const showAlbumGrid = computed(() =>
   searchState.searchMode === 'album' && searchState.viewMode !== 'album-detail',
+)
+const showArtistGrid = computed(() =>
+  searchState.searchMode === 'artist' && searchState.viewMode !== 'artist-detail',
 )
 const showSongBookGrid = computed(() =>
   searchState.searchMode === 'song'
@@ -640,18 +781,22 @@ const showSongResults = computed(() =>
   && (
     searchState.searchMode === 'song'
     || searchState.viewMode === 'album-detail'
+    || searchState.viewMode === 'artist-detail'
     || searchState.viewMode === 'playlist-detail'
   ),
 )
 const showSongHintCard = computed(() =>
   searchState.searchMode === 'song'
   && searchState.viewMode !== 'album-detail'
+  && searchState.viewMode !== 'artist-detail'
   && searchState.viewMode !== 'playlist-detail'
   && !showSongResults.value
   && !showSongBookGrid.value,
 )
 const showDetailTrackEmpty = computed(() =>
-  (searchState.viewMode === 'album-detail' || searchState.viewMode === 'playlist-detail')
+  (searchState.viewMode === 'album-detail'
+    || searchState.viewMode === 'artist-detail'
+    || searchState.viewMode === 'playlist-detail')
   && !showSongResults.value,
 )
 
@@ -666,6 +811,25 @@ onMounted(() => {
   loadPacedDefaults()
   refreshPacedJob()
   document.addEventListener('click', closeMenus)
+  consumePendingOpenAlbum().catch(() => {})
+  consumePendingOpenArtist().catch(() => {})
+})
+
+onActivated(() => {
+  consumePendingOpenAlbum().catch(() => {})
+  consumePendingOpenArtist().catch(() => {})
+})
+
+watch(pendingOpenAlbum, (item) => {
+  if (item?.id) consumePendingOpenAlbum().catch(() => {})
+})
+
+watch(pendingOpenArtist, (item) => {
+  if (item?.id) consumePendingOpenArtist().catch(() => {})
+})
+
+watch(() => route.query.openAlbum, (id) => {
+  if (id) consumePendingOpenAlbum().catch(() => {})
 })
 
 watch(() => [searchState.viewMode, searchPlaylistJobId.value], () => {
@@ -681,6 +845,8 @@ onUnmounted(() => {
   cancelSongSearch()
   cancelAlbumSearch()
   cancelAlbumOpen()
+  cancelArtistSearch()
+  cancelArtistOpen()
   cancelPlaylistSearch()
   cancelPlaylistOpen()
 })
@@ -834,6 +1000,54 @@ function addOneToQueue(item) {
   showToast(`已加入列表: ${item.name}`, 'success')
 }
 
+async function addOneToCast(item) {
+  try {
+    const res = await requestAddToCastQueue(item, searchState.activeSource)
+    if (res?.reason === 'cancelled') return
+    if (res?.already) {
+      showToast('已在投屏列表', 'info')
+      return
+    }
+    if (!res?.ok) {
+      showToast(res?.reason === 'inactive' ? '当前没有投屏' : '加入投屏失败', 'error')
+      return
+    }
+    showToast(`已加入投屏: ${item.name}`, 'success')
+  } catch (e) {
+    showToast(e.message || '加入投屏失败', 'error')
+  }
+}
+
+const castBatchCount = computed(() => (
+  selectedCount.value || Math.min(searchState.results.length, MAX_PLAYLIST_QUEUE)
+))
+
+async function addBatchToCast() {
+  const items = selectedCount.value
+    ? selectedItems.value
+    : searchState.results.slice(0, MAX_PLAYLIST_QUEUE)
+  if (!items.length) return
+  try {
+    const res = await requestAddManyToCastQueue(
+      items.map((item) => ({ item, source: searchState.activeSource })),
+    )
+    if (res?.reason === 'cancelled') return
+    if (!res?.ok && !res?.added) {
+      showToast(
+        res?.already ? '所选歌曲已在投屏列表' : (res?.reason === 'inactive' ? '当前没有投屏' : '加入投屏失败'),
+        res?.already ? 'info' : 'error',
+      )
+      return
+    }
+    const tip = res.skipped
+      ? `已加入投屏 ${res.added} 首（跳过 ${res.skipped} 首）`
+      : `已加入投屏 ${res.added} 首`
+    showToast(tip, 'success')
+  } catch (e) {
+    showToast(e.message || '加入投屏失败', 'error')
+  }
+}
+
 function addAllToQueue() {
   let added = 0
   const items = searchState.results.slice(0, MAX_PLAYLIST_QUEUE)
@@ -877,6 +1091,8 @@ function switchSearchMode(mode) {
   searchState.savedSongResults = []
   searchState.albumResults = []
   searchState.albumInfo = null
+  searchState.artistResults = []
+  searchState.artistInfo = null
   searchState.playlistResults = []
   searchState.playlistInfo = null
   searchState.playlistImportId = ''
@@ -894,12 +1110,14 @@ function switchSource(key) {
   searchState.viewMode = 'list'
   searchState.detailKind = ''
   searchState.albumInfo = null
+  searchState.artistInfo = null
   searchState.playlistInfo = null
   searchState.playlistImportId = ''
   searchState.results = []
   searchState.songBookResults = []
   searchState.savedSongResults = []
   searchState.albumResults = []
+  searchState.artistResults = []
   searchState.playlistResults = []
   searchState.playlistTotal = 0
   clearSelection()
@@ -911,6 +1129,8 @@ let searchSeq = 0
 let songSearchAbort = null
 let albumSearchAbort = null
 let albumOpenAbort = null
+let artistSearchAbort = null
+let artistOpenAbort = null
 let playlistSearchAbort = null
 let playlistOpenAbort = null
 let matchOnlineSeq = 0
@@ -993,6 +1213,16 @@ function cancelAlbumOpen() {
   albumOpenAbort = null
 }
 
+function cancelArtistSearch() {
+  artistSearchAbort?.abort()
+  artistSearchAbort = null
+}
+
+function cancelArtistOpen() {
+  artistOpenAbort?.abort()
+  artistOpenAbort = null
+}
+
 function cancelPlaylistSearch() {
   playlistSearchAbort?.abort()
   playlistSearchAbort = null
@@ -1007,14 +1237,53 @@ function isAbortedError(e) {
   return e?.aborted || e?.name === 'AbortError' || e?.message === '请求已取消'
 }
 
-async function doSearch() {
+/** 远端搜索翻页：先写入页码再请求，避免 v-model 与 change-page 时序导致仍打旧页 */
+function onRemoteSearchPageChange(page) {
+  const next = Math.max(1, Number(page) || 1)
+  searchState.page = next
+  return doSearch({ keepPage: true })
+}
+
+function searchListSignature(list) {
+  if (!Array.isArray(list) || !list.length) return ''
+  return list.slice(0, 10).map((item) => `${item?.source || ''}:${item?.id || item?.songId || ''}`).join('|')
+}
+
+/** 空页 / 与上一页完全相同 → 收紧总页，避免假分页一直可翻却内容不变 */
+function resolveRemoteTotalPages(page, list, reportedPages, prevList) {
+  let total = Math.max(1, Number(reportedPages) || 1)
+  const pageNum = Math.max(1, Number(page) || 1)
+  if (pageNum > 1 && (!list || !list.length)) {
+    total = Math.max(1, pageNum - 1)
+    searchState.page = total
+    return total
+  }
+  const sig = searchListSignature(list)
+  const prevSig = searchListSignature(prevList)
+  if (pageNum > 1 && sig && prevSig && sig === prevSig) {
+    total = Math.max(1, pageNum - 1)
+    searchState.page = total
+    return total
+  }
+  if (pageNum > total) total = pageNum
+  return total
+}
+
+async function doSearch({ keepPage = false } = {}) {
   searchInputRef.value?.remember?.()
   if (!searchState.keyword.trim() || !searchState.activeSource) return
+  if (!keepPage) searchState.page = 1
   if (searchState.searchMode === 'album') {
     searchState.viewMode = 'list'
     searchState.albumInfo = null
     searchState.results = []
     return doAlbumSearch()
+  }
+  if (searchState.searchMode === 'artist') {
+    searchState.viewMode = 'list'
+    searchState.artistInfo = null
+    searchState.results = []
+    return doArtistSearch()
   }
   if (searchState.searchMode === 'playlist') {
     searchState.viewMode = 'list'
@@ -1041,24 +1310,34 @@ async function doSearch() {
   resetAlbumTrackPage()
   clearSelection()
   closeMenus()
+  const prevSongList = searchState.results
   try {
     const res = await api.search.search(keyword, source, page, { signal: controller.signal })
     if (seq !== searchSeq || source !== searchState.activeSource) return
     const data = res.data
     let list = []
+    let reportedPages = 1
     if (Array.isArray(data)) {
       list = data.map(cleanTrackItem)
-      searchState.totalPages = 1
+      reportedPages = 1
     } else if (data?.list) {
       list = data.list.map(cleanTrackItem)
-      searchState.totalPages = data.allPage || data.totalPage || 1
+      reportedPages = data.allPage || data.totalPage || 1
     } else {
       list = []
-      searchState.totalPages = 1
+      reportedPages = 1
+    }
+    const totalPages = resolveRemoteTotalPages(page, list, reportedPages, prevSongList)
+    // 翻到重复页：保留原列表，不把「假下一页」盖上去
+    if (page > 1 && totalPages < page) {
+      searchState.totalPages = totalPages
+      showToast('没有更多结果了', 'info')
+      return
     }
     const { books, songs } = splitAudiobookSearchResults(list)
     searchState.songBookResults = books
     searchState.results = songs
+    searchState.totalPages = totalPages
   } catch (e) {
     if (isAbortedError(e)) return
     if (seq !== searchSeq) return
@@ -1089,12 +1368,20 @@ async function doAlbumSearch() {
   searchState.albumInfo = null
   searchState.results = []
   closeMenus()
+  const prevAlbumList = searchState.albumResults
   try {
     const res = await api.search.searchAlbums(keyword, source, page, { signal: controller.signal })
     if (seq !== searchSeq || source !== searchState.activeSource) return
     const data = res.data
-    searchState.albumResults = data?.list || []
-    searchState.totalPages = data?.allPage || data?.totalPage || 1
+    const list = data?.list || []
+    const totalPages = resolveRemoteTotalPages(page, list, data?.allPage || data?.totalPage || 1, prevAlbumList)
+    if (page > 1 && totalPages < page) {
+      searchState.totalPages = totalPages
+      showToast('没有更多结果了', 'info')
+      return
+    }
+    searchState.albumResults = list
+    searchState.totalPages = totalPages
   } catch (e) {
     if (isAbortedError(e)) return
     if (seq !== searchSeq) return
@@ -1108,31 +1395,63 @@ async function doAlbumSearch() {
 }
 
 async function openAlbum(item) {
-  if (!item?.id) return
+  const albumId = String(item?.id || item?.albumId || '').trim()
+  if (!albumId) return
 
   cancelAlbumOpen()
   const controller = new AbortController()
   albumOpenAbort = controller
   const seq = ++searchSeq
   const source = item.source || searchState.activeSource
+  if (source) searchState.activeSource = source
+  if (!source) {
+    showToast('缺少音乐平台，无法打开专辑', 'error')
+    return
+  }
 
   searchState.albumLoading = true
   searchState.detailKind = 'album'
+  searchState.searchMode = 'album'
+  searchState.viewMode = 'album-detail'
+  searchState.albumInfo = {
+    id: albumId,
+    albumId,
+    name: item.name || '',
+    img: item.img || item.cover || item.picUrl || '',
+    author: item.artist || item.author || '',
+    artist: item.artist || item.author || '',
+    source,
+    count: Number(item.count || 0) || 0,
+  }
+  searchState.results = []
   clearSelection()
   closeMenus()
+  resetAlbumTrackPage()
   try {
-    const res = await api.search.fetchAlbum(source, item.id, { signal: controller.signal })
+    const res = await api.search.fetchAlbum(source, albumId, { signal: controller.signal })
     if (seq !== searchSeq) return
-    const data = res.data
-    searchState.albumInfo = data?.info || {
-      name: item.name,
-      img: item.img,
-      author: item.artist,
-      publishTime: item.publishTime,
+    const data = res?.data || res || {}
+    const info = data?.info || {}
+    const rawList = data?.list || data?.songs || []
+    const list = rawList.map((t) => cleanTrackItem({ ...t, source: t.source || source }))
+    searchState.albumInfo = {
+      ...info,
+      id: info.id || albumId,
+      albumId: info.albumId || item.albumId || albumId,
+      name: info.name || item.name || '',
+      img: info.img || item.img || item.cover || item.picUrl || '',
+      author: info.author || info.artist || item.artist || item.author || '',
+      artist: info.artist || info.author || item.artist || item.author || '',
+      publishTime: info.publishTime || item.publishTime || '',
+      desc: info.desc || item.desc || '',
+      source,
+      count: Number(info.count || item.count || list.length || 0) || 0,
     }
-    searchState.results = (data?.list || []).map(cleanTrackItem)
+    searchState.results = list
     searchState.viewMode = 'album-detail'
+    searchState.searchMode = 'album'
     resetAlbumTrackPage()
+    if (!list.length) showToast('该专辑暂无歌曲', 'info')
   } catch (e) {
     if (isAbortedError(e)) return
     if (seq !== searchSeq) return
@@ -1141,6 +1460,218 @@ async function openAlbum(item) {
   } finally {
     if (albumOpenAbort === controller) albumOpenAbort = null
     if (seq === searchSeq) searchState.albumLoading = false
+  }
+}
+
+const albumFavorited = computed(() => (
+  searchState.viewMode === 'album-detail'
+  && searchState.detailKind !== 'book'
+  && searchState.albumInfo
+  && isFavoriteAlbum(searchState.albumInfo)
+))
+
+function onToggleAlbumFavorite() {
+  if (!searchState.albumInfo || searchState.detailKind === 'book') return
+  const info = searchState.albumInfo
+  const added = toggleFavoriteAlbum({
+    ...info,
+    id: info.albumId || info.id,
+    albumId: info.albumId || info.id,
+    artist: info.artist || info.author,
+    cover: info.img || info.cover || info.picUrl,
+    trackCount: info.count || searchState.results.length,
+    source: info.source || searchState.activeSource,
+  })
+  showToast(added ? '已收藏专辑' : '已取消收藏专辑', added ? 'success' : 'info')
+}
+
+async function doArtistSearch() {
+  if (!searchState.keyword.trim() || !searchState.activeSource) return
+
+  cancelArtistSearch()
+  const controller = new AbortController()
+  artistSearchAbort = controller
+  const seq = ++searchSeq
+  const source = searchState.activeSource
+  const keyword = searchState.keyword.trim()
+  const page = searchState.page
+
+  searchState.artistLoading = true
+  searchState.searched = true
+  searchState.viewMode = 'list'
+  searchState.artistInfo = null
+  searchState.results = []
+  closeMenus()
+  const prevArtistList = searchState.artistResults
+  try {
+    const res = await api.search.searchArtists(keyword, source, page, { signal: controller.signal })
+    if (seq !== searchSeq || source !== searchState.activeSource) return
+    const data = res.data
+    const list = data?.list || []
+    const totalPages = resolveRemoteTotalPages(page, list, data?.allPage || data?.totalPage || 1, prevArtistList)
+    if (page > 1 && totalPages < page) {
+      searchState.totalPages = totalPages
+      showToast('没有更多结果了', 'info')
+      return
+    }
+    searchState.artistResults = list
+    searchState.totalPages = totalPages
+  } catch (e) {
+    if (isAbortedError(e)) return
+    if (seq !== searchSeq) return
+    searchState.artistResults = []
+    searchState.totalPages = 1
+    showToast(e.message, 'error')
+  } finally {
+    if (artistSearchAbort === controller) artistSearchAbort = null
+    if (seq === searchSeq) searchState.artistLoading = false
+  }
+}
+
+async function openArtist(item) {
+  const artistId = String(item?.id || '').trim()
+  if (!artistId) return
+
+  cancelArtistOpen()
+  const controller = new AbortController()
+  artistOpenAbort = controller
+  const seq = ++searchSeq
+  const source = item.source || searchState.activeSource
+  if (source) searchState.activeSource = source
+  if (!source) {
+    showToast('缺少音乐平台，无法打开歌手', 'error')
+    return
+  }
+
+  searchState.artistLoading = true
+  searchState.searchMode = 'artist'
+  searchState.viewMode = 'artist-detail'
+  artistDescExpanded.value = false
+  searchState.artistInfo = {
+    id: artistId,
+    name: item.name || '',
+    img: item.img || item.cover || item.picUrl || '',
+    desc: item.desc || '',
+    albumCount: Number(item.albumCount || 0) || 0,
+    songCount: Number(item.songCount || 0) || 0,
+    source,
+  }
+  searchState.results = []
+  clearSelection()
+  closeMenus()
+  resetAlbumTrackPage()
+  try {
+    const res = await api.search.fetchArtist(source, artistId, { signal: controller.signal })
+    if (seq !== searchSeq) return
+    const data = res?.data || res || {}
+    const info = data?.info || {}
+    const rawList = data?.list || data?.songs || []
+    const list = rawList.map((t) => cleanTrackItem({ ...t, source: t.source || source }))
+    searchState.artistInfo = {
+      ...info,
+      id: info.id || artistId,
+      name: info.name || item.name || '',
+      img: info.img || item.img || item.cover || item.picUrl || '',
+      desc: info.desc || item.desc || '',
+      albumCount: Number(info.albumCount || item.albumCount || 0) || 0,
+      songCount: Number(info.songCount || item.songCount || list.length || 0) || 0,
+      source,
+    }
+    searchState.results = list
+    searchState.viewMode = 'artist-detail'
+    searchState.searchMode = 'artist'
+    resetAlbumTrackPage()
+    if (!list.length) showToast('该歌手暂无歌曲', 'info')
+  } catch (e) {
+    if (isAbortedError(e)) return
+    if (seq !== searchSeq) return
+    showToast(e.message, 'error')
+  } finally {
+    if (artistOpenAbort === controller) artistOpenAbort = null
+    if (seq === searchSeq) searchState.artistLoading = false
+  }
+}
+
+const artistFavorited = computed(() => (
+  searchState.viewMode === 'artist-detail'
+  && searchState.artistInfo
+  && isFavoriteArtist(searchState.artistInfo)
+))
+
+function onToggleArtistFavorite() {
+  if (!searchState.artistInfo) return
+  const info = searchState.artistInfo
+  const added = toggleFavoriteArtist({
+    ...info,
+    id: info.id,
+    artistId: info.id,
+    name: info.name,
+    cover: info.img || info.cover || info.picUrl,
+    trackCount: info.songCount || searchState.results.length,
+    albumCount: info.albumCount || 0,
+    source: info.source || searchState.activeSource,
+  })
+  showToast(added ? '已收藏歌手' : '已取消收藏歌手', added ? 'success' : 'info')
+}
+
+function backToArtistList() {
+  searchState.viewMode = 'list'
+  searchState.artistInfo = null
+  searchState.results = []
+  resetAlbumTrackPage()
+  clearSelection()
+  closeMenus()
+}
+
+let openingPendingArtist = false
+
+async function consumePendingOpenArtist() {
+  if (openingPendingArtist) return
+  const pending = pendingOpenArtist.value
+  if (!pending?.id) return
+  openingPendingArtist = true
+  try {
+    pendingOpenArtist.value = null
+    await loadSearchSources(api).catch(() => {})
+    await openArtist(pending)
+  } finally {
+    openingPendingArtist = false
+  }
+}
+
+let openingPendingAlbum = false
+
+async function consumePendingOpenAlbum() {
+  if (openingPendingAlbum) return
+  const pending = pendingOpenAlbum.value
+  const queryAlbumId = String(route.query.openAlbum || '').trim()
+  if (!pending?.id && !queryAlbumId) return
+  openingPendingAlbum = true
+  try {
+    let item = pending
+    if (item?.id) {
+      pendingOpenAlbum.value = null
+    } else {
+      item = {
+        id: queryAlbumId,
+        albumId: queryAlbumId,
+        source: String(route.query.source || searchState.activeSource || '').trim(),
+        name: String(route.query.name || '').trim(),
+        img: String(route.query.img || '').trim(),
+        artist: String(route.query.artist || '').trim(),
+      }
+      const nextQuery = { ...route.query }
+      delete nextQuery.openAlbum
+      delete nextQuery.source
+      delete nextQuery.name
+      delete nextQuery.img
+      delete nextQuery.artist
+      router.replace({ path: '/search', query: nextQuery })
+    }
+    await loadSearchSources(api).catch(() => {})
+    await openAlbum(item)
+  } finally {
+    openingPendingAlbum = false
   }
 }
 
@@ -1226,12 +1757,20 @@ async function doPlaylistSearch() {
   searchState.playlistTotal = 0
   searchState.results = []
   closeMenus()
+  const prevPlaylistList = searchState.playlistResults
   try {
     const res = await api.search.searchPlaylists(keyword, source, page, { signal: controller.signal })
     if (seq !== searchSeq || source !== searchState.activeSource) return
     const data = res.data
-    searchState.playlistResults = data?.list || []
-    searchState.totalPages = data?.allPage || data?.totalPage || 1
+    const list = data?.list || []
+    const totalPages = resolveRemoteTotalPages(page, list, data?.allPage || data?.totalPage || 1, prevPlaylistList)
+    if (page > 1 && totalPages < page) {
+      searchState.totalPages = totalPages
+      showToast('没有更多结果了', 'info')
+      return
+    }
+    searchState.playlistResults = list
+    searchState.totalPages = totalPages
   } catch (e) {
     if (isAbortedError(e)) return
     if (seq !== searchSeq) return
@@ -1532,6 +2071,9 @@ function showToast(text, type = 'info') {
   border-radius: var(--radius);
   overflow: hidden;
 }
+.artist-avatar-wrap {
+  border-radius: 50%;
+}
 .album-meta { min-width: 0; flex: 1; }
 .album-name {
   margin: 0 0 10px;
@@ -1555,6 +2097,36 @@ function showToast(text, type = 'info') {
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+.album-desc.artist-desc {
+  white-space: pre-wrap;
+  color: var(--text-secondary);
+}
+.album-desc.artist-desc.expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+.artist-desc-toggle {
+  margin-top: 6px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.artist-card-desc {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.album-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .playlist-load-bar {
@@ -1632,6 +2204,9 @@ function showToast(text, type = 'info') {
   height: 72px;
   border-radius: 8px;
   overflow: hidden;
+}
+.artist-card-cover {
+  border-radius: 50%;
 }
 .album-card-badge {
   position: absolute;
@@ -1742,6 +2317,9 @@ function showToast(text, type = 'info') {
   border-bottom: 1px solid var(--border-light);
   background: var(--bg-elevated);
 }
+.result-header.show-cast {
+  grid-template-columns: 36px 48px minmax(180px, 2.2fr) minmax(120px, 1fr) minmax(120px, 1fr) 64px 44px 44px 44px 44px;
+}
 
 .col-check {
   display: flex;
@@ -1766,6 +2344,7 @@ function showToast(text, type = 'info') {
 .col-index { color: var(--text-muted); text-align: center; }
 .col-play { text-align: center; }
 .col-queue { text-align: center; }
+.col-cast { text-align: center; }
 .col-action { text-align: center; position: relative; overflow: visible; }
 
 .queue-add-btn {

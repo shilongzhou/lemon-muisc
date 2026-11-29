@@ -5,8 +5,8 @@ export const searchState = reactive({
   keyword: '',
   activeSource: '',
   sources: {},
-  searchMode: 'song', // song | album | playlist
-  viewMode: 'list', // list | album-detail | playlist-detail
+  searchMode: 'song', // song | album | artist | playlist
+  viewMode: 'list', // list | album-detail | artist-detail | playlist-detail
   /** album-detail 来源：普通专辑 | 听书整书 */
   detailKind: '', // '' | 'album' | 'book'
   results: [],
@@ -16,6 +16,8 @@ export const searchState = reactive({
   savedSongResults: [],
   albumResults: [],
   albumInfo: null,
+  artistResults: [],
+  artistInfo: null,
   playlistResults: [],
   playlistInfo: null,
   playlistImportId: '',
@@ -24,12 +26,53 @@ export const searchState = reactive({
   totalPages: 0,
   loading: false,
   albumLoading: false,
+  artistLoading: false,
   playlistLoading: false,
   playlistLoadingMore: false,
   searched: false,
 })
 
 export const sourcesLoaded = ref(false)
+
+/** 从收藏等入口打开搜索页网络专辑：{ id, source, name?, img?, artist? } */
+export const pendingOpenAlbum = ref(null)
+
+export function requestOpenSearchAlbum(item) {
+  const id = String(item?.id || item?.albumId || '').trim()
+  if (!id) {
+    pendingOpenAlbum.value = null
+    return
+  }
+  pendingOpenAlbum.value = {
+    id,
+    albumId: String(item.albumId || id).trim(),
+    source: String(item.source || '').trim(),
+    name: item.name || '',
+    img: item.img || item.cover || item.picUrl || '',
+    artist: item.artist || item.author || '',
+    author: item.author || item.artist || '',
+  }
+}
+
+/** 从收藏等入口打开搜索页网络歌手 */
+export const pendingOpenArtist = ref(null)
+
+export function requestOpenSearchArtist(item) {
+  const id = String(item?.id || item?.artistId || '').trim()
+  if (!id) {
+    pendingOpenArtist.value = null
+    return
+  }
+  pendingOpenArtist.value = {
+    id,
+    artistId: String(item.artistId || id).trim(),
+    source: String(item.source || '').trim(),
+    name: item.name || '',
+    img: item.img || item.cover || item.picUrl || '',
+    albumCount: Number(item.albumCount || 0) || 0,
+    songCount: Number(item.songCount || item.trackCount || 0) || 0,
+  }
+}
 
 function syncActiveSourceKey(state) {
   const keys = Object.keys(state.sources)

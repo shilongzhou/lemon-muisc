@@ -88,6 +88,7 @@ export function initDB(configPath) {
       display_name TEXT DEFAULT '',
       role TEXT DEFAULT 'user',
       fnos_uid INTEGER,
+      avatar TEXT DEFAULT '',
       created_at INTEGER DEFAULT (unixepoch()),
       updated_at INTEGER DEFAULT (unixepoch())
     );
@@ -185,6 +186,9 @@ function migrateSchema(db) {
   }
   if (!userCols.some(c => c.name === 'must_change_password')) {
     db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER DEFAULT 0')
+  }
+  if (!userCols.some(c => c.name === 'avatar')) {
+    db.exec("ALTER TABLE users ADD COLUMN avatar TEXT DEFAULT ''")
   }
 
   db.exec(`

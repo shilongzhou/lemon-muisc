@@ -5,11 +5,11 @@
     ref="playerBarRef"
     :class="{ compact: isCompact, casting: !!dlnaCastingUdn || !!hasDlnaCastActivity }"
   >
-    <div v-if="visualizerEnabled" class="bar-spectrum">
+    <div v-if="visualizerEnabled && !isCompact && !isMobilePlayer" class="bar-spectrum">
       <SpectrumVisualizer
         mode="bar"
         :viz-style="visualizerStyle"
-        :active="visualizerEnabled && !!currentPlaying && !showFullscreenPlayer"
+        :active="visualizerEnabled && !isCompact && !isMobilePlayer && !!currentPlaying && !showFullscreenPlayer"
       />
     </div>
     <div
@@ -37,6 +37,13 @@
         >
           <path class="ring-bg" :d="CARD_PROGRESS_PATH" pathLength="100" />
           <path
+            class="ring-buffered"
+            :d="CARD_PROGRESS_PATH"
+            pathLength="100"
+            stroke-dasharray="100"
+            :stroke-dashoffset="cardBufferedDashoffset"
+          />
+          <path
             class="ring-fg"
             :d="CARD_PROGRESS_PATH"
             pathLength="100"
@@ -51,6 +58,14 @@
           aria-hidden="true"
         >
           <circle class="ring-bg" :cx="RING_CENTER" :cy="RING_CENTER" :r="DISC_RING_RADIUS" />
+          <circle
+            class="ring-buffered"
+            :cx="RING_CENTER"
+            :cy="RING_CENTER"
+            :r="DISC_RING_RADIUS"
+            :stroke-dasharray="DISC_RING_CIRC"
+            :stroke-dashoffset="discBufferedDashoffset"
+          />
           <circle
             class="ring-fg"
             :cx="RING_CENTER"
@@ -74,15 +89,22 @@
       <div class="player-info">
         <div class="player-name-row">
           <span class="player-name">{{ currentPlaying ? `${cleanText(currentPlaying.name)} - ${formatArtists(currentPlaying.singer)}` : '未选择歌曲' }}</span>
-          <em v-if="currentPlaying && currentPlaySourceMetaLabel" class="player-platform">{{ currentPlaySourceMetaLabel }}</em>
+          <em
+            v-if="liveRadioActive && currentPlaying && (isBuffering || !isPaused)"
+            class="player-live-badge"
+            :class="{ buffering: isBuffering }"
+          >{{ isBuffering ? '缓冲中' : '直播中' }}</em>
+          <em v-else-if="currentPlaying && currentPlaySourceMetaLabel" class="player-platform">{{ currentPlaySourceMetaLabel }}</em>
         </div>
         <span class="player-lyric" :class="{ empty: currentPlaying && !currentLyricText && !playerError && !playerNotice, error: !!playerError, notice: !playerError && !!playerNotice }">
-          {{ playerError || playerNotice || (currentPlaying ? (currentLyricText || '暂无歌词') : '未知艺术家') }}
+          {{ playerError || playerNotice || (currentPlaying ? (liveRadioActive ? (isBuffering ? '正在缓冲直播流…' : '网络电台直播') : (currentLyricText || '暂无歌词')) : '未知艺术家') }}
         </span>
         <span v-if="currentPlaying" class="player-time-mobile">{{
           dlnaCastingUdn
             ? `投屏中 · ${dlnaCastingDeviceName || '设备'}`
-            : `${fmtTime(progressDisplayTime)} / ${fmtTime(displayDuration)}`
+            : liveRadioActive
+              ? (isBuffering ? '缓冲中 · 请稍候' : (isPaused ? '已暂停 · 直播' : '直播中'))
+              : `${fmtTime(progressDisplayTime)} / ${fmtTime(displayDuration)}`
         }}</span>
       </div>
     </div>
@@ -125,26 +147,51 @@
     </div>
 
     <div class="bar-right">
-      <div class="player-progress" v-if="currentPlaying" :class="{ casting: !!dlnaCastingUdn }">
+      <div class="player-progress" v-if="currentPlaying" :class="{ casting: !!dlnaCastingUdn, live: liveRadioActive }">
         <template v-if="dlnaCastingUdn">
           <div class="cast-progress-bar" aria-hidden="true">
             <i class="cast-progress-pulse" />
           </div>
           <span class="time-display cast-time">投屏中 · {{ dlnaCastingDeviceName || '设备' }}</span>
         </template>
+        <template v-else-if="liveRadioActive">
+          <div
+            class="cast-progress-bar live-progress-bar"
+            :class="{ buffering: isBuffering }"
+            aria-hidden="true"
+          >
+            <i class="cast-progress-pulse" />
+          </div>
+          <span class="time-display cast-time">
+            {{ isBuffering ? '缓冲中 · 请稍候' : (isPaused ? '已暂停 · 直播' : '直播中') }}
+          </span>
+        </template>
         <template v-else>
-          <input
-            type="range"
-            min="0"
-            step="any"
-            :max="Math.max(1, Number(displayDuration) || 1)"
-            :value="Number(progressDisplayTime) || 0"
-            class="progress-slider"
-            @input="onSeekInput"
-            @change="onSeekCommit"
-            @pointerup="onSeekCommit"
-            @touchend.passive="onSeekCommit"
-          />
+          <div
+            class="progress-seek"
+            :style="{
+              '--played': String(progressRatio),
+              '--buffered': String(bufferedBarRatio),
+            }"
+          >
+            <div class="progress-seek-rail" aria-hidden="true">
+              <i class="progress-seek-buffered" />
+              <i class="progress-seek-played" />
+            </div>
+            <input
+              type="range"
+              min="0"
+              step="any"
+              :max="Math.max(1, Number(displayDuration) || 1)"
+              :value="Number(progressDisplayTime) || 0"
+              class="progress-slider"
+              :aria-valuetext="`${fmtTime(progressDisplayTime)} / ${fmtTime(displayDuration)}`"
+              @input="onSeekInput"
+              @change="onSeekCommit"
+              @pointerup="onSeekCommit"
+              @touchend.passive="onSeekCommit"
+            />
+          </div>
           <span class="time-display">{{ fmtTime(progressDisplayTime) }} / {{ fmtTime(displayDuration) }}</span>
         </template>
       </div>
@@ -506,6 +553,12 @@
             type="button"
             @click="exitPodcastListening"
           >退出播客试听</button>
+          <button
+            v-else-if="queueSource === 'radio'"
+            class="btn-ghost btn-sm"
+            type="button"
+            @click="exitRadioListening"
+          >退出网络电台</button>
           <button class="btn-ghost btn-sm" @click="clearQueue" :disabled="!playQueue.length">清空</button>
           <button class="btn-icon" @click="showQueuePanel = false">×</button>
         </div>
@@ -519,12 +572,14 @@
         >
           <span class="queue-index">{{ i === currentQueueIndex && !isPaused ? '▶' : i + 1 }}</span>
           <div class="queue-info" @click="onPlayAt(i)">
-            <div class="queue-name">{{ cleanText(entry.item.name) }}</div>
+            <div class="queue-name-row">
+              <span class="queue-name">{{ cleanText(entry.item.name) }}</span>
+            </div>
             <div class="queue-meta">{{ formatArtists(entry.item.singer) }}</div>
           </div>
           <div class="queue-actions">
             <button
-              v-if="queueSource !== 'podcast'"
+              v-if="queueSource !== 'podcast' && queueSource !== 'radio'"
               type="button"
               class="queue-action-btn queue-fav-btn"
               :class="{ active: isQueueFavorite(entry.item, entry.source) }"
@@ -554,7 +609,9 @@
           ? '心情试听为空，在情绪地图点击封面加入'
           : queueSource === 'podcast'
             ? '播客试听为空，在播客页选择单集播放'
-            : '列表为空，在搜索页点击 + 或试听添加歌曲'
+            : queueSource === 'radio'
+              ? '电台列表为空，在网络电台页添加或播放'
+              : '列表为空，在搜索页点击 + 或试听添加歌曲'
       }}</div>
     </div>
 
@@ -578,7 +635,7 @@
 
 <script setup>
 import {
-  currentPlaying, isPaused, isBuffering, currentTime, displayDuration, volume, isMuted,
+  currentPlaying, isPaused, isBuffering, currentTime, displayDuration, bufferedRatio, volume, isMuted,
   dlnaCastingUdn, dlnaCastingDeviceName, dlnaServerCast, hasDlnaCastActivity,
   coverUrl, coverStyle, currentLyricText, visualizerEnabled, visualizerStyle, showFullscreenPlayer,
   playQueue, currentQueueIndex, playMode, playModeLabel, showQueuePanel, playerError, playerNotice,
@@ -589,7 +646,7 @@ import {
   playNext, playPrev, togglePlayMode, resumeOrTogglePause, unlockAudioFromGesture,
   removeFromQueue,   clearQueue, playTrackAt, openFullscreenPlayer,
   currentLocalTrackPath, tryFillCoverFromNetwork, showPlayerNotice,
-  exitMoodQueueMode, exitPodcastQueueMode,
+  exitMoodQueueMode, exitPodcastQueueMode, exitRadioQueueMode, isLiveRadioPlaying,
 } from '../stores/player.js'
 import { onMounted, onUnmounted, ref, computed, watch } from 'vue'
 import { cleanText, formatArtists } from '../utils/text.js'
@@ -769,6 +826,14 @@ function exitPodcastListening() {
   showPlayerNotice('已恢复歌曲试听列表', 2500)
 }
 
+function exitRadioListening() {
+  stopPlay()
+  exitRadioQueueMode({ restore: true })
+  showPlayerNotice('已恢复歌曲试听列表', 2500)
+}
+
+const liveRadioActive = computed(() => isLiveRadioPlaying())
+
 const SLEEP_STEPS = [0, 15, 30, 45, 60, 90]
 function cycleSleepTimer() {
   const cur = sleepTimerMinutes.value || 0
@@ -851,8 +916,8 @@ function updateMobilePlayer() {
 }
 
 watch(isCompact, (compact) => {
-  // compact 两行：曲目行 + 全宽进度条
-  document.documentElement.style.setProperty('--player-height', compact ? '92px' : '64px')
+  // compact：单行（进度在封面环上，不再占第二行横条）
+  document.documentElement.style.setProperty('--player-height', '64px')
   if (!compact) {
     showVolumePanel.value = false
     showMorePanel.value = false
@@ -875,7 +940,9 @@ const moreBtnTitle = computed(() => {
       ? '心情'
       : queueSource.value === 'podcast'
         ? '播客'
-        : '列表'
+        : queueSource.value === 'radio'
+          ? '电台'
+          : '列表'
     parts.push(`${label} ${playQueue.value.length}`)
   }
   return parts.join(' · ')
@@ -894,8 +961,13 @@ const progressRatio = computed(() => {
   return Math.min(1, Math.max(0, progressDisplayTime.value / dur))
 })
 
+/** 缓冲条至少盖住已播放进度，避免 seek 后短暂回缩 */
+const bufferedBarRatio = computed(() => Math.max(progressRatio.value, Number(bufferedRatio.value) || 0))
+
 const discRingDashoffset = computed(() => DISC_RING_CIRC * (1 - progressRatio.value))
+const discBufferedDashoffset = computed(() => DISC_RING_CIRC * (1 - bufferedBarRatio.value))
 const cardDashoffset = computed(() => 100 * (1 - progressRatio.value))
+const cardBufferedDashoffset = computed(() => 100 * (1 - bufferedBarRatio.value))
 
 onMounted(() => {
   initPlayer()
@@ -1237,6 +1309,15 @@ async function onQueuePlayClick(index) {
   fill: none;
   stroke: var(--border);
   stroke-width: 2;
+}
+
+.ring-buffered {
+  fill: none;
+  stroke: rgba(240, 112, 24, 0.34);
+  stroke: color-mix(in srgb, var(--accent, var(--lemon)) 36%, var(--border));
+  stroke-width: 2;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.15s linear;
 }
 
 .ring-fg {
@@ -1641,7 +1722,35 @@ async function onQueuePlayClick(index) {
   min-width: 0;
   max-width: 360px;
 }
-.player-progress.casting { gap: 12px; }
+.player-progress.casting,
+.player-progress.live { gap: 12px; }
+.player-live-badge {
+  flex-shrink: 0;
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #e53935;
+  color: #fff;
+  line-height: 1.4;
+}
+.player-live-badge.buffering {
+  background: #c48a2e;
+  animation: live-buf-pulse 1.1s ease-in-out infinite;
+}
+@keyframes live-buf-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .55; }
+}
+.live-progress-bar .cast-progress-pulse {
+  background: linear-gradient(90deg, transparent, #e53935, transparent);
+}
+.live-progress-bar.buffering .cast-progress-pulse {
+  background: linear-gradient(90deg, transparent, #c48a2e, transparent);
+  animation-duration: 1.1s;
+}
 .cast-progress-bar {
   position: relative;
   flex: 1;
@@ -1666,18 +1775,58 @@ async function onQueuePlayClick(index) {
   color: var(--accent, var(--lemon));
   white-space: nowrap;
 }
-.progress-slider {
+.progress-seek {
+  position: relative;
   flex: 1;
+  min-width: 0;
+  height: 14px;
+  display: flex;
+  align-items: center;
+}
+.progress-seek-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+  pointer-events: none;
+}
+.progress-seek-buffered,
+.progress-seek-played {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: inherit;
+  display: block;
+}
+.progress-seek-buffered {
+  width: calc(var(--buffered, 0) * 100%);
+  background: rgba(240, 112, 24, 0.3);
+  background: color-mix(in srgb, var(--lemon) 32%, var(--border));
+}
+.progress-seek-played {
+  width: calc(var(--played, 0) * 100%);
+  background: var(--lemon-gradient);
+}
+.progress-slider {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  width: 100%;
   -webkit-appearance: none;
   appearance: none;
   accent-color: var(--lemon);
-  height: 4px;
-  background: var(--border);
+  height: 14px;
+  background: transparent;
   border-radius: 2px;
   outline: none;
   cursor: pointer;
   border: none;
   padding: 0;
+  margin: 0;
   box-shadow: none;
 }
 .progress-slider:focus,
@@ -1689,7 +1838,7 @@ async function onQueuePlayClick(index) {
 .progress-slider::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
-  background: var(--border);
+  background: transparent;
 }
 .progress-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -1704,7 +1853,11 @@ async function onQueuePlayClick(index) {
 .progress-slider::-moz-range-track {
   height: 4px;
   border-radius: 2px;
-  background: var(--border);
+  background: transparent;
+  border: none;
+}
+.progress-slider::-moz-range-progress {
+  background: transparent;
   border: none;
 }
 .progress-slider::-moz-range-thumb {
@@ -1945,7 +2098,15 @@ async function onQueuePlayClick(index) {
 }
 .queue-item.active .queue-index { color: var(--accent); }
 .queue-info { flex: 1; min-width: 0; }
+.queue-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
 .queue-name {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 13px;
   font-weight: 500;
   overflow: hidden;
@@ -2025,14 +2186,12 @@ async function onQueuePlayClick(index) {
 .player-bar.compact {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-areas:
-    'left center more'
-    'progress progress progress';
+  grid-template-areas: 'left center more';
   align-items: center;
   height: auto;
   min-height: var(--player-height);
-  padding: 8px 12px 6px;
-  gap: 4px 6px;
+  padding: 8px 12px;
+  gap: 6px;
   box-sizing: border-box;
 }
 
@@ -2109,7 +2268,7 @@ async function onQueuePlayClick(index) {
   opacity: 1;
 }
 
-/* 进度条已在 compact 显示时间，不再在左侧重复 */
+/* compact：进度在封面环上，隐藏横条与时间 */
 .player-bar.compact .player-time-mobile {
   display: none;
 }
@@ -2139,32 +2298,13 @@ async function onQueuePlayClick(index) {
 .player-bar.compact .desktop-extra {
   display: none;
 }
-/* compact：bar-right 拆开，进度独占第二行全宽，右侧「更多」进第一行 */
+/* compact：bar-right 拆开，仅「更多」进第一行；横条进度隐藏 */
 .player-bar.compact .bar-right {
   display: contents;
 }
 
-/* compact 也必须显示进度条（播客/投屏进度此前被 display:none 整段藏掉） */
 .player-bar.compact .player-progress {
-  grid-area: progress;
-  display: flex !important;
-  flex: none;
-  width: 100%;
-  min-width: 0;
-  max-width: none;
-  gap: 8px;
-  padding: 0 2px;
-}
-.player-bar.compact .player-progress .time-display {
-  display: inline !important;
-  font-size: 11px;
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
-}
-.player-bar.compact .progress-slider {
-  min-width: 0;
-  flex: 1;
-  height: 5px;
+  display: none !important;
 }
 
 .player-bar.compact .player-more.compact-only {
@@ -2324,7 +2464,7 @@ async function onQueuePlayClick(index) {
   }
 
   .bar-spectrum {
-    opacity: 0.62;
+    display: none !important;
   }
 
   .player-bar.compact .queue-panel {

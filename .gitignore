@@ -57,6 +57,7 @@ config/*.db-wal
 config/*.sqlite
 config/*.sqlite3
 config/cache/
+config/avatars/
 config/cover-cache/
 config/discover-feed-cache/
 config/community-readme-cache.json

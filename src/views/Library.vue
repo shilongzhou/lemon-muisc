@@ -17,10 +17,6 @@
         {{ scanButtonLabel }}
       </button>
       <button type="button" class="btn-primary btn-sm" @click="openCreatePlaylist">创建歌单</button>
-      <router-link to="/podcasts" class="btn-ghost btn-sm library-podcast-btn">
-        <PodcastIcon :size="15" />
-        播客
-      </router-link>
     </div>
     <div v-if="scanSummary || showScanStatus" class="library-scan-summary">
       <span v-if="scanSummary" class="library-scan-summary-main">
@@ -300,6 +296,15 @@
             size="sm"
           />
           <span class="song-total" v-if="songTotal || libraryTrackTotal || sortedFilteredSongs.length">{{ songTotal || libraryTrackTotal || sortedFilteredSongs.length }} 首</span>
+          <button
+            type="button"
+            class="section-more-btn"
+            title="查看全部歌曲"
+            @click="openAllSongs"
+          >
+            <span>所有歌曲</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
         </div>
       </div>
 
@@ -367,6 +372,17 @@
                 @click.stop="addToQueueSong(song)"
               >
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+              <button
+                v-if="hasDlnaCastActivity"
+                type="button"
+                class="icon-action-btn"
+                :class="{ added: isSongInCast(song) }"
+                :title="isSongInCast(song) ? '已在投屏列表' : '添加到投屏播放'"
+                @click.stop="addToCastSong(song)"
+              >
+                <svg v-if="isSongInCast(song)" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polyline points="20 6 9 17 4 12" stroke="currentColor" stroke-width="2" fill="none"/></svg>
+                <CastIcon v-else :size="16" />
               </button>
               <button
                 type="button"
@@ -446,6 +462,7 @@ import { api } from '../api.js'
 import PlaylistCover from '../components/PlaylistCover.vue'
 import CoverArt from '../components/CoverArt.vue'
 import MobileRowActions from '../components/MobileRowActions.vue'
+import CastIcon from '../components/CastIcon.vue'
 import ListPager from '../components/ListPager.vue'
 import TrackMetaLinks from '../components/TrackMetaLinks.vue'
 import { useListPageSize } from '../composables/useListPageSize.js'
@@ -454,13 +471,16 @@ import PickPlaylistModal from '../components/PickPlaylistModal.vue'
 import ConfirmModal from '../components/ConfirmModal.vue'
 import AppSelect from '../components/AppSelect.vue'
 import SearchInput from '../components/SearchInput.vue'
-import PodcastIcon from '../components/PodcastIcon.vue'
 import { SEARCH_HISTORY_KEYS } from '../composables/useSearchHistory.js'
 import { formatTrackTags, formatAlbumTags } from '../utils/format.js'
-import { getTrackFilePath } from '../utils/trackPath.js'
+import { getTrackFilePath, isLocalTrack } from '../utils/trackPath.js'
+import { reloadDiscoverSources } from '../stores/discover.js'
 import { confirmDeleteLibraryTrack } from '../utils/deleteLibraryFile.js'
 import { countAutoFillColumns } from '../utils/grid.js'
-import { playItem, addToQueue, isInQueue, isPlayingItem, isPaused, startPlayTracks } from '../stores/player.js'
+import {
+  playItem, addToQueue, isInQueue, isPlayingItem, isPaused, startPlayTracks,
+  hasDlnaCastActivity, isInCastQueue, requestAddToCastQueue,
+} from '../stores/player.js'
 import {
   libraryTracks, libraryTrackTotal, libraryLoading, libraryMetaLoading, libraryLoadProgress,
   libraryScanning, libraryScanPhase, libraryScanCurrent, libraryScanTotal, libraryScanPercent,
@@ -488,6 +508,8 @@ import {
   refreshLibraryMix,
   saveDailyMixPlaylist,
   loadNetworkPlaylistTracks,
+  listEnabledMixPlatforms,
+  syncRecoPlaylistsToEnabledPlatforms,
   regenerateDailyMix,
   peekDailyRefreshGate,
   markDailyRefreshWarned,
@@ -1063,6 +1085,10 @@ function openAllAlbums() {
   router.push({ path: '/library/albums' })
 }
 
+function openAllSongs() {
+  router.push({ path: '/library/songs' })
+}
+
 function genrePillStyle(genre) {
   const theme = genre.theme || getGenreTheme(genre.name)
   return {
@@ -1080,6 +1106,28 @@ function addToQueueSong(song) {
   }
   addToQueue(track, 'local')
   showToast(`已加入列表: ${song.name}`, 'success')
+}
+
+function isSongInCast(song) {
+  return isInCastQueue(trackPayload(song), 'local')
+}
+
+async function addToCastSong(song) {
+  try {
+    const res = await requestAddToCastQueue(trackPayload(song), 'local')
+    if (res?.reason === 'cancelled') return
+    if (res?.already) {
+      showToast('已在投屏列表', 'info')
+      return
+    }
+    if (!res?.ok) {
+      showToast(res?.reason === 'inactive' ? '当前没有投屏' : '加入投屏失败', 'error')
+      return
+    }
+    showToast(`已加入投屏: ${song.name}`, 'success')
+  } catch (e) {
+    showToast(e.message || '加入投屏失败', 'error')
+  }
 }
 
 function openPickPlaylist(song) {
@@ -1140,36 +1188,84 @@ async function openRecoPlaylist(card) {
     showToast('深夜电台将在晚间 22:00 后生成', 'info')
     return
   }
-  if (card?.network?.id) {
-    showToast('正在获取网络歌单…', 'info')
-    try {
-      const tracks = await loadNetworkPlaylistTracks(card)
-      if (!tracks.length) {
-        showToast('网络歌单暂无曲目', 'info')
-        return
-      }
-      await startPlayTracks(tracks, card.network.source, { dynamic: false })
-      showToast(`正在播放「${card.network.name}」${tracks.length} 首`, 'success')
-    } catch (e) {
-      showToast(e?.message || '获取网络歌单失败', 'error')
-    }
-    return
+
+  showToast('取歌中…', 'info')
+
+  // 每次点击先按当前开启平台重挂 network（关了的平台链接直接丢掉；重新开启则重选）
+  try {
+    await reloadDiscoverSources(api)
+  } catch {}
+  try {
+    await syncRecoPlaylistsToEnabledPlatforms()
+  } catch {}
+
+  const fresh = recoPlaylists.value.find((c) => c.id === card.id) || card
+  const localTracks = (fresh?.tracks || []).filter((t) => isLocalTrack(t) && getTrackFilePath(t))
+  const playLocalReco = async () => {
+    if (!localTracks.length) return false
+    await startPlayTracks(localTracks, 'local', { dynamic: false, quiet: true })
+    showToast(`正在播放「${fresh.name}」${localTracks.length} 首（本地曲库）`, 'success')
+    return true
   }
-  if (!card?.tracks?.length) {
-    // 本地浏览缓存只有封面元数据：进歌单页再拉曲目，避免误报「曲库不足」
-    if (card?.count > 0 || card?.id) {
-      openPlaylist(card)
+
+  let enabled = []
+  try {
+    enabled = await listEnabledMixPlatforms({ force: false })
+  } catch {}
+  const enabledSet = new Set(enabled)
+
+  // 全部平台关闭：只播本地
+  if (!enabled.length) {
+    try {
+      if (await playLocalReco()) return
+    } catch (e) {
+      showToast(e?.message || '播放失败', 'error')
       return
     }
-    showToast('曲库曲目不足，暂时无法生成该歌单', 'info')
+    showToast('没有可用的音乐平台，本地曲目也不足。请在设置 → 音源管理中开启平台', 'error')
     return
   }
+
+  const net = fresh?.network
+  const canUseNetwork = Boolean(net?.id && enabledSet.has(String(net.source || '')))
+
+  if (canUseNetwork) {
+    try {
+      const tracks = await loadNetworkPlaylistTracks(fresh)
+      // 歌单内也只留当前开启平台的曲，避免关掉的平台在播放时再切换半天
+      const songs = (tracks || []).filter((t) => {
+        if (!t?.name || t.podcastEpisodeId) return false
+        if (String(t.source || '') === 'podcast') return false
+        const src = String(t.source || net.source || '')
+        return !src || src === 'local' || enabledSet.has(src)
+      })
+      if (!songs.length) {
+        if (await playLocalReco()) return
+        showToast('网络歌单暂无可用曲目', 'info')
+        return
+      }
+      await startPlayTracks(songs, net.source, { dynamic: false, quiet: true })
+      showToast(`正在播放「${net.name}」${songs.length} 首`, 'success')
+      return
+    } catch (e) {
+      if (await playLocalReco()) return
+      showToast(e?.message || '获取网络歌单失败', 'error')
+      return
+    }
+  }
+
+  // 有平台开着但本卡片没有可用网络歌单 → 本地
   try {
-    await startPlayTracks(card.tracks, 'local', { dynamic: false })
-    showToast(`正在播放「${card.name}」${card.tracks.length} 首`, 'success')
+    if (await playLocalReco()) return
   } catch (e) {
     showToast(e?.message || '播放失败', 'error')
+    return
   }
+  if (fresh?.count > 0 || fresh?.id) {
+    openPlaylist(fresh)
+    return
+  }
+  showToast('曲库曲目不足，暂时无法生成该歌单', 'info')
 }
 
 function openPlaylist(card) {
@@ -1430,16 +1526,6 @@ function showToast(text, type = 'info') {
   min-width: 0;
   display: flex;
 }
-.library-podcast-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  text-decoration: none;
-  flex-shrink: 0;
-  box-sizing: border-box;
-}
-
 .section-head {
   display: flex;
   align-items: center;
@@ -1978,8 +2064,7 @@ function showToast(text, type = 'info') {
     padding: 0 14px;
   }
   .library-topbar .btn-ghost,
-  .library-topbar .btn-primary,
-  .library-topbar .library-podcast-btn {
+  .library-topbar .btn-primary {
     flex: 1;
     min-width: 0;
     padding: 8px 10px;

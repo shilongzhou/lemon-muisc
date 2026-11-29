@@ -148,6 +148,13 @@
           <div v-if="showFavoritesSongActions" class="detail-actions">
             <button class="btn-primary btn-sm" :disabled="!detailTracks.length" @click="playAll">播放全部</button>
             <button
+              v-if="hasDlnaCastActivity"
+              class="btn-ghost btn-sm"
+              type="button"
+              :disabled="!castBatchCount || castBusy"
+              @click="castBatch"
+            >{{ castBusy ? '加入中…' : (selectedCount ? `加入投屏 (${selectedCount})` : '全部加入投屏') }}</button>
+            <button
               v-if="canEditSelected && isImportedSelected"
               class="btn-ghost btn-sm"
               :disabled="syncingRemote"
@@ -344,6 +351,15 @@
           >
             加入其他歌单{{ selectedCount ? ` (${selectedCount})` : '' }}
           </button>
+          <button
+            v-if="hasDlnaCastActivity"
+            type="button"
+            class="btn-ghost btn-sm"
+            :disabled="!castBatchCount || castBusy"
+            @click="castBatch"
+          >
+            {{ castBusy ? '加入中…' : (selectedCount ? `加入投屏 (${selectedCount})` : '全部加入投屏') }}
+          </button>
           <span v-if="selectedCount" class="batch-count">已选 {{ selectedCount }}</span>
         </div>
         <div class="track-list">
@@ -420,6 +436,17 @@
             >
               <button type="button" class="icon-action-btn" title="加入试听列表" @click.stop="queueOne(song)">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+              <button
+                v-if="hasDlnaCastActivity"
+                type="button"
+                class="icon-action-btn"
+                :class="{ added: songInCast(song) }"
+                :title="songInCast(song) ? '已在投屏列表' : '添加到投屏播放'"
+                @click.stop="castOne(song)"
+              >
+                <svg v-if="songInCast(song)" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polyline points="20 6 9 17 4 12" stroke="currentColor" stroke-width="2" fill="none"/></svg>
+                <CastIcon v-else :size="16" />
               </button>
               <button type="button" class="icon-action-btn" title="加入歌单" @click.stop="openPickPlaylist(song)">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/></svg>
@@ -573,6 +600,7 @@ import { useRoute, useRouter } from 'vue-router'
 import PlaylistCover from '../components/PlaylistCover.vue'
 import CoverArt from '../components/CoverArt.vue'
 import MobileRowActions from '../components/MobileRowActions.vue'
+import CastIcon from '../components/CastIcon.vue'
 import ListPager from '../components/ListPager.vue'
 import TrackMetaLinks from '../components/TrackMetaLinks.vue'
 import { useListPageSize } from '../composables/useListPageSize.js'
@@ -592,7 +620,10 @@ import { platformLabel } from '../utils/platforms.js'
 import { getQualityLabel, getQualityDisplay } from '../utils/quality.js'
 import { buildDownloadTask, getItemQualities } from '../utils/musicPayload.js'
 import { useQualityMenuPosition } from '../utils/qualityMenu.js'
-import { playItem, addToQueue, isInQueue, isPlayingItem, isPaused, startPlayTracks } from '../stores/player.js'
+import {
+  playItem, addToQueue, isInQueue, isPlayingItem, isPaused, startPlayTracks,
+  hasDlnaCastActivity, isInCastQueue, requestAddToCastQueue, requestAddManyToCastQueue,
+} from '../stores/player.js'
 import { formatTrackTags } from '../utils/format.js'
 import { getTrackFilePath } from '../utils/trackPath.js'
 import { confirmDeleteLibraryTrack } from '../utils/deleteLibraryFile.js'
@@ -626,6 +657,8 @@ import {
   favoriteAlbums,
   favoriteArtists,
   toggleFavoriteAlbum,
+  resolveNetworkFavoriteAlbum,
+  resolveNetworkFavoriteArtist,
   toggleFavoriteArtist,
   randomPickLibraryTracks,
   setRoamTracks,
@@ -634,6 +667,7 @@ import {
   resolvePlayRankTrack,
   playStats,
 } from '../stores/library.js'
+import { requestOpenSearchAlbum, requestOpenSearchArtist } from '../stores/search.js'
 import { api } from '../api.js'
 import { useProgressiveTrackCovers } from '../composables/useProgressiveTrackCovers.js'
 import { assertActiveSourceForDownload } from '../stores/downloadGuard.js'
@@ -654,6 +688,7 @@ const manageSelectedIds = ref(new Set())
 const showDedupModal = ref(false)
 const dedupBusy = ref(false)
 const toast = ref(null)
+const castBusy = ref(false)
 const hoverKey = ref('')
 const actionsOpenKey = ref('')
 const tappingSongKey = ref('')
@@ -720,7 +755,7 @@ const {
 })
 
 function updateNarrow() {
-  // 与侧栏紧凑布局一致：平板/横屏也用小卡横滑，避免大卡多列撑满屏
+  // 与侧栏紧凑布局一致：平板/手机用小封面网格，避免大卡多列撑满屏
   isNarrow.value = narrowMq?.matches ?? window.innerWidth <= 1100
 }
 
@@ -930,7 +965,7 @@ watch(selectedId, async (id) => {
   await nextTick()
   const safe = String(id).replace(/\\/g, '\\\\').replace(/"/g, '\\"')
   const el = playlistScrollEl.value?.querySelector(`[data-playlist-id="${safe}"]`)
-  el?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+  el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
 })
 
 onMounted(async () => {
@@ -1341,6 +1376,67 @@ function queueOne(song) {
   showToast(`已加入列表: ${song.name}`, 'success')
 }
 
+function songInCast(song) {
+  const source = song.source || (song.localPath ? 'local' : '')
+  return isInCastQueue(trackPayload(song), source)
+}
+
+async function castOne(song) {
+  const source = song.source || (song.localPath ? 'local' : '')
+  try {
+    const res = await requestAddToCastQueue(trackPayload(song), source)
+    if (res?.reason === 'cancelled') return
+    if (res?.already) {
+      showToast('已在投屏列表', 'info')
+      return
+    }
+    if (!res?.ok) {
+      showToast(res?.reason === 'inactive' ? '当前没有投屏' : '加入投屏失败', 'error')
+      return
+    }
+    showToast(`已加入投屏: ${song.name}`, 'success')
+  } catch (e) {
+    showToast(e.message || '加入投屏失败', 'error')
+  }
+}
+
+const castBatchCount = computed(() => (
+  selectedCount.value || detailTracks.value.length
+))
+
+async function castBatch() {
+  if (castBusy.value) return
+  const list = selectedCount.value
+    ? selectedTracks.value
+    : detailTracks.value
+  if (!list.length) return
+  castBusy.value = true
+  try {
+    const res = await requestAddManyToCastQueue(
+      list.map((s) => ({
+        item: trackPayload(s),
+        source: s.source || (s.localPath ? 'local' : ''),
+      })),
+    )
+    if (res?.reason === 'cancelled') return
+    if (!res?.ok && !res?.added) {
+      showToast(
+        res?.already ? '所选歌曲已在投屏列表' : (res?.reason === 'inactive' ? '当前没有投屏' : '加入投屏失败'),
+        res?.already ? 'info' : 'error',
+      )
+      return
+    }
+    showToast(
+      res.skipped ? `已加入投屏 ${res.added} 首（跳过 ${res.skipped} 首）` : `已加入投屏 ${res.added} 首`,
+      'success',
+    )
+  } catch (e) {
+    showToast(e.message || '加入投屏失败', 'error')
+  } finally {
+    castBusy.value = false
+  }
+}
+
 function openPickPlaylist(song) {
   const source = song.source || (song.localPath ? 'local' : '')
   pickPlaylistTracks.value = [trackPayload(song)]
@@ -1623,11 +1719,38 @@ function showToast(text, type = 'info') {
 
 function openFavAlbum(album) {
   if (!album?.id) return
+  const net = resolveNetworkFavoriteAlbum(album)
+  if (net?.source && net?.albumId) {
+    requestOpenSearchAlbum({
+      id: net.albumId,
+      albumId: net.albumId,
+      source: net.source,
+      name: album.name || '',
+      artist: album.artist || '',
+      cover: album.cover || '',
+    })
+    router.push({ path: '/search' })
+    return
+  }
   router.push({ path: '/library/album', query: { id: album.id } })
 }
 
 function openFavArtist(artist) {
   if (!artist?.id) return
+  const net = resolveNetworkFavoriteArtist(artist)
+  if (net?.source && net?.artistId) {
+    requestOpenSearchArtist({
+      id: net.artistId,
+      artistId: net.artistId,
+      source: net.source,
+      name: artist.name || '',
+      cover: artist.cover || '',
+      albumCount: artist.albumCount || 0,
+      songCount: artist.trackCount || artist.songCount || 0,
+    })
+    router.push({ path: '/search' })
+    return
+  }
   router.push({ path: '/library/artist', query: { id: artist.id } })
 }
 
@@ -2216,31 +2339,26 @@ function artistInitial(name) {
     margin-bottom: 12px;
   }
   .page-title { font-size: 18px; }
-  /* 只显示一行；左右滑动选其他歌单 */
+  /* 全部歌单页：小卡网格铺开，不再单行横滑 */
   .playlist-scroll {
-    margin: 0 -14px 14px;
-    /* 上下留白，避免选中描边被 overflow 裁切 */
-    padding: 3px 14px 6px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
+    margin: 0 0 14px;
+    padding: 2px 0 4px;
+    overflow: visible;
   }
-  .playlist-scroll::-webkit-scrollbar { display: none; }
   .playlist-grid {
-    display: flex;
-    flex-flow: row nowrap;
-    align-items: flex-start;
-    gap: 12px;
-    width: max-content;
-    min-width: 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    gap: 14px 10px;
+    width: 100%;
+    min-width: 0;
   }
   .playlist-card-btn {
-    flex: 0 0 112px;
-    width: 112px;
+    width: 100%;
     border-radius: 0;
     overflow: visible;
+  }
+  .playlist-card-btn :deep(.size-compact) {
+    width: 100%;
   }
   .playlist-card-btn.active {
     outline: none;

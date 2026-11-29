@@ -23,6 +23,13 @@
             <button class="btn-primary btn-sm" :disabled="!genre.tracks.length" @click="playAll">播放全部</button>
             <button class="btn-ghost btn-sm" :disabled="!genre.tracks.length" @click="shufflePlay">随机混合</button>
             <button class="btn-ghost btn-sm" :disabled="!genre.tracks.length" @click="queueAll">加入试听列表</button>
+            <button
+              v-if="hasDlnaCastActivity"
+              class="btn-ghost btn-sm"
+              type="button"
+              :disabled="!genre.tracks.length || castBusy"
+              @click="castAll"
+            >{{ castBusy ? '加入中…' : '全部加入投屏' }}</button>
           </div>
         </div>
       </section>
@@ -152,7 +159,10 @@ import MobileRowActions from '../components/MobileRowActions.vue'
 import ListPager from '../components/ListPager.vue'
 import TrackMetaLinks from '../components/TrackMetaLinks.vue'
 import { useListPageSize, resolveLoadedTotal } from '../composables/useListPageSize.js'
-import { playItem, addToQueue, isInQueue, isPlayingItem, isPaused } from '../stores/player.js'
+import {
+  playItem, addToQueue, isInQueue, isPlayingItem, isPaused,
+  hasDlnaCastActivity, requestAddManyToCastQueue,
+} from '../stores/player.js'
 import {
   libraryScanned,
   genreFromId,
@@ -182,6 +192,7 @@ const tappingSongKey = ref('')
 const coverPendingPauseKey = ref('')
 const isNarrow = ref(false)
 const toast = ref(null)
+const castBusy = ref(false)
 const pickPlaylistTrack = ref(null)
 let narrowMq = null
 
@@ -402,6 +413,32 @@ async function queueAll() {
     }
   }
   showToast(added ? `已加入 ${added} 首` : '歌曲已在试听列表', added ? 'success' : 'info')
+}
+
+async function castAll() {
+  if (castBusy.value) return
+  castBusy.value = true
+  try {
+    const list = await loadAllGenreTracks()
+    if (!list.length) return
+    const res = await requestAddManyToCastQueue(list.map((s) => ({ item: trackPayload(s), source: 'local' })))
+    if (res?.reason === 'cancelled') return
+    if (!res?.ok && !res?.added) {
+      showToast(
+        res?.already ? '歌曲已在投屏列表' : (res?.reason === 'inactive' ? '当前没有投屏' : '加入投屏失败'),
+        res?.already ? 'info' : 'error',
+      )
+      return
+    }
+    showToast(
+      res.skipped ? `已加入投屏 ${res.added} 首（跳过 ${res.skipped} 首）` : `已加入投屏 ${res.added} 首`,
+      'success',
+    )
+  } catch (e) {
+    showToast(e.message || '加入投屏失败', 'error')
+  } finally {
+    castBusy.value = false
+  }
 }
 
 function showToast(text, type = 'info') {

@@ -15,12 +15,11 @@
         @pointerdown="onFsPointerActivity"
       >
         <div class="fs-bg" :style="bgStyle"></div>
-        <div class="fs-spectrum">
+        <div v-if="visualizerEnabled && !isMobileViewport" class="fs-spectrum">
           <SpectrumVisualizer
-            v-if="visualizerEnabled"
             mode="full"
             :viz-style="visualizerStyle"
-            :active="showFullscreenPlayer && visualizerEnabled"
+            :active="showFullscreenPlayer && visualizerEnabled && !isMobileViewport"
           />
         </div>
 
@@ -204,17 +203,29 @@
         <div class="fs-controls fs-chrome">
           <div class="fs-progress">
             <span class="fs-time">{{ fmtTime(progressDisplayTime) }}</span>
-            <input
-              type="range"
-              class="fs-slider"
-              min="0"
-              :max="displayDuration || 1"
-              :value="progressDisplayTime"
-              @input="onSeekInput"
-              @change="onSeekCommit"
-              @pointerup="onSeekCommit"
-              @touchend.passive="onSeekCommit"
-            />
+            <div
+              class="fs-seek"
+              :style="{
+                '--played': String(fsProgressRatio),
+                '--buffered': String(fsBufferedBarRatio),
+              }"
+            >
+              <div class="fs-seek-rail" aria-hidden="true">
+                <i class="fs-seek-buffered" />
+                <i class="fs-seek-played" />
+              </div>
+              <input
+                type="range"
+                class="fs-slider"
+                min="0"
+                :max="displayDuration || 1"
+                :value="progressDisplayTime"
+                @input="onSeekInput"
+                @change="onSeekCommit"
+                @pointerup="onSeekCommit"
+                @touchend.passive="onSeekCommit"
+              />
+            </div>
             <span class="fs-time">{{ fmtTime(displayDuration) }}</span>
           </div>
           <div class="fs-btns">
@@ -416,7 +427,9 @@
               >
                 <span class="fs-queue-index">{{ i === currentQueueIndex && !isPaused ? '▶' : i + 1 }}</span>
                 <div class="fs-queue-info" @click="onPlayAt(i)">
-                  <div class="fs-queue-name">{{ cleanText(entry.item.name) }}</div>
+                  <div class="fs-queue-name-row">
+                    <span class="fs-queue-name">{{ cleanText(entry.item.name) }}</span>
+                  </div>
                   <div class="fs-queue-meta">{{ formatArtists(entry.item.singer) }}</div>
                 </div>
                 <div class="fs-queue-actions-row">
@@ -466,7 +479,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
-  currentPlaying, isPaused, isBuffering, currentTime, displayDuration, coverUrl, coverStyle,
+  currentPlaying, isPaused, isBuffering, currentTime, displayDuration, bufferedRatio, coverUrl, coverStyle,
   displayLyricLines, activeLyricIdx, hasWordLyrics, canShowWordLyrics,
   lyricDisplayMode, effectiveLyricDisplayMode, setLyricDisplayMode, refreshLyricsPreferWords,
   playQueue, currentQueueIndex, playMode, playModeLabel,
@@ -889,6 +902,14 @@ let seekCommitLock = false
 const progressDisplayTime = computed(() => (
   scrubbing.value ? scrubTime.value : currentTime.value
 ))
+
+const fsProgressRatio = computed(() => {
+  const dur = Number(displayDuration.value) || 0
+  if (!(dur > 0)) return 0
+  return Math.min(1, Math.max(0, (Number(progressDisplayTime.value) || 0) / dur))
+})
+
+const fsBufferedBarRatio = computed(() => Math.max(fsProgressRatio.value, Number(bufferedRatio.value) || 0))
 
 function onSeekInput(e) {
   const t = Number(e.target.value)
@@ -1440,11 +1461,12 @@ watch(currentPlaying, () => {
   flex: 0 0 auto;
   font-style: normal;
   font-size: 12px;
+  font-weight: 500;
   padding: 2px 8px;
   border-radius: 999px;
-  color: #9fdfff;
-  background: rgba(64, 180, 255, 0.16);
-  border: 1px solid rgba(120, 200, 255, 0.35);
+  color: var(--accent);
+  background: var(--accent-muted);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
   white-space: nowrap;
 }
 .fs-error {
@@ -1709,12 +1731,50 @@ watch(currentPlaying, () => {
   font-variant-numeric: tabular-nums;
   min-width: 40px;
 }
-.fs-slider {
+.fs-seek {
+  position: relative;
   flex: 1;
+  min-width: 0;
+  height: 14px;
+  display: flex;
+  align-items: center;
+}
+.fs-seek-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+  pointer-events: none;
+}
+.fs-seek-buffered,
+.fs-seek-played {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: inherit;
+  display: block;
+}
+.fs-seek-buffered {
+  width: calc(var(--buffered, 0) * 100%);
+  background: rgba(255, 255, 255, 0.42);
+}
+.fs-seek-played {
+  width: calc(var(--played, 0) * 100%);
+  background: var(--lemon-gradient);
+}
+.fs-slider {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  width: 100%;
   -webkit-appearance: none;
   appearance: none;
   accent-color: var(--lemon);
-  height: 12px;
+  height: 14px;
   margin: 0;
   padding: 0;
   border: none;
@@ -1733,7 +1793,7 @@ watch(currentPlaying, () => {
 .fs-slider::-webkit-slider-runnable-track {
   height: 2px;
   border-radius: 1px;
-  background: rgba(255, 255, 255, 0.22);
+  background: transparent;
   border: none;
 }
 .fs-slider::-webkit-slider-thumb {
@@ -1750,7 +1810,11 @@ watch(currentPlaying, () => {
 .fs-slider::-moz-range-track {
   height: 2px;
   border-radius: 1px;
-  background: rgba(255, 255, 255, 0.22);
+  background: transparent;
+  border: none;
+}
+.fs-slider::-moz-range-progress {
+  background: transparent;
   border: none;
 }
 .fs-slider::-moz-range-thumb {
@@ -2044,7 +2108,15 @@ watch(currentPlaying, () => {
 }
 .fs-queue-item.active .fs-queue-index { color: #fff; }
 .fs-queue-info { flex: 1; min-width: 0; cursor: pointer; }
+.fs-queue-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
 .fs-queue-name {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 13px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2188,9 +2260,7 @@ watch(currentPlaying, () => {
   .fs-lyric-line { font-size: 15px; padding: 6px 4px; }
   .fs-lyric-line.active { font-size: 16px; }
   .fs-spectrum {
-    height: min(16vh, 110px);
-    opacity: 0.4;
-    bottom: 68px;
+    display: none !important;
   }
   .fs-controls {
     flex: 0 0 auto;

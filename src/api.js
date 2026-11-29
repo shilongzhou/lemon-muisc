@@ -295,10 +295,14 @@ export const api = {
       request(`/search?keyword=${encodeURIComponent(keyword)}&source=${source}&page=${page}`, options),
     searchAlbums: (keyword, source, page = 1, options = {}) =>
       request(`/search/album?keyword=${encodeURIComponent(keyword)}&source=${source}&page=${page}`, options),
+    searchArtists: (keyword, source, page = 1, options = {}) =>
+      request(`/search/artist?keyword=${encodeURIComponent(keyword)}&source=${source}&page=${page}`, options),
     searchPlaylists: (keyword, source, page = 1, options = {}) =>
       request(`/search/playlist?keyword=${encodeURIComponent(keyword)}&source=${source}&page=${page}`, options),
     fetchAlbum: (source, id, options = {}) =>
       request(`/search/album/detail?source=${source}&id=${encodeURIComponent(id)}`, options),
+    fetchArtist: (source, id, options = {}) =>
+      request(`/search/artist/detail?source=${source}&id=${encodeURIComponent(id)}`, options),
     sources: () => request('/search/sources'),
   },
   playlist: {
@@ -433,6 +437,28 @@ export const api = {
     getProgress: (episodeId) => request(`/podcasts/progress/${encodeURIComponent(episodeId)}`),
     markRead: (id) => request(`/podcasts/${encodeURIComponent(id)}/read`, { method: 'POST' }),
   },
+  radio: {
+    stations: () => request('/radio/stations'),
+    addStation: (body) => request('/radio/stations', { method: 'POST', body, timeout: 30000 }),
+    updateStation: (id, body) => request(`/radio/stations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body,
+      timeout: 30000,
+    }),
+    removeStation: (id) => request(`/radio/stations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    getStation: (id) => request(`/radio/stations/${encodeURIComponent(id)}`),
+    resolve: (url) => request('/radio/resolve', { method: 'POST', body: { url }, timeout: 30000 }),
+    search: (params = {}) => {
+      const q = new URLSearchParams()
+      if (params.q) q.set('q', String(params.q))
+      if (params.tag) q.set('tag', String(params.tag))
+      if (params.country) q.set('country', String(params.country))
+      if (params.countrycode) q.set('countrycode', String(params.countrycode))
+      if (params.limit) q.set('limit', String(params.limit))
+      const qs = q.toString()
+      return request(`/radio/search${qs ? `?${qs}` : ''}`, { timeout: 30000 })
+    },
+  },
   dlna: {
     devices: (refresh = false) => request(`/dlna/devices${refresh ? '?refresh=1' : ''}`, { timeout: 20000 }),
     play: (body) => request('/dlna/play', { method: 'POST', body, timeout: 60000, retries: 1 }),
@@ -441,6 +467,7 @@ export const api = {
     stop: (udn) => request('/dlna/stop', { method: 'POST', body: udn ? { udn } : {} }),
     status: (udn) => request(`/dlna/status?udn=${encodeURIComponent(udn)}`, { timeout: 8000 }),
     session: (body) => request('/dlna/session', { method: 'POST', body, timeout: 20000 }),
+    playIndex: (body) => request('/dlna/play-index', { method: 'POST', body, timeout: 60000, retries: 1 }),
     getSession: (opts = {}) => {
       const q = new URLSearchParams()
       if (opts.queue) q.set('queue', '1')
@@ -543,6 +570,11 @@ export const api = {
       const qs = q.toString()
       return request(`/library/artists${qs ? `?${qs}` : ''}`, { timeout: 60000 })
     },
+    artistInfo: (name, options = {}) =>
+      request(`/library/artist-info?name=${encodeURIComponent(String(name || '').trim())}`, {
+        timeout: 30000,
+        ...options,
+      }),
     albums: (params = {}) => {
       const q = new URLSearchParams()
       for (const [k, v] of Object.entries(params || {})) {
@@ -755,6 +787,23 @@ export const api = {
       method: 'PATCH',
       body: typeof payload === 'string' ? { displayName: payload } : payload,
     }),
+    uploadAvatar: async (file) => {
+      const form = new FormData()
+      form.append('avatar', file)
+      const token = getToken()
+      const res = await fetch(BASE + '/auth/avatar', {
+        method: 'POST',
+        credentials: 'include',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: form,
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(formatUserError(data.error || '上传失败', '上传失败'))
+      return data
+    },
+    listAvatarPresets: () => request('/auth/avatar-presets'),
+    applyAvatarPreset: (id) => request('/auth/avatar/preset', { method: 'POST', body: { id } }),
+    deleteAvatar: () => request('/auth/avatar', { method: 'DELETE' }),
     completeDefaultAccount: (body) =>
       request('/auth/complete-default-account', { method: 'POST', body }),
     login: (username, password, remember = true) =>

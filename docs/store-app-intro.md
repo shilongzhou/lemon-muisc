@@ -5,7 +5,7 @@
 
 ## 包内文案
 
-多平台搜歌、本地音乐库、标签整理与高品质下载。兼容落雪、澜音、MusicFree、BakaMusic 音源插件；亦提供柠檬开放 API 与 Subsonic / OpenSubsonic，第三方播放器可连本机曲库。
+多平台搜歌、本地音乐库、标签整理与高品质下载。兼容落雪、澜音、MusicFree、BakaMusic 音源插件；亦提供柠檬开放 API、Subsonic / OpenSubsonic 与 Audiobookshelf 兼容（播客有声书），第三方播放器可连本机曲库与播客。
 
 **亮点**
 - 搜索：酷我 / 酷狗 / QQ / 网易云 / 咪咕等（依导入脚本）；FLAC · Hi-Res · 母带，支持批量下载

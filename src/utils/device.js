@@ -78,15 +78,34 @@ export function isMobileUiContext(maxWidth = 860) {
 /**
  * 弱网 / 流量环境（蜂窝、省流、2g/3g）。
  * 用于拉长开播等待、压低试听音质，减轻手机流量下卡死与连跳。
+ *
+ * 注意：Chromium 的 Network Information API 在桌面光纤/Wi‑Fi 上经常把
+ * effectiveType 误报成 3g，不能单凭它判定；本机/局域网访问直接视为非弱网。
  */
 export function isConstrainedNetwork() {
   if (typeof navigator === 'undefined') return false
+  try {
+    // 本机 / 局域网打开柠檬：带宽足够，勿误弹「弱网转码」
+    if (typeof window !== 'undefined') {
+      const h = window.location.hostname
+      if (isLoopbackHost(h) || isLikelyLanHost(h)) return false
+    }
+  } catch {}
   try {
     const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection
     if (!c) return false
     if (c.saveData) return true
     const type = String(c.type || '').toLowerCase()
+    // 有线 / Wi‑Fi 下 effectiveType 误报极常见，不按弱网处理
+    if (type === 'ethernet' || type === 'wifi' || type === 'wimax') return false
     if (type === 'cellular') return true
+    const downlink = Number(c.downlink)
+    // downlink 单位 Mbps；桌面宽带估算值通常远高于此
+    if (Number.isFinite(downlink) && downlink >= 5) return false
+    const rtt = Number(c.rtt)
+    if (Number.isFinite(rtt) && rtt > 0 && rtt <= 80 && Number.isFinite(downlink) && downlink >= 1.5) {
+      return false
+    }
     const eff = String(c.effectiveType || '').toLowerCase()
     if (eff === 'slow-2g' || eff === '2g' || eff === '3g') return true
   } catch {}

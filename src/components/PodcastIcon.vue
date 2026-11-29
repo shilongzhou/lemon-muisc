@@ -7,12 +7,13 @@
     aria-hidden="true"
     focusable="false"
   >
-    <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2.35" />
-    <circle cx="12" cy="12" r="6.15" fill="none" stroke="currentColor" stroke-width="2.2" />
-    <circle cx="12" cy="10.1" r="2.05" fill="currentColor" />
+    <!-- 经典播客标：双环 + 中心头像底座（对齐常见播客 App 图标） -->
+    <circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2" />
+    <circle cx="12" cy="12" r="5.4" fill="none" stroke="currentColor" stroke-width="2" />
+    <circle cx="12" cy="10" r="1.85" fill="currentColor" />
     <path
       fill="currentColor"
-      d="M8.4 19.05c.5-2.45 1.9-3.75 3.6-3.75s3.1 1.3 3.6 3.75C14.5 20.5 13.35 21.35 12 21.35s-2.5-.85-3.6-2.3z"
+      d="M8.55 18.9c.55-2.35 1.85-3.55 3.45-3.55s2.9 1.2 3.45 3.55C14.35 20.25 13.3 21 12 21s-2.35-.75-3.45-2.1z"
     />
   </svg>
 </template>

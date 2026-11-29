@@ -142,6 +142,8 @@ function mapFeed(row, extra = {}) {
     unreadCount: Number(row.unread_count || 0) || 0,
     createdAt: row.created_at,
     episodeCount: extra.episodeCount ?? row.episode_count ?? 0,
+    // 秒；音流等客户端把 duration=0 当成「空专辑」会丢掉封面/曲目数
+    durationSec: Number(extra.durationSec ?? row.duration_sum ?? 0) || 0,
     favorited: Boolean(extra.favorited ?? row.favorited),
   }
 }
@@ -241,7 +243,9 @@ function updateFeedFreshness(feedId, userId, { newestPub = 0, inserted = 0 } = {
 export function listFeeds(userId) {
   ensurePodcastTables()
   const rows = getDB().prepare(`
-    SELECT f.*, (SELECT COUNT(*) FROM podcast_episodes e WHERE e.feed_id = f.id) AS episode_count
+    SELECT f.*,
+      (SELECT COUNT(*) FROM podcast_episodes e WHERE e.feed_id = f.id) AS episode_count,
+      (SELECT COALESCE(SUM(e.duration), 0) FROM podcast_episodes e WHERE e.feed_id = f.id) AS duration_sum
     FROM podcast_feeds f
     WHERE f.user_id = ?
     ORDER BY f.created_at DESC
@@ -254,26 +258,35 @@ export function getFeed(userId, feedId) {
   const row = getDB().prepare('SELECT * FROM podcast_feeds WHERE id = ? AND user_id = ?').get(feedId, userId)
   if (!row) return null
   const episodeCount = getDB().prepare('SELECT COUNT(*) AS n FROM podcast_episodes WHERE feed_id = ?').get(feedId)?.n || 0
-  return mapFeed(row, { episodeCount })
+  const durationSec = getDB().prepare('SELECT COALESCE(SUM(duration), 0) AS d FROM podcast_episodes WHERE feed_id = ?').get(feedId)?.d || 0
+  return mapFeed(row, { episodeCount, durationSec })
 }
 
 export function listEpisodes(userId, feedId, { page = 1, limit = 50 } = {}) {
   const feed = getFeed(userId, feedId)
   if (!feed) return null
-  const lim = Math.min(100, Math.max(1, Number(limit) || 50))
+  const rawLimit = limit === 'all' || limit === '0' ? 0 : Number(limit)
+  // limit=0 / all：返回该频道全部单集（Subsonic getPodcasts 用）；分页请求仍有上限防拖垮 Web
+  const unlimited = rawLimit === 0
+  const lim = unlimited ? 0 : Math.min(500, Math.max(1, Number.isFinite(rawLimit) ? rawLimit : 50))
   const pg = Math.max(1, Number(page) || 1)
-  const offset = (pg - 1) * lim
+  const offset = unlimited ? 0 : (pg - 1) * lim
   const total = getDB().prepare('SELECT COUNT(*) AS n FROM podcast_episodes WHERE feed_id = ?').get(feedId)?.n || 0
-  const rows = getDB().prepare(`
-    SELECT * FROM podcast_episodes WHERE feed_id = ?
-    ORDER BY pub_date DESC, created_at DESC
-    LIMIT ? OFFSET ?
-  `).all(feedId, lim, offset)
+  const rows = unlimited
+    ? getDB().prepare(`
+        SELECT * FROM podcast_episodes WHERE feed_id = ?
+        ORDER BY pub_date DESC, created_at DESC
+      `).all(feedId)
+    : getDB().prepare(`
+        SELECT * FROM podcast_episodes WHERE feed_id = ?
+        ORDER BY pub_date DESC, created_at DESC
+        LIMIT ? OFFSET ?
+      `).all(feedId, lim, offset)
   return {
     feed,
     total,
     page: pg,
-    limit: lim,
+    limit: unlimited ? total : lim,
     episodes: rows.map((r) => mapEpisode(r, feed)),
   }
 }
@@ -558,6 +571,16 @@ export function getProgress(userId, episodeId) {
     completed: Boolean(row.completed),
     updatedAt: row.updated_at || 0,
   }
+}
+
+export function deleteProgress(userId, episodeId) {
+  ensurePodcastTables()
+  const id = String(episodeId || '').trim()
+  if (!userId || !id) return false
+  const info = getDB().prepare(`
+    DELETE FROM podcast_progress WHERE user_id = ? AND episode_id = ?
+  `).run(userId, id)
+  return info.changes > 0
 }
 
 export function listProgressMap(userId, episodeIds = []) {

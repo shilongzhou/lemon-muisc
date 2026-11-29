@@ -21,6 +21,20 @@
       </button>
 
       <button
+        v-if="hasDlnaCastActivity"
+        type="button"
+        class="icon-action-btn"
+        :class="{ added: castQueued }"
+        :title="castQueued ? '已在投屏列表' : '添加到投屏播放'"
+        @click="onCast"
+      >
+        <svg v-if="castQueued" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+          <polyline points="20 6 9 17 4 12" stroke="currentColor" stroke-width="2" fill="none"/>
+        </svg>
+        <CastIcon v-else :size="16" />
+      </button>
+
+      <button
         type="button"
         class="icon-action-btn"
         :class="{ 'fav-active': favorited }"
@@ -97,6 +111,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import MobileRowActions from '../MobileRowActions.vue'
 import PickPlaylistModal from '../PickPlaylistModal.vue'
+import CastIcon from '../CastIcon.vue'
 import { api } from '../../api.js'
 import { assertActiveSourceForDownload } from '../../stores/downloadGuard.js'
 import {
@@ -105,7 +120,10 @@ import {
   playlistPickTarget,
   addToPickingPlaylist,
 } from '../../stores/library.js'
-import { addToQueue, isInQueue } from '../../stores/player.js'
+import {
+  addToQueue, isInQueue,
+  hasDlnaCastActivity, isInCastQueue, requestAddToCastQueue,
+} from '../../stores/player.js'
 import { buildDownloadTask, getItemQualities } from '../../utils/musicPayload.js'
 import { getQualityDisplay, getQualityLabel } from '../../utils/quality.js'
 import { useQualityMenuPosition } from '../../utils/qualityMenu.js'
@@ -133,6 +151,7 @@ const { menuStyle, positionMenu, clearMenuPosition } = useQualityMenuPosition()
 
 const resolvedSource = computed(() => props.source || props.item?.source || '')
 const queued = computed(() => isInQueue(props.item, resolvedSource.value))
+const castQueued = computed(() => isInCastQueue(props.item, resolvedSource.value))
 const favorited = computed(() => isFavorite(props.item))
 const qualities = computed(() => getItemQualities(props.item))
 
@@ -162,6 +181,24 @@ function onQueue() {
   }
   addToQueue(props.item, resolvedSource.value)
   notify(`已加入试听列表: ${props.item.name || ''}`, 'success')
+}
+
+async function onCast() {
+  try {
+    const res = await requestAddToCastQueue(props.item, resolvedSource.value)
+    if (res?.reason === 'cancelled') return
+    if (res?.already) {
+      notify('已在投屏列表', 'info')
+      return
+    }
+    if (!res?.ok) {
+      notify(res?.reason === 'inactive' ? '当前没有投屏' : '加入投屏失败', 'error')
+      return
+    }
+    notify(`已加入投屏: ${props.item.name || ''}`, 'success')
+  } catch (e) {
+    notify(e.message || '加入投屏失败', 'error')
+  }
 }
 
 function onFavorite() {

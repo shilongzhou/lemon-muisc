@@ -1,4 +1,4 @@
-# Feiniu FPK build — native app (store Node.js v22)
+# Feiniu FPK build - native app (store Node.js v22)
 # Default: small package (dist + server + package.json), ~1MB.
 # Optional -BundleNodeModules for offline/large packs.
 
@@ -93,7 +93,7 @@ Clear-AppRuntimeDirs
 New-Item -ItemType Directory -Path $AppBundle | Out-Null
 Copy-Item -Recurse (Join-Path $Root "dist") (Join-Path $AppBundle "dist")
 Copy-Item -Recurse (Join-Path $Root "server") (Join-Path $AppBundle "server")
-# 前后端共用同曲身份规则
+# shared track-identity helpers used by both client and server
 if (Test-Path (Join-Path $Root "shared")) {
   Copy-Item -Recurse (Join-Path $Root "shared") (Join-Path $AppBundle "shared")
 }
@@ -133,7 +133,7 @@ $openapiYaml = Join-Path $Root "docs\openapi.yaml"
 if (Test-Path $openapiYaml) {
   Copy-Item -Force $openapiYaml (Join-Path $docsDir "openapi.yaml")
 }
-# 关于页 QQ：运行时从 GitHub README 拉取；包内只带 README + 兜底二维码（勿打整夹 screenshots）
+# About page QQ: runtime fetch from GitHub README; ship README + fallback QR only
 $readmePath = Join-Path $Root "README.md"
 if (Test-Path $readmePath) {
   Copy-Item -Force $readmePath (Join-Path $FpkDir "app\README.md")
@@ -146,7 +146,7 @@ if (Test-Path $qqQr) {
 }
 Remove-Item -Recurse -Force $AppBundle -ErrorAction SilentlyContinue
 
-# 本地打包：从根目录 .env 写入日活配置（与 CI Secrets → dau.release.env 同路径）
+# Local pack: inject DAU config from root .env (same as CI dau.release.env)
 Write-Host ">>> inject dau.release.env" -ForegroundColor Cyan
 $dauUrl = $env:LEMON_DAU_URL
 $dauToken = $env:LEMON_DAU_TOKEN
@@ -171,7 +171,7 @@ if ($dauUrl -and $dauToken) {
   [IO.File]::WriteAllText($dauOut, "LEMON_DAU_URL=$dauUrl`nLEMON_DAU_TOKEN=$dauToken`n")
   Write-Host "    wrote $dauOut" -ForegroundColor Green
 } else {
-  Write-Host "    WARN: LEMON_DAU_URL/TOKEN missing — FPK will not report DAU" -ForegroundColor Yellow
+  Write-Host "    WARN: LEMON_DAU_URL/TOKEN missing - FPK will not report DAU" -ForegroundColor Yellow
   if (Test-Path $dauOut) { Remove-Item -Force $dauOut }
 }
 
@@ -195,7 +195,15 @@ try {
       $stageDir = Join-Path $FpkDir "app\.stage-$platform"
       if (Test-Path $stageDir) { Remove-Item -Recurse -Force $stageDir }
       New-Item -ItemType Directory -Path $stageDir | Out-Null
-      Copy-Item -Recurse (Join-Path $AppBundle "*") $stageDir
+      # Stage from flattened fpk/app (bundle dir already removed)
+      foreach ($name in @("server", "dist", "shared", "scripts", "docs", "public")) {
+        $src = Join-Path $FpkDir "app\$name"
+        if (Test-Path $src) { Copy-Item -Recurse $src (Join-Path $stageDir $name) }
+      }
+      foreach ($f in @("package.json", "package-lock.json", "deps.rev", "README.md", "dau.release.env")) {
+        $src = Join-Path $FpkDir "app\$f"
+        if (Test-Path $src) { Copy-Item -Force $src (Join-Path $stageDir $f) }
+      }
       Install-LinuxNodeModules -TargetDir $stageDir -Arch $npmArch
 
       $nmDest = Join-Path $FpkDir "app\node_modules"

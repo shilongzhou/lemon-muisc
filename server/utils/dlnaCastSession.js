@@ -719,6 +719,30 @@ export function updateCastQueue(req, { queue, playMode, udn, quality } = {}) {
   return publicSessionWithSiblings(s, userId, {})
 }
 
+/** 点选投屏列表中的某一首，立即在接收设备上播放 */
+export async function playCastQueueIndex(userId, { udn = '', index } = {}) {
+  ensureRestored()
+  const s = udn
+    ? sessions.get(sessionKey(userId, udn))
+    : getPrimarySession(userId)
+  if (!s) return null
+  const idx = Number(index)
+  if (!Number.isFinite(idx) || idx < 0 || idx >= s.queue.length) {
+    const err = new Error('曲目索引无效')
+    err.status = 400
+    throw err
+  }
+  // 允许打断自动切歌推进
+  s.advancing = false
+  const ok = await playSessionIndex(s, idx)
+  if (!ok) {
+    const err = new Error('切换曲目失败')
+    err.status = 400
+    throw err
+  }
+  return publicSessionWithSiblings(s, userId, { includeQueue: true })
+}
+
 export function markCastPlayed(userId, durationSec = 0, udn = '') {
   const s = udn ? sessions.get(sessionKey(userId, udn)) : getPrimarySession(userId)
   if (!s) return

@@ -596,23 +596,40 @@ export async function searchPluginMedia(sourceKey, keyword, page = 1, limit = 30
         if (/密钥|API\s*Key|api.?key|过期|未填写|未配置/i.test(raw)) rethrowPluginSearchError(e)
       }
     }
-    return mapMusicFreeSearchResult(result, resultSourceKey, platformName, limit)
+    return mapMusicFreeSearchResult(result, resultSourceKey, platformName, limit, pageNum)
   }
   const list = Array.isArray(result?.data) ? result.data : []
-  const mapped = list.map((item) => ({
-    id: String(item.id || ''),
-    name: item.title || item.name || '',
-    artist: item.artist || item.singer || '',
-    img: item.artwork || item.cover || item.picUrl || '',
-    source: sourceKey,
-    count: item.worksNum || item.musicList?.length || 0,
-    mfItem: item,
-  })).filter((x) => x.id)
+  const mapped = list.map((item) => {
+    const base = {
+      id: String(item.id || ''),
+      name: item.title || item.name || '',
+      artist: item.artist || item.singer || '',
+      img: item.artwork || item.cover || item.picUrl || item.avatar || '',
+      source: sourceKey,
+      count: item.worksNum || item.musicList?.length || 0,
+      mfItem: item,
+    }
+    if (type === 'artist') {
+      return {
+        ...base,
+        songCount: Number(item.worksNum || item.musicNum || item.songCount || 0) || 0,
+        albumCount: Number(item.albumNum || item.albumCount || 0) || 0,
+      }
+    }
+    return base
+  }).filter((x) => x.id)
   const isEnd = result?.isEnd !== false
+  const pageSize = Math.max(1, Number(limit) || 30)
+  const shortOrEmpty = mapped.length < pageSize
+  const allPage = (isEnd || shortOrEmpty)
+    ? Math.max(1, mapped.length ? pageNum : pageNum - 1)
+    : pageNum + 1
   return {
     list: mapped,
-    allPage: isEnd ? 1 : 99,
-    total: isEnd ? mapped.length : mapped.length + Number(limit || 30),
+    allPage,
+    total: isEnd || shortOrEmpty
+      ? Math.max(0, (pageNum - 1) * pageSize + mapped.length)
+      : pageNum * pageSize + 1,
   }
 }
 

@@ -1,0 +1,1116 @@
+import fs from 'fs'
+import needle from 'needle'
+import { readEmbeddedCover } from '../meta.js'
+import { AVAILABLE_SOURCES, fetchAlbum, searchAlbums, searchMusic } from '../musicSdk.js'
+import { getLibraryUserData } from './libraryUserData.js'
+import { getTrackById, lookupLibraryTrackByPath } from './libraryCache.js'
+import {
+  onlineTrackIdOf,
+  parseOnlineTrackId,
+  parsePlaylistId,
+  onlineAlbumIdOf,
+  parseOnlineAlbumId,
+  isOnlineAlbumId,
+  onlineArtistIdOf,
+  parseOnlineArtistId,
+  isOnlineArtistId,
+  resolveFavoriteNetworkAlbum,
+  resolveFavoriteNetworkArtist,
+  favoriteCoverUrl,
+} from './subsonicIds.js'
+import { buildAlbumCacheKey, getOrFetchAlbum } from './albumCache.js'
+import { parseTrackDurationSec } from './sameSong.js'
+import { buildMusicInfo } from './musicInfo.js'
+import { buildPlayUrlCacheKey, getCachedPlayUrl, getOrFetchPlayUrl, clearCachedPlayUrl } from './playUrlCache.js'
+import { createLimiter, withTimeout } from './asyncLimit.js'
+import {
+  requestSourceWithMeta,
+  hasActiveSource,
+  hasPluginSource,
+  searchPluginMedia,
+  fetchPluginAlbum,
+} from '../sourceManager.js'
+import { getStoredActiveSourceIds } from './activeSources.js'
+import { getSourceFallbackMode } from './sourceFallback.js'
+import { extractMusicUrl } from './sourceResult.js'
+import { isPlatformEnabled } from './enabledPlatforms.js'
+import { getDisplaySources } from './displaySources.js'
+import { buildMusicCdnHeaders } from './musicCdnHeaders.js'
+import { fetchPicBuffer, detectImageMime } from './fetchPic.js'
+import {
+  buildRemoteCoverCacheKey,
+  getCachedCover,
+  setCachedCover,
+} from './coverCache.js'
+import { resolveCoverUrl } from './cover.js'
+import { fetchTrackCover, fetchTrackLyric } from './trackMeta.js'
+import { lyricTextToLines } from './subsonicLyrics.js'
+import { normalizeLyricText } from './lyric.js'
+import { getDB } from '../db.js'
+
+const playUrlLimiter = createLimiter(6)
+const searchOnlineLimiter = createLimiter(4)
+const PLAY_URL_TIMEOUT_MS = 25000
+const SEARCH_ONLINE_TIMEOUT_MS = 12000
+const ONLINE_SNAP_TTL_MS = 6 * 60 * 60 * 1000
+const ONLINE_SNAP_MAX = 4000
+
+/** 搜索/浏览产生的网络曲快照（供 getSong / stream / 封面 / 歌词） */
+const onlineSnapCache = new Map()
+/** 网络专辑 / 艺人搜索快照 */
+const onlineAlbumSnapCache = new Map()
+const onlineArtistSnapCache = new Map()
+
+function readGlobalSettings() {
+  try {
+    const db = getDB()
+    if (!db) return {}
+    const rows = db.prepare('SELECT key, value FROM settings').all()
+    const out = {}
+    for (const row of rows || []) out[row.key] = row.value
+    return out
+  } catch {
+    return {}
+  }
+}
+
+export function isOnlineTrackId(id) {
+  return String(id || '').startsWith('ol-')
+}
+
+export {
+  onlineTrackIdOf,
+  parseOnlineTrackId,
+  onlineAlbumIdOf,
+  parseOnlineAlbumId,
+  isOnlineAlbumId,
+  onlineArtistIdOf,
+  parseOnlineArtistId,
+  isOnlineArtistId,
+}
+
+/** 从 key（source:id）拆出音源与曲目 id */
+export function splitOnlineKey(key) {
+  const raw = String(key || '').trim()
+  if (!raw || raw.startsWith('local:')) return null
+  const idx = raw.indexOf(':')
+  if (idx <= 0) return null
+  const source = raw.slice(0, idx).trim()
+  const songId = raw.slice(idx + 1).trim()
+  if (!source || source === 'local' || !songId) return null
+  return { source, songId, key: raw }
+}
+
+function onlineSnapCacheKey(userId, trackKey) {
+  return `${String(userId || '')}\0${String(trackKey || '').trim()}`
+}
+
+function pruneOnlineSnapCache(now = Date.now()) {
+  for (const [k, entry] of onlineSnapCache) {
+    if (!entry || entry.expires <= now) onlineSnapCache.delete(k)
+  }
+  while (onlineSnapCache.size > ONLINE_SNAP_MAX) {
+    const first = onlineSnapCache.keys().next().value
+    if (first == null) break
+    onlineSnapCache.delete(first)
+  }
+}
+
+/** 记住网络曲元数据（搜索结果等），TTL 内供 stream / 封面使用 */
+export function rememberOnlineSnapshot(userId, snap) {
+  const key = String(snap?.key || '').trim()
+  if (!userId || !key || !splitOnlineKey(key)) return
+  pruneOnlineSnapCache()
+  onlineSnapCache.set(onlineSnapCacheKey(userId, key), {
+    snap: { ...snap, key },
+    expires: Date.now() + ONLINE_SNAP_TTL_MS,
+  })
+}
+
+function readCachedOnlineSnapshot(userId, key) {
+  const want = String(key || '').trim()
+  if (!userId || !want) return null
+  const hit = onlineSnapCache.get(onlineSnapCacheKey(userId, want))
+  if (!hit) return null
+  if (hit.expires <= Date.now()) {
+    onlineSnapCache.delete(onlineSnapCacheKey(userId, want))
+    return null
+  }
+  return hit.snap && typeof hit.snap === 'object' ? { ...hit.snap, key: want } : null
+}
+
+/** 在用户歌单/收藏/搜索缓存里找网络曲元数据 */
+export function findOnlineSnapshot(userId, key) {
+  const want = String(key || '').trim()
+  if (!want) return null
+  const data = getLibraryUserData(userId)
+  for (const pl of data.playlists || []) {
+    const snap = pl?.trackSnapshots?.[want]
+    if (snap && typeof snap === 'object') return { ...snap, key: want }
+  }
+  for (const fav of data.favorites || []) {
+    if (String(fav?.key || '') === want) return { ...fav, key: want }
+  }
+  const cached = readCachedOnlineSnapshot(userId, want)
+  if (cached) return cached
+  const parsed = splitOnlineKey(want)
+  if (!parsed) return null
+  return {
+    key: want,
+    source: parsed.source,
+    songId: parsed.songId,
+    name: '',
+    singer: '',
+    album: '',
+  }
+}
+
+function mimeOfAudioSuffix(suffix) {
+  const ext = String(suffix || '').toLowerCase()
+  const map = {
+    mp3: 'audio/mpeg',
+    flac: 'audio/flac',
+    m4a: 'audio/mp4',
+    aac: 'audio/aac',
+    ogg: 'audio/ogg',
+    opus: 'audio/ogg',
+    wav: 'audio/wav',
+  }
+  return map[ext] || 'audio/mpeg'
+}
+
+function suffixFromOnlineSnap(snap) {
+  const types = Array.isArray(snap?.types) ? snap.types : []
+  for (const t of types) {
+    const fmt = String(t?.format || '').toLowerCase()
+    if (fmt) return fmt
+    const quality = String(t?.type || '').toLowerCase()
+    if (quality.includes('flac')) return 'flac'
+    if (quality === '128k' || quality === '320k') return 'mp3'
+    if (quality.includes('atmos') || quality.includes('hires')) return 'm4a'
+  }
+  return 'mp3'
+}
+
+export function toChildOnlineSong(snap, key) {
+  const k = String(key || snap?.key || '').trim()
+  const id = onlineTrackIdOf(k)
+  if (!id) return null
+  const artist = String(snap?.singer || snap?.artist || '未知艺术家').trim() || '未知艺术家'
+  const album = String(snap?.album || snap?.albumName || '未知专辑').trim() || '未知专辑'
+  const title = String(snap?.name || snap?.title || k).trim() || k
+  const duration = Math.max(0, Math.round(parseTrackDurationSec(snap) || 0))
+  const suffix = suffixFromOnlineSnap(snap)
+  const source = String(snap?.source || splitOnlineKey(k)?.source || '').trim()
+  const rawAlbumId = String(snap?.albumId || snap?.albumMid || snap?.albummid || '').trim()
+  const onlineAlbumId = String(snap?.onlineAlbumId || '').trim()
+    || (source && rawAlbumId ? onlineAlbumIdOf(source, rawAlbumId) : '')
+  const artistId = onlineArtistIdOf(artist)
+  return {
+    id,
+    parent: onlineAlbumId || artistId,
+    isDir: false,
+    title,
+    album,
+    artist,
+    coverArt: id,
+    contentType: mimeOfAudioSuffix(suffix),
+    suffix,
+    duration: duration || undefined,
+    path: `online/${k}`,
+    isVideo: false,
+    albumId: onlineAlbumId || undefined,
+    artistId,
+    type: 'music',
+    mediaType: 'song',
+  }
+}
+
+function searchItemToOnlineSnap(item) {
+  if (!item || typeof item !== 'object') return null
+  const source = String(item.source || '').trim()
+  const songId = String(item.songId || item.id || item.songmid || item.hash || '').trim()
+  if (!source || source === 'local' || !songId) return null
+  const key = `${source}:${songId}`
+  return {
+    ...item,
+    key,
+    source,
+    songId,
+    name: item.name || item.title || '',
+    singer: item.singer || item.artist || '',
+    artist: item.artist || item.singer || '',
+    album: item.album || item.albumName || '',
+    albumName: item.albumName || item.album || '',
+    img: item.img || item.picUrl || '',
+    picUrl: item.picUrl || item.img || '',
+    types: Array.isArray(item.types) ? item.types : [],
+  }
+}
+
+function pickOnlineSearchSources(userId) {
+  const sources = getDisplaySources(userId) || {}
+  const keys = Object.keys(sources).filter((k) => sources[k]?.searchable !== false)
+  const prefer = ['kw', 'wy', 'tx', 'mg', 'kg']
+  keys.sort((a, b) => {
+    const ia = prefer.indexOf(a)
+    const ib = prefer.indexOf(b)
+    const sa = ia >= 0 ? ia : prefer.length + keys.indexOf(a)
+    const sb = ib >= 0 ? ib : prefer.length + keys.indexOf(b)
+    return sa - sb
+  })
+  return keys.slice(0, 4)
+}
+
+function rememberOnlineAlbumSnapshot(userId, snap) {
+  const key = String(snap?.key || '').trim()
+  if (!userId || !key) return
+  pruneOnlineSnapCache()
+  const prev = onlineAlbumSnapCache.get(onlineSnapCacheKey(userId, key))?.snap || {}
+  onlineAlbumSnapCache.set(onlineSnapCacheKey(userId, key), {
+    snap: {
+      ...prev,
+      ...snap,
+      key,
+      img: snap?.img || snap?.picUrl || prev.img || prev.picUrl || '',
+      picUrl: snap?.picUrl || snap?.img || prev.picUrl || prev.img || '',
+    },
+    expires: Date.now() + ONLINE_SNAP_TTL_MS,
+  })
+  while (onlineAlbumSnapCache.size > ONLINE_SNAP_MAX) {
+    const first = onlineAlbumSnapCache.keys().next().value
+    if (first == null) break
+    onlineAlbumSnapCache.delete(first)
+  }
+}
+
+/** 收藏列表写入内存快照，供 getCoverArt / getAlbum 复用封面 */
+export function rememberOnlineAlbumSnapshotFromFav(userId, snap) {
+  rememberOnlineAlbumSnapshot(userId, snap)
+}
+
+function rememberOnlineArtistSnapshot(userId, snap) {
+  const name = String(snap?.name || '').trim()
+  if (!userId || !name) return
+  pruneOnlineSnapCache()
+  const prev = onlineArtistSnapCache.get(onlineSnapCacheKey(userId, name))?.snap || {}
+  onlineArtistSnapCache.set(onlineSnapCacheKey(userId, name), {
+    snap: {
+      ...prev,
+      ...snap,
+      name,
+      img: snap?.img || snap?.picUrl || prev.img || prev.picUrl || '',
+      picUrl: snap?.picUrl || snap?.img || prev.picUrl || prev.img || '',
+    },
+    expires: Date.now() + ONLINE_SNAP_TTL_MS,
+  })
+  while (onlineArtistSnapCache.size > ONLINE_SNAP_MAX) {
+    const first = onlineArtistSnapCache.keys().next().value
+    if (first == null) break
+    onlineArtistSnapCache.delete(first)
+  }
+}
+
+export function rememberOnlineArtistSnapshotFromFav(userId, snap) {
+  rememberOnlineArtistSnapshot(userId, snap)
+}
+
+/** 从用户收藏里找网络专辑封面 URL（Web 存 cover，Subsonic 存 img/picUrl） */
+function coverUrlFromFavoriteAlbum(userId, onlineAlbumId) {
+  const parsed = parseOnlineAlbumId(onlineAlbumId)
+  if (!parsed || !userId) return ''
+  const data = getLibraryUserData(userId)
+  for (const fav of data.favoriteAlbums || []) {
+    const online = resolveFavoriteNetworkAlbum(fav)
+    if (!online) continue
+    if (online.subsonicId !== onlineAlbumId && online.key !== parsed.key) continue
+    return favoriteCoverUrl(fav)
+  }
+  return ''
+}
+
+function coverUrlFromFavoriteArtist(userId, onlineArtistId) {
+  const name = parseOnlineArtistId(onlineArtistId)
+  if (!name || !userId) return ''
+  const data = getLibraryUserData(userId)
+  for (const fav of data.favoriteArtists || []) {
+    const online = resolveFavoriteNetworkArtist(fav)
+    if (!online) continue
+    if (online.name !== name && online.subsonicId !== onlineArtistId) continue
+    return favoriteCoverUrl(fav)
+  }
+  return ''
+}
+
+export function findOnlineAlbumSnapshot(userId, keyOrId) {
+  const parsed = parseOnlineAlbumId(keyOrId)
+  const key = parsed?.key || String(keyOrId || '').trim()
+  if (!userId || !key) return null
+  const hit = onlineAlbumSnapCache.get(onlineSnapCacheKey(userId, key))
+  if (!hit) return parsed ? { ...parsed, name: '', artist: '' } : null
+  if (hit.expires <= Date.now()) {
+    onlineAlbumSnapCache.delete(onlineSnapCacheKey(userId, key))
+    return parsed ? { ...parsed, name: '', artist: '' } : null
+  }
+  return hit.snap && typeof hit.snap === 'object'
+    ? { ...hit.snap, key, ...(parsed || {}) }
+    : null
+}
+
+export function findOnlineArtistSnapshot(userId, idOrName) {
+  const name = parseOnlineArtistId(idOrName) || String(idOrName || '').trim()
+  if (!userId || !name) return null
+  const hit = onlineArtistSnapCache.get(onlineSnapCacheKey(userId, name))
+  if (!hit) return { name }
+  if (hit.expires <= Date.now()) {
+    onlineArtistSnapCache.delete(onlineSnapCacheKey(userId, name))
+    return { name }
+  }
+  return hit.snap && typeof hit.snap === 'object' ? { ...hit.snap, name } : { name }
+}
+
+function albumSearchItemToSnap(item) {
+  if (!item || typeof item !== 'object') return null
+  const source = String(item.source || '').trim()
+  const albumId = String(item.id || item.albumId || item.albumMid || item.albummid || '').trim()
+  if (!source || !albumId) return null
+  const artist = String(item.artist || item.author || item.singer || '未知艺术家').trim() || '未知艺术家'
+  const name = String(item.name || item.title || albumId).trim() || albumId
+  const key = `${source}:${albumId}`
+  return {
+    key,
+    source,
+    albumId,
+    name,
+    artist,
+    img: item.img || item.picUrl || '',
+    picUrl: item.picUrl || item.img || '',
+    songCount: Number(item.count) || Number(item.songCount) || 0,
+    year: item.publishTime ? Number.parseInt(String(item.publishTime).slice(0, 4), 10) || undefined : undefined,
+  }
+}
+
+export function toOnlineAlbum(snap) {
+  if (!snap?.source || !snap?.albumId) return null
+  const id = onlineAlbumIdOf(snap.source, snap.albumId)
+  if (!id) return null
+  const artist = String(snap.artist || '未知艺术家').trim() || '未知艺术家'
+  const name = String(snap.name || snap.albumId).trim() || snap.albumId
+  return {
+    id,
+    name,
+    artist,
+    artistId: onlineArtistIdOf(artist),
+    coverArt: id,
+    songCount: Number(snap.songCount) || undefined,
+    duration: undefined,
+    created: undefined,
+    year: snap.year || undefined,
+  }
+}
+
+export function toOnlineArtist(snap) {
+  const name = String(snap?.name || '').trim()
+  if (!name) return null
+  const id = onlineArtistIdOf(name)
+  return {
+    id,
+    name,
+    coverArt: id,
+    albumCount: Number(snap.albumCount) || 0,
+    artistImageUrl: snap.img || snap.picUrl || undefined,
+  }
+}
+
+async function searchSourceSongs(source, q, limit, allowedSourceIds) {
+  if (AVAILABLE_SOURCES[source]) {
+    return searchMusic(q, source, 1, limit, { allowedSourceIds })
+  }
+  if (!hasPluginSource(source, allowedSourceIds)) return { list: [] }
+  return searchPluginMedia(source, q, 1, limit, 'music', allowedSourceIds)
+}
+
+async function searchSourceAlbums(source, q, limit, allowedSourceIds) {
+  if (AVAILABLE_SOURCES[source]) {
+    return searchAlbums(q, source, 1, limit)
+  }
+  if (!hasPluginSource(source, allowedSourceIds)) return { list: [] }
+  return searchPluginMedia(source, q, 1, limit, 'album', allowedSourceIds)
+}
+
+/**
+ * Subsonic 一次网络检索：歌曲 + 专辑，并派生艺人
+ */
+export async function searchOnlineCatalog(userId, query, {
+  songLimit = 0,
+  albumLimit = 0,
+  artistLimit = 0,
+} = {}) {
+  const q = String(query || '').trim()
+  const sLimit = Math.min(100, Math.max(0, Number(songLimit) || 0))
+  const aLimit = Math.min(100, Math.max(0, Number(albumLimit) || 0))
+  const arLimit = Math.min(100, Math.max(0, Number(artistLimit) || 0))
+  if (!q || !userId || (sLimit <= 0 && aLimit <= 0 && arLimit <= 0)) {
+    return { song: [], album: [], artist: [] }
+  }
+
+  const allowedSourceIds = getStoredActiveSourceIds(userId)
+  const sourceKeys = pickOnlineSearchSources(userId)
+  if (!sourceKeys.length) return { song: [], album: [], artist: [] }
+
+  const needSongs = sLimit > 0 || arLimit > 0
+  const needAlbums = aLimit > 0 || arLimit > 0
+  const perSong = Math.min(30, Math.max(sLimit || 10, 10))
+  const perAlbum = Math.min(30, Math.max(aLimit || 10, 10))
+
+  const settled = await Promise.allSettled(sourceKeys.map((source) => searchOnlineLimiter(() => withTimeout(
+    (async () => {
+      const [songs, albums] = await Promise.all([
+        needSongs ? searchSourceSongs(source, q, perSong, allowedSourceIds).catch(() => ({ list: [] })) : { list: [] },
+        needAlbums ? searchSourceAlbums(source, q, perAlbum, allowedSourceIds).catch(() => ({ list: [] })) : { list: [] },
+      ])
+      return { source, songs, albums }
+    })(),
+    SEARCH_ONLINE_TIMEOUT_MS,
+    '网络搜索超时',
+  ))))
+
+  const songSnaps = []
+  const albumSnaps = []
+  const artistMap = new Map()
+  const seenSong = new Set()
+  const seenAlbum = new Set()
+
+  const touchArtist = (name, extra = {}) => {
+    const n = String(name || '').trim()
+    if (!n || n === '未知艺术家') return
+    const cur = artistMap.get(n) || { name: n, albumCount: 0, img: '', picUrl: '' }
+    if (extra.img && !cur.img) cur.img = extra.img
+    if (extra.picUrl && !cur.picUrl) cur.picUrl = extra.picUrl
+    if (extra.bumpAlbum) cur.albumCount = (cur.albumCount || 0) + 1
+    artistMap.set(n, cur)
+  }
+
+  for (const item of settled) {
+    if (item.status !== 'fulfilled') continue
+    const songList = item.value?.songs?.list
+    if (Array.isArray(songList)) {
+      for (const row of songList) {
+        const snap = searchItemToOnlineSnap(row)
+        if (!snap || seenSong.has(snap.key)) continue
+        seenSong.add(snap.key)
+        rememberOnlineSnapshot(userId, snap)
+        songSnaps.push(snap)
+        touchArtist(snap.singer || snap.artist, { img: snap.img, picUrl: snap.picUrl })
+      }
+    }
+    const albumList = item.value?.albums?.list
+    if (Array.isArray(albumList)) {
+      for (const row of albumList) {
+        const snap = albumSearchItemToSnap({ ...row, source: row.source || item.value.source })
+        if (!snap || seenAlbum.has(snap.key)) continue
+        seenAlbum.add(snap.key)
+        rememberOnlineAlbumSnapshot(userId, snap)
+        albumSnaps.push(snap)
+        touchArtist(snap.artist, { img: snap.img, picUrl: snap.picUrl, bumpAlbum: true })
+      }
+    }
+  }
+
+  const artists = []
+  for (const snap of artistMap.values()) {
+    rememberOnlineArtistSnapshot(userId, snap)
+    const mapped = toOnlineArtist(snap)
+    if (mapped) artists.push(mapped)
+  }
+
+  return {
+    song: songSnaps.slice(0, sLimit).map((snap) => toChildOnlineSong(snap, snap.key)).filter(Boolean),
+    album: albumSnaps.slice(0, aLimit).map((snap) => toOnlineAlbum(snap)).filter(Boolean),
+    artist: artists.slice(0, arLimit),
+  }
+}
+
+/** @deprecated 使用 searchOnlineCatalog；保留兼容 */
+export async function searchOnlineSongs(userId, query, { limit = 20, offset = 0 } = {}) {
+  const { song } = await searchOnlineCatalog(userId, query, { songLimit: (Number(limit) || 0) + (Number(offset) || 0) })
+  return song.slice(Number(offset) || 0)
+}
+
+async function loadOnlineAlbumData(userId, source, albumId) {
+  const allowedSourceIds = getStoredActiveSourceIds(userId)
+  const cacheKey = buildAlbumCacheKey(source, albumId)
+  return getOrFetchAlbum(cacheKey, async () => {
+    if (AVAILABLE_SOURCES[source]) return fetchAlbum(source, albumId)
+    return fetchPluginAlbum(source, albumId, allowedSourceIds)
+  })
+}
+
+/** getAlbum / getMusicDirectory：网络专辑详情 */
+export async function getOnlineAlbumDetail(userId, onlineAlbumId) {
+  const parsed = parseOnlineAlbumId(onlineAlbumId)
+  if (!parsed) return null
+  const snap = findOnlineAlbumSnapshot(userId, parsed.key) || {
+    ...parsed,
+    name: '',
+    artist: '',
+  }
+  let data = null
+  try {
+    data = await loadOnlineAlbumData(userId, parsed.source, parsed.albumId)
+  } catch (e) {
+    console.warn('[subsonic] online album', e?.message || e)
+  }
+  const info = data?.info || {}
+  const favCover = coverUrlFromFavoriteAlbum(userId, onlineAlbumIdOf(parsed.source, parsed.albumId))
+  const artist = String(info.author || snap.artist || '未知艺术家').trim() || '未知艺术家'
+  const name = String(info.name || snap.name || parsed.albumId).trim() || parsed.albumId
+  // 拉曲失败时仍返回元数据，避免收藏详情标题变成 oa- id、列表全空
+  if (!data && (!name || name.startsWith('oa-') || name.startsWith('net:'))) return null
+  const img = info.img || snap.img || snap.picUrl || favCover || ''
+  rememberOnlineAlbumSnapshot(userId, {
+    ...snap,
+    ...parsed,
+    name,
+    artist,
+    img,
+    picUrl: img,
+    songCount: Array.isArray(data?.list) ? data.list.length : snap.songCount,
+  })
+  rememberOnlineArtistSnapshot(userId, { name: artist, img })
+
+  const songs = []
+  for (const row of data?.list || []) {
+    const trackSnap = searchItemToOnlineSnap({
+      ...row,
+      source: row.source || parsed.source,
+      album: row.album || name,
+      albumName: row.albumName || row.album || name,
+      albumId: row.albumId || parsed.albumId,
+      singer: row.singer || row.artist || artist,
+      onlineAlbumId: onlineAlbumIdOf(parsed.source, parsed.albumId),
+    })
+    if (!trackSnap) continue
+    rememberOnlineSnapshot(userId, trackSnap)
+    const child = toChildOnlineSong(trackSnap, trackSnap.key)
+    if (!child) continue
+    songs.push({
+      ...child,
+      parent: onlineAlbumIdOf(parsed.source, parsed.albumId),
+      albumId: onlineAlbumIdOf(parsed.source, parsed.albumId),
+      artistId: onlineArtistIdOf(child.artist || artist),
+      album: name,
+      artist: child.artist || artist,
+    })
+  }
+
+  return {
+    id: onlineAlbumIdOf(parsed.source, parsed.albumId),
+    name,
+    artist,
+    artistId: onlineArtistIdOf(artist),
+    coverArt: onlineAlbumIdOf(parsed.source, parsed.albumId),
+    songCount: songs.length,
+    duration: undefined,
+    year: snap.year || undefined,
+    song: songs,
+  }
+}
+
+/** getArtist：网络艺人 → 用艺人名搜专辑 */
+export async function getOnlineArtistDetail(userId, onlineArtistId) {
+  const name = parseOnlineArtistId(onlineArtistId)
+  if (!name) return null
+  const snap = findOnlineArtistSnapshot(userId, name) || { name }
+  const { album } = await searchOnlineCatalog(userId, name, {
+    albumLimit: 40,
+    artistLimit: 0,
+    songLimit: 0,
+  })
+  const needle = name.toLowerCase()
+  const albums = (album || []).filter((a) => {
+    const artist = String(a.artist || '').toLowerCase()
+    return !artist || artist.includes(needle) || needle.includes(artist)
+  })
+  const list = albums.length ? albums : (album || [])
+  rememberOnlineArtistSnapshot(userId, {
+    ...snap,
+    name,
+    albumCount: list.length,
+  })
+  return {
+    id: onlineArtistIdOf(name),
+    name,
+    coverArt: onlineArtistIdOf(name),
+    albumCount: list.length,
+    album: list,
+  }
+}
+
+function isAllowedRemoteUrl(raw) {
+  try {
+    const u = new URL(String(raw || ''))
+    return u.protocol === 'http:' || u.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+function guessMimeFromUrl(url) {
+  const s = String(url || '').toLowerCase()
+  if (/\.flac(\?|#|$)/.test(s)) return 'audio/flac'
+  if (/\.m4a(\?|#|$)/.test(s) || /\.aac(\?|#|$)/.test(s)) return 'audio/mp4'
+  if (/\.ogg(\?|#|$)/.test(s) || /\.opus(\?|#|$)/.test(s)) return 'audio/ogg'
+  if (/\.wav(\?|#|$)/.test(s)) return 'audio/wav'
+  return 'audio/mpeg'
+}
+
+function isNonAudioContentType(contentType) {
+  const t = String(contentType || '').toLowerCase()
+  if (!t) return false
+  if (t.includes('audio/') || t.includes('application/octet-stream') || t.includes('binary')) return false
+  if (t.includes('json') || t.includes('html') || t.includes('text/')) return true
+  return false
+}
+
+async function resolveOnlinePlayUrl(userId, snap) {
+  const key = String(snap?.key || '').trim()
+  const parsed = splitOnlineKey(key)
+  const source = String(snap?.source || parsed?.source || '').trim()
+  if (!source || source === 'local') {
+    const err = new Error('Song not found')
+    err.code = 70
+    throw err
+  }
+  if (!isPlatformEnabled(userId, source)) {
+    const err = new Error(`平台「${source}」已关闭`)
+    err.code = 50
+    throw err
+  }
+  if (!hasActiveSource(getStoredActiveSourceIds(userId))) {
+    const err = new Error('没有激活的音源')
+    err.code = 50
+    throw err
+  }
+
+  const musicInfo = buildMusicInfo({
+    ...snap,
+    source,
+    songId: snap?.songId || parsed?.songId,
+    key,
+  })
+  if (!musicInfo.songId) {
+    const err = new Error('Song not found')
+    err.code = 70
+    throw err
+  }
+
+  const type = '128k'
+  const cacheKey = buildPlayUrlCacheKey(source, musicInfo.songId, type)
+  const cachedRel = getCachedPlayUrl(cacheKey)
+  // 缓存里是本站 proxy 相对路径，需从中拆出真实 url；没有则重新取链
+  if (cachedRel) {
+    try {
+      const q = new URL(cachedRel, 'http://local').searchParams
+      const u = q.get('url')
+      if (u && isAllowedRemoteUrl(u)) return { url: u, source, cacheKey }
+    } catch { /* re-fetch */ }
+  }
+
+  const allowedSourceIds = getStoredActiveSourceIds(userId)
+  const wrapped = await playUrlLimiter(() => getOrFetchPlayUrl(cacheKey, async () => {
+    const result = await withTimeout(
+      requestSourceWithMeta(source, 'musicUrl', {
+        type,
+        quality: type,
+        musicInfo,
+      }, {
+        fallbackMode: getSourceFallbackMode(readGlobalSettings()),
+        allowedSourceIds,
+        userId,
+      }),
+      PLAY_URL_TIMEOUT_MS,
+      '获取播放链接超时',
+    )
+    const url = extractMusicUrl(result.data)
+    if (!url) throw new Error('获取播放链接失败')
+    return `/api/play/proxy?url=${encodeURIComponent(url)}&source=${encodeURIComponent(source)}&ck=${encodeURIComponent(cacheKey)}`
+  }))
+
+  try {
+    const q = new URL(wrapped, 'http://local').searchParams
+    const u = q.get('url')
+    if (u && isAllowedRemoteUrl(u)) return { url: u, source, cacheKey }
+  } catch { /* fallthrough */ }
+  const err = new Error('获取播放链接失败')
+  err.code = 0
+  throw err
+}
+
+/** Subsonic stream：按网络曲 id 取链并反向代理 */
+export async function streamOnlineTrack(req, res, onlineId) {
+  const key = parseOnlineTrackId(onlineId)
+  if (!key) {
+    return { ok: false, code: 70, message: 'Song not found' }
+  }
+  const snap = findOnlineSnapshot(req.user.id, key)
+  if (!snap) {
+    return { ok: false, code: 70, message: 'Song not found' }
+  }
+
+  let resolved
+  try {
+    resolved = await resolveOnlinePlayUrl(req.user.id, snap)
+  } catch (e) {
+    return {
+      ok: false,
+      code: Number(e?.code) || 0,
+      message: e?.message || 'Stream failed',
+    }
+  }
+
+  const { url, source, cacheKey } = resolved
+  const headers = buildMusicCdnHeaders(source, req.headers.range ? { Range: req.headers.range } : {})
+  const upstream = needle.get(url, {
+    follow_max: 5,
+    headers,
+    parse_response: false,
+    open_timeout: 15000,
+    response_timeout: 30000,
+    read_timeout: 0,
+  })
+
+  let aborted = false
+  const abortUpstream = () => {
+    if (aborted) return
+    aborted = true
+    try { upstream.request?.abort?.() } catch {}
+  }
+  req.on('close', abortUpstream)
+  res.on('close', abortUpstream)
+
+  const fail = (status, message) => {
+    if (cacheKey) clearCachedPlayUrl(cacheKey)
+    if (!res.headersSent) {
+      // Subsonic 客户端更认 XML/JSON 错误体；此处已进入流式，尽量简单
+      res.status(status).type('text/plain').send(message)
+    }
+    abortUpstream()
+  }
+
+  upstream.on('header', (statusCode, respHeaders) => {
+    if (aborted) return
+    if (statusCode >= 400) {
+      fail(statusCode, '远程音频不可用')
+      return
+    }
+    const rawMime = respHeaders['content-type']?.split(';')[0]?.trim() || ''
+    if (isNonAudioContentType(rawMime)) {
+      fail(502, '远程音频返回了非音频内容')
+      return
+    }
+    const mime = rawMime || guessMimeFromUrl(url)
+    res.setHeader('Content-Type', mime || 'audio/mpeg')
+    res.setHeader('Accept-Ranges', 'bytes')
+    res.setHeader('Cache-Control', 'private, no-cache')
+    if (respHeaders['content-length']) res.setHeader('Content-Length', respHeaders['content-length'])
+    if (statusCode === 206 && respHeaders['content-range']) {
+      res.status(206)
+      res.setHeader('Content-Range', respHeaders['content-range'])
+    }
+    if (req.method === 'HEAD') {
+      if (!res.headersSent) res.status(statusCode >= 200 && statusCode < 400 ? statusCode : 200)
+      res.end()
+      abortUpstream()
+    }
+  })
+
+  upstream.on('err', () => {
+    if (cacheKey) clearCachedPlayUrl(cacheKey)
+    if (!res.headersSent && !aborted) res.status(502).type('text/plain').send('音频流传输失败')
+    abortUpstream()
+  })
+
+  if (req.method !== 'HEAD') upstream.pipe(res)
+  return { ok: true }
+}
+
+function asImageResult(buf, cacheKey) {
+  if (!Buffer.isBuffer(buf) || !buf.length) return null
+  const mime = detectImageMime(buf) || 'image/jpeg'
+  if (cacheKey) setCachedCover(cacheKey, buf, mime)
+  return { buffer: buf, mime }
+}
+
+/** Subsonic getCoverArt：网络曲封面（快照 URL → 平台推导 → 音源/搜索补全） */
+export async function coverArtForOnlineTrack(userId, onlineId, size = 0) {
+  const key = parseOnlineTrackId(onlineId)
+  if (!key) return null
+  const snap = findOnlineSnapshot(userId, key) || { key }
+  const parsed = splitOnlineKey(key)
+  const musicInfo = buildMusicInfo({
+    ...snap,
+    source: snap.source || parsed?.source || '',
+    songId: snap.songId || parsed?.songId,
+    key,
+  })
+
+  const preferSize = Number(size) > 0 ? Math.min(500, Math.max(120, Number(size))) : 0
+  const pic = resolveCoverUrl(musicInfo)
+  if (pic) {
+    const cacheKey = buildRemoteCoverCacheKey(pic, preferSize)
+    const cached = getCachedCover(cacheKey)
+    if (cached?.buffer?.length) return cached
+    const body = await fetchPicBuffer(pic, { size: preferSize })
+    const hit = asImageResult(body, cacheKey)
+    if (hit) return hit
+  }
+
+  try {
+    const body = await fetchTrackCover({
+      source: musicInfo.source,
+      musicInfo,
+      asBuffer: true,
+      userId,
+    })
+    const cacheKey = buildRemoteCoverCacheKey(`online:${key}`, preferSize)
+    const hit = asImageResult(body, cacheKey)
+    if (hit) return hit
+  } catch (e) {
+    console.warn('[subsonic] online cover', e?.message || e)
+  }
+  return null
+}
+
+export async function coverArtForOnlineAlbum(userId, onlineAlbumId, size = 0) {
+  const snap = findOnlineAlbumSnapshot(userId, onlineAlbumId)
+  let pic = String(snap?.img || snap?.picUrl || '').trim()
+  if (!pic) {
+    pic = coverUrlFromFavoriteAlbum(userId, onlineAlbumId)
+    if (pic) {
+      const parsed = parseOnlineAlbumId(onlineAlbumId)
+      rememberOnlineAlbumSnapshot(userId, {
+        ...(snap || {}),
+        ...(parsed || {}),
+        key: parsed?.key || snap?.key,
+        img: pic,
+        picUrl: pic,
+      })
+    }
+  }
+  if (pic) {
+    const preferSize = Number(size) > 0 ? Math.min(500, Math.max(120, Number(size))) : 0
+    const cacheKey = buildRemoteCoverCacheKey(pic, preferSize)
+    const cached = getCachedCover(cacheKey)
+    if (cached?.buffer?.length) return cached
+    const body = await fetchPicBuffer(pic, { size: preferSize })
+    const hit = asImageResult(body, cacheKey)
+    if (hit) return hit
+  }
+  try {
+    const detail = await getOnlineAlbumDetail(userId, onlineAlbumId)
+    const first = detail?.song?.[0]
+    if (first?.id) return coverArtForOnlineTrack(userId, first.id, size)
+  } catch { /* ignore */ }
+  return null
+}
+
+export async function coverArtForOnlineArtist(userId, onlineArtistId, size = 0) {
+  const snap = findOnlineArtistSnapshot(userId, onlineArtistId)
+  let pic = String(snap?.img || snap?.picUrl || '').trim()
+  if (!pic) {
+    pic = coverUrlFromFavoriteArtist(userId, onlineArtistId)
+    if (pic) {
+      rememberOnlineArtistSnapshot(userId, {
+        ...(snap || {}),
+        name: parseOnlineArtistId(onlineArtistId) || snap?.name,
+        img: pic,
+        picUrl: pic,
+      })
+    }
+  }
+  if (pic) {
+    const preferSize = Number(size) > 0 ? Math.min(500, Math.max(120, Number(size))) : 0
+    const cacheKey = buildRemoteCoverCacheKey(pic, preferSize)
+    const cached = getCachedCover(cacheKey)
+    if (cached?.buffer?.length) return cached
+    const body = await fetchPicBuffer(pic, { size: preferSize })
+    const hit = asImageResult(body, cacheKey)
+    if (hit) return hit
+  }
+  try {
+    const detail = await getOnlineArtistDetail(userId, onlineArtistId)
+    const firstAlbumId = detail?.album?.[0]?.id
+    if (firstAlbumId) return coverArtForOnlineAlbum(userId, firstAlbumId, size)
+  } catch { /* ignore */ }
+  return null
+}
+
+/** OpenSubsonic getLyricsBySongId / 旧版 getLyrics：网络曲歌词 */
+export async function lyricsForOnlineTrack(userId, onlineId) {
+  const key = parseOnlineTrackId(onlineId)
+  if (!key) return null
+  const snap = findOnlineSnapshot(userId, key) || { key }
+  const parsed = splitOnlineKey(key)
+  const source = String(snap.source || parsed?.source || '').trim()
+  const artist = String(snap.singer || snap.artist || '').trim()
+  const title = String(snap.name || snap.title || '').trim()
+  const musicInfo = buildMusicInfo({
+    ...snap,
+    source,
+    songId: snap.songId || parsed?.songId,
+    key,
+  })
+
+  let text = normalizeLyricText(snap.lyric || '')
+  if (!text) {
+    try {
+      const lrc = await fetchTrackLyric({
+        source,
+        songId: musicInfo.songId,
+        musicInfo,
+        userId,
+      })
+      text = normalizeLyricText(lrc?.lyric || '')
+    } catch (e) {
+      console.warn('[subsonic] online lyric', e?.message || e)
+    }
+  }
+
+  if (!text) {
+    return {
+      plain: { artist, title, value: '' },
+      structuredLyrics: [],
+    }
+  }
+
+  const { synced, lines } = lyricTextToLines(text)
+  return {
+    plain: { artist, title, value: text },
+    structuredLyrics: [{
+      displayArtist: artist,
+      displayTitle: title,
+      lang: 'xxx',
+      offset: 0,
+      synced,
+      line: lines,
+    }],
+  }
+}
+
+function extractTagCoverPath(url) {
+  const raw = String(url || '')
+  const m = raw.match(/[?&]path=([^&]+)/i)
+  if (!m) return ''
+  try {
+    return decodeURIComponent(m[1].replace(/\+/g, '%20'))
+  } catch {
+    return m[1]
+  }
+}
+
+async function coverFromRemoteOrPath(pic, size = 0) {
+  const preferSize = Number(size) > 0 ? Math.min(500, Math.max(120, Number(size))) : 0
+  const raw = String(pic || '').trim()
+  if (!raw) return null
+
+  if (/^https?:\/\//i.test(raw) || raw.startsWith('//')) {
+    const url = raw.startsWith('//') ? `https:${raw}` : raw
+    const cacheKey = buildRemoteCoverCacheKey(url, preferSize)
+    const cached = getCachedCover(cacheKey)
+    if (cached?.buffer?.length) return cached
+    const body = await fetchPicBuffer(url, { size: preferSize })
+    return asImageResult(body, cacheKey)
+  }
+
+  const fromApi = extractTagCoverPath(raw)
+  const filePath = fromApi || ((raw.includes('/') || raw.includes('\\') || /^[A-Za-z]:/.test(raw)) ? raw : '')
+  if (!filePath) return null
+  try {
+    if (!fs.existsSync(filePath)) return null
+    const cover = await readEmbeddedCover(filePath)
+    if (!cover?.buffer?.length) return null
+    return { buffer: cover.buffer, mime: cover.mime || detectImageMime(cover.buffer) || 'image/jpeg' }
+  } catch {
+    return null
+  }
+}
+
+async function coverFromTrackKey(userId, key, snap, size = 0) {
+  const k = String(key || '').trim()
+  if (!k) return null
+
+  if (k.startsWith('local:')) {
+    const track = lookupLibraryTrackByPath(k.slice(6), null)
+    if (track?.filePath) {
+      try {
+        const cover = await readEmbeddedCover(track.filePath)
+        if (cover?.buffer?.length) {
+          return { buffer: cover.buffer, mime: cover.mime || detectImageMime(cover.buffer) || 'image/jpeg' }
+        }
+      } catch { /* ignore */ }
+    }
+  } else {
+    const onlineId = onlineTrackIdOf(k)
+    if (onlineId) {
+      const hit = await coverArtForOnlineTrack(userId, onlineId, size)
+      if (hit?.buffer?.length) return hit
+    }
+  }
+
+  const pic = resolveCoverUrl(snap || {}) || String(snap?.picUrl || snap?.img || '').trim()
+  if (pic) return coverFromRemoteOrPath(pic, size)
+  return null
+}
+
+/**
+ * Subsonic getCoverArt：歌单封面
+ * 优先自定义 coverUrl，否则取歌单内第一首可解析封面的曲目。
+ */
+export async function coverArtForPlaylist(userId, playlistSubsonicId, size = 0) {
+  const id = parsePlaylistId(playlistSubsonicId)
+  if (!id) return null
+  const data = getLibraryUserData(userId)
+
+  if (id === 'favorites') {
+    for (const fav of data.favorites || []) {
+      const hit = await coverFromTrackKey(userId, fav?.key || '', fav, size)
+      if (hit?.buffer?.length) return hit
+    }
+    return null
+  }
+
+  const pl = (data.playlists || []).find((p) => String(p.id) === String(id))
+  if (!pl) return null
+
+  const coverUrl = String(pl.coverUrl || '').trim()
+  if (coverUrl && (pl.coverMode === 'custom' || /^https?:\/\//i.test(coverUrl) || coverUrl.startsWith('//'))) {
+    const hit = await coverFromRemoteOrPath(coverUrl, size)
+    if (hit?.buffer?.length) return hit
+  }
+
+  const snaps = pl.trackSnapshots && typeof pl.trackSnapshots === 'object' ? pl.trackSnapshots : {}
+  for (const key of pl.trackKeys || []) {
+    const hit = await coverFromTrackKey(userId, key, snaps[key], size)
+    if (hit?.buffer?.length) return hit
+  }
+  for (const item of pl.tracks || []) {
+    const tid = String(item?.trackId || item?.id || '').trim()
+    if (!tid || tid.includes(':')) continue
+    try {
+      const local = getTrackById(tid, null)
+      if (local?.filePath) {
+        const cover = await readEmbeddedCover(local.filePath)
+        if (cover?.buffer?.length) {
+          return { buffer: cover.buffer, mime: cover.mime || detectImageMime(cover.buffer) || 'image/jpeg' }
+        }
+      }
+    } catch { /* ignore */ }
+  }
+
+  if (coverUrl) {
+    const hit = await coverFromRemoteOrPath(coverUrl, size)
+    if (hit?.buffer?.length) return hit
+  }
+  return null
+}

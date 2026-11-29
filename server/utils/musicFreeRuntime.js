@@ -241,15 +241,23 @@ export function mapMusicFreeSearchItem(item, sourceKey, platformName) {
   }
 }
 
-export function mapMusicFreeSearchResult(result, sourceKey, platformName, limit = 30) {
+export function mapMusicFreeSearchResult(result, sourceKey, platformName, limit = 30, page = 1) {
   const list = Array.isArray(result?.data) ? result.data : []
   const mapped = list.map((item) => mapMusicFreeSearchItem(item, sourceKey, platformName)).filter(Boolean)
   const isEnd = result?.isEnd !== false
   const pageSize = Math.max(1, Number(limit) || 30)
+  const pageNum = Math.max(1, Number(page) || 1)
+  // 未知总数时用「当前页 + 1」表示还可翻，避免假 allPage=99 刷出大量空页
+  const shortOrEmpty = mapped.length < pageSize
+  const allPage = (isEnd || shortOrEmpty)
+    ? Math.max(1, mapped.length ? pageNum : pageNum - 1)
+    : pageNum + 1
   return {
     list: mapped,
-    allPage: isEnd ? 1 : 99,
-    total: isEnd ? mapped.length : mapped.length + pageSize,
+    allPage,
+    total: isEnd || shortOrEmpty
+      ? Math.max(0, (pageNum - 1) * pageSize + mapped.length)
+      : pageNum * pageSize + 1,
   }
 }
 

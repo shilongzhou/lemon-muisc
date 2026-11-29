@@ -33,6 +33,52 @@
           <div class="account-zone-grid">
             <div class="account-block">
               <div class="account-block-title">资料</div>
+              <div class="account-avatar-row">
+                <div class="account-avatar-preview" aria-hidden="true">
+                  <img v-if="accountAvatarUrl" :src="accountAvatarUrl" alt="" />
+                  <span v-else>{{ accountAvatarInitial }}</span>
+                </div>
+                <div class="account-avatar-meta">
+                  <p class="account-block-desc">可点选预设，或上传 JPG / PNG / GIF / WebP（最大 2MB）。未设置时侧栏显示首字母。</p>
+                  <div class="account-actions">
+                    <button class="btn-sm" type="button" :disabled="avatarUploading" @click="triggerAvatarPick">
+                      {{ avatarUploading ? '处理中…' : (accountAvatarUrl ? '上传图片' : '上传头像') }}
+                    </button>
+                    <button
+                      v-if="accountAvatarUrl"
+                      class="btn-sm btn-danger"
+                      type="button"
+                      :disabled="avatarUploading"
+                      @click="removeAccountAvatar"
+                    >
+                      移除
+                    </button>
+                  </div>
+                  <input
+                    ref="avatarFileInput"
+                    type="file"
+                    accept="image/jpeg,image/png,image/gif,image/webp,.jpg,.jpeg,.png,.gif,.webp"
+                    hidden
+                    @change="onAvatarFileChange"
+                  />
+                </div>
+              </div>
+              <div v-if="avatarPresets.length" class="account-avatar-presets" role="listbox" aria-label="预设头像">
+                <button
+                  v-for="preset in avatarPresets"
+                  :key="preset.id"
+                  type="button"
+                  class="account-avatar-preset"
+                  :class="{ active: currentAuthUser?.avatarPreset === preset.id }"
+                  :disabled="avatarUploading"
+                  :title="preset.name"
+                  role="option"
+                  :aria-selected="currentAuthUser?.avatarPreset === preset.id"
+                  @click="selectAvatarPreset(preset.id)"
+                >
+                  <img :src="preset.url" :alt="preset.name" />
+                </button>
+              </div>
               <label class="field-inline account-field">
                 <span>用户名</span>
                 <input v-model="accountForm.username" placeholder="登录用的账号名" />
@@ -119,9 +165,11 @@
         <section class="account-zone account-zone-subsonic">
           <header class="account-zone-head">
             <div>
-              <h4 class="account-zone-title">Subsonic 连接</h4>
+              <h4 class="account-zone-title">Subsonic / OpenSubsonic 连接</h4>
               <p class="account-zone-desc">
-                用 Symfonium、Amperfy、Ultrasonic、Flacbox 等连接本机音乐库。客户端一般只填「服务根地址」，多数 App 会自动加 <code>/rest</code>，不必手填路径。
+                用 Symfonium、箭头、Ultrasonic、Flacbox 等连接本机音乐库与播客。客户端一般只填「服务根地址」，多数 App 会自动加 <code>/rest</code>，不必手填路径。
+                <br />
+                播客走 <b>OpenSubsonic 播客协议</b>（<code>getPodcasts</code> / <code>getPodcastEpisode</code> 等）；请先在柠檬 Web 播客页订阅。说明见文档「播客接口」。
               </p>
             </div>
             <button class="btn-ghost btn-sm" type="button" :disabled="subsonicBusy" @click="loadSubsonicInfo">刷新</button>
@@ -168,57 +216,36 @@
 
               <label class="field-inline account-field">
                 <span>主连接密码</span>
-                <input
-                  v-model="subsonicAppPassword"
-                  type="password"
-                  autocomplete="new-password"
-                  :placeholder="subsonicInfo.hasAppPassword ? '已设置，留空保存可清除' : '可选；不想填登录密码时再设'"
-                />
-              </label>
-              <div v-if="subsonicInfo.hasAppPassword" class="subsonic-saved-password">
-                <button
-                  class="subsonic-reveal-toggle"
-                  type="button"
-                  :aria-expanded="subsonicAppPasswordRevealed ? 'true' : 'false'"
-                  @click="toggleSubsonicAppPasswordReveal"
-                >
-                  {{ subsonicAppPasswordRevealed ? '收起已保存的连接密码' : '已设置 · 点击展开' }}
-                </button>
-                <div v-if="subsonicAppPasswordRevealed" class="subsonic-reveal-panel">
-                  <div class="subsonic-reveal-row">
-                    <code class="subsonic-reveal-value" :class="{ plain: subsonicAppPasswordPeeking }">{{
-                      subsonicInfo.appPassword
-                        ? (subsonicAppPasswordPeeking ? subsonicInfo.appPassword : '•'.repeat(Math.max(8, subsonicInfo.appPassword.length)))
-                        : '（读取中…）'
-                    }}</code>
-                    <button
-                      class="subsonic-peek-btn"
-                      type="button"
-                      title="按住显示"
-                      aria-label="按住显示连接密码"
-                      :disabled="!subsonicInfo.appPassword"
-                      @pointerdown.prevent="startSubsonicAppPasswordPeek"
-                      @pointerup="stopSubsonicAppPasswordPeek"
-                      @pointerleave="stopSubsonicAppPasswordPeek"
-                      @pointercancel="stopSubsonicAppPasswordPeek"
-                      @blur="stopSubsonicAppPasswordPeek"
-                    >
-                      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                        <path
-                          v-if="!subsonicAppPasswordPeeking"
-                          fill="currentColor"
-                          d="M12 5c-5 0-9.3 3.1-11 7 1.7 3.9 6 7 11 7s9.3-3.1 11-7c-1.7-3.9-6-7-11-7zm0 12a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-2.5A2.5 2.5 0 1 0 12 9a2.5 2.5 0 0 0 0 5z"
-                        />
-                        <path
-                          v-else
-                          fill="currentColor"
-                          d="M2.1 3.5 3.5 2.1l18.4 18.4-1.4 1.4-3.1-3.1A12.6 12.6 0 0 1 12 19c-5 0-9.3-3.1-11-7a13.5 13.5 0 0 1 4.7-5.2L2.1 3.5zM12 7c5 0 9.3 3.1 11 7a13.4 13.4 0 0 1-3.3 4.1l-2.3-2.3A5 5 0 0 0 9.2 8.6L7.1 6.5C8.6 6.1 10.3 7 12 7zm-2.8 2.8A2.5 2.5 0 0 1 14.2 14l-5-5z"
-                        />
-                      </svg>
-                    </button>
-                  </div>
+                <div class="password-input-wrap">
+                  <input
+                    v-model="subsonicAppPassword"
+                    :type="subsonicAppPasswordVisible ? 'text' : 'password'"
+                    autocomplete="new-password"
+                    :placeholder="subsonicInfo.hasAppPassword ? '留空保存可清除' : '可选；不想填登录密码时再设'"
+                  />
+                  <button
+                    class="password-eye-btn"
+                    type="button"
+                    :title="subsonicAppPasswordVisible ? '隐藏密码' : '显示密码'"
+                    :aria-label="subsonicAppPasswordVisible ? '隐藏密码' : '显示密码'"
+                    :aria-pressed="subsonicAppPasswordVisible ? 'true' : 'false'"
+                    @click="subsonicAppPasswordVisible = !subsonicAppPasswordVisible"
+                  >
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                      <path
+                        v-if="!subsonicAppPasswordVisible"
+                        fill="currentColor"
+                        d="M12 5c-5 0-9.3 3.1-11 7 1.7 3.9 6 7 11 7s9.3-3.1 11-7c-1.7-3.9-6-7-11-7zm0 12a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-2.5A2.5 2.5 0 1 0 12 9a2.5 2.5 0 0 0 0 5z"
+                      />
+                      <path
+                        v-else
+                        fill="currentColor"
+                        d="M2.1 3.5 3.5 2.1l18.4 18.4-1.4 1.4-3.1-3.1A12.6 12.6 0 0 1 12 19c-5 0-9.3-3.1-11-7a13.5 13.5 0 0 1 4.7-5.2L2.1 3.5zM12 7c5 0 9.3 3.1 11 7a13.4 13.4 0 0 1-3.3 4.1l-2.3-2.3A5 5 0 0 0 9.2 8.6L7.1 6.5C8.6 6.1 10.3 7 12 7zm-2.8 2.8A2.5 2.5 0 0 1 14.2 14l-5-5z"
+                      />
+                    </svg>
+                  </button>
                 </div>
-              </div>
+              </label>
               <div class="account-actions">
                 <button class="btn-primary btn-sm" type="button" :disabled="subsonicBusy" @click="saveSubsonicAppPassword">
                   {{ subsonicBusy ? '保存中…' : '保存连接密码' }}
@@ -1134,21 +1161,22 @@
           <span class="hint">多个地址可用逗号或换行分开；GitHub 失败会自动换镜像。plugins.json 会展开为其中的插件脚本</span>
         </div>
 
-        <div class="playlist-sync-settings card-inner">
-          <h4 class="paths-section-title playlist-sync-title">网络歌单自动更新</h4>
-          <div class="setting-item setting-item-compact">
-            <div class="setting-item-info">
-              <div class="setting-item-label">检查间隔</div>
-              <div class="setting-item-desc">打开应用时，若距上次更新已超过设定天数，将自动检查网络歌单是否有新增歌曲</div>
+        <div class="source-top-row source-bottom-row">
+          <section class="source-option-card">
+            <div class="source-option-card-text">
+              <h4 class="source-option-card-title">网络歌单自动更新</h4>
+              <p class="source-option-card-desc">打开应用时，若距上次更新已超过设定天数，将自动检查网络歌单是否有新增歌曲</p>
             </div>
-            <AppSelect
-              v-model="settings[PLAYLIST_REMOTE_SYNC_DAYS_KEY]"
-              :options="playlistRemoteSyncOptions"
-              size="sm"
-              min-width="140px"
-              @change="savePlaylistRemoteSyncDays"
-            />
-          </div>
+            <div class="source-option-card-action">
+              <AppSelect
+                v-model="settings[PLAYLIST_REMOTE_SYNC_DAYS_KEY]"
+                :options="playlistRemoteSyncOptions"
+                size="sm"
+                min-width="140px"
+                @change="savePlaylistRemoteSyncDays"
+              />
+            </div>
+          </section>
         </div>
       </div>
 
@@ -1941,6 +1969,7 @@ import { reloadSearchSources } from '../stores/search.js'
 import { reloadDiscoverSources } from '../stores/discover.js'
 import { applySourceFallbackMode, SOURCE_FALLBACK_MODE_KEY } from '../stores/sourceFallback.js'
 import { isAdmin as isAdminUser, currentUser as currentAuthUser, patchLocalUser } from '../utils/auth.js'
+import { copyToClipboard } from '../utils/clipboard.js'
 import { canPickFolder, pickFolder } from '../utils/fnos.js'
 import { appAlert, appConfirm, appPrompt } from '../stores/appDialog.js'
 import { applyTheme, theme as currentTheme, THEME_KEY, COLOR_SCHEME_KEY, CUSTOM_COLOR_KEY, COLOR_SCHEME_OPTIONS, applyColorScheme, setCustomColor, normalizeHex, colorScheme as currentColorScheme, customColor as currentCustomColor } from '../utils/theme.js'
@@ -2099,6 +2128,7 @@ const librarySongColumnsOptions = [
 ]
 const DOWNLOAD_GROUP_BY_KEY = 'download.savePathGroupBy'
 const AUTO_MATCH_ON_PLAY_KEY = PLAYER_AUTO_MATCH_ON_PLAY_KEY
+/** Subsonic：播客是否映射为专辑（默认关） */
 const lyricStyleOptions = [
   { value: 'line', label: '逐行' },
   { value: 'word', label: '逐词' },
@@ -2130,6 +2160,9 @@ const resetPasswordSaving = ref(false)
 const deleteConfirmUser = ref(null)
 const deletingUser = ref(false)
 const accountSaving = ref(false)
+const avatarUploading = ref(false)
+const avatarFileInput = ref(null)
+const avatarPresets = ref([])
 const backupBusy = ref(false)
 const manualBackupBusy = ref(false)
 const backupMerge = ref(false)
@@ -2145,8 +2178,7 @@ const backupQuietMinuteOptions = [
 const passwordChanging = ref(false)
 const subsonicBusy = ref(false)
 const subsonicAppPassword = ref('')
-const subsonicAppPasswordRevealed = ref(false)
-const subsonicAppPasswordPeeking = ref(false)
+const subsonicAppPasswordVisible = ref(false)
 const subsonicGuestListOpen = ref(false)
 const subsonicGuestPeekId = ref('')
 const subsonicGuestFilter = ref('all') // all | apiKey | password
@@ -3442,11 +3474,85 @@ function syncAccountFormFromUser() {
   accountForm.confirmPassword = ''
 }
 
+const accountAvatarUrl = computed(() => String(currentAuthUser.value?.avatarUrl || '').trim())
+const accountAvatarInitial = computed(() => {
+  const name = currentAuthUser.value?.displayName || currentAuthUser.value?.username || ''
+  return name ? Array.from(name)[0].toUpperCase() : '?'
+})
+
+function triggerAvatarPick() {
+  avatarFileInput.value?.click?.()
+}
+
+async function onAvatarFileChange(e) {
+  const file = e?.target?.files?.[0]
+  if (e?.target) e.target.value = ''
+  if (!file) return
+  if (!/^image\/(jpeg|png|gif|webp)$/i.test(file.type) && !/\.(jpe?g|png|gif|webp)$/i.test(file.name || '')) {
+    showToast('仅支持 JPG / PNG / GIF / WebP', 'error')
+    return
+  }
+  if (file.size > 2 * 1024 * 1024) {
+    showToast('头像不能超过 2MB', 'error')
+    return
+  }
+  avatarUploading.value = true
+  try {
+    const res = await api.auth.uploadAvatar(file)
+    if (res.user) patchLocalUser(res.user)
+    showToast('头像已更新', 'success')
+  } catch (err) {
+    showToast(err.message || '上传失败', 'error')
+  } finally {
+    avatarUploading.value = false
+  }
+}
+
+async function removeAccountAvatar() {
+  avatarUploading.value = true
+  try {
+    const res = await api.auth.deleteAvatar()
+    if (res.user) patchLocalUser({ ...res.user, avatarUrl: '', hasAvatar: false, avatarPreset: '' })
+    else patchLocalUser({ avatarUrl: '', hasAvatar: false, avatarPreset: '' })
+    showToast('已移除头像', 'success')
+  } catch (err) {
+    showToast(err.message || '移除失败', 'error')
+  } finally {
+    avatarUploading.value = false
+  }
+}
+
+async function loadAvatarPresets() {
+  try {
+    const res = await api.auth.listAvatarPresets()
+    avatarPresets.value = Array.isArray(res.presets) ? res.presets : []
+  } catch {
+    avatarPresets.value = []
+  }
+}
+
+async function selectAvatarPreset(id) {
+  if (!id || avatarUploading.value) return
+  avatarUploading.value = true
+  try {
+    const res = await api.auth.applyAvatarPreset(id)
+    if (res.user) patchLocalUser(res.user)
+    showToast('已应用预设头像', 'success')
+  } catch (err) {
+    showToast(err.message || '应用失败', 'error')
+  } finally {
+    avatarUploading.value = false
+  }
+}
+
 async function loadAccountInfo() {
   syncAccountFormFromUser()
   try {
-    const res = await api.auth.me()
-    if (res.user) patchLocalUser(res.user)
+    const [meRes] = await Promise.all([
+      api.auth.me(),
+      loadAvatarPresets(),
+    ])
+    if (meRes.user) patchLocalUser(meRes.user)
     syncAccountFormFromUser()
   } catch {}
 }
@@ -3484,10 +3590,8 @@ async function loadSubsonicInfo() {
     subsonicInfo.hasAppPassword = Boolean(res.hasAppPassword || res.appPassword)
     subsonicInfo.appPassword = String(res.appPassword || '')
     subsonicCredentials.value = Array.isArray(res.credentials) ? res.credentials : []
-    if (!subsonicInfo.hasAppPassword) {
-      subsonicInfo.appPassword = ''
-      subsonicAppPasswordRevealed.value = false
-    }
+    if (!subsonicInfo.hasAppPassword) subsonicInfo.appPassword = ''
+    subsonicAppPassword.value = subsonicInfo.appPassword
   } catch (e) {
     showToast(e.message || '读取 Subsonic 信息失败', 'error')
   }
@@ -3522,10 +3626,10 @@ async function copySubsonicGuestSecret(c) {
     showToast('无可复制内容', 'info')
     return
   }
-  try {
-    await navigator.clipboard.writeText(secret)
+  const ok = await copyToClipboard(secret)
+  if (ok) {
     showToast(c?.type === 'apiKey' ? '已复制 API Key' : '已复制连接密码', 'success')
-  } catch {
+  } else {
     showToast('复制失败，请按住眼睛查看后手动选中', 'error')
   }
 }
@@ -3600,43 +3704,15 @@ async function deleteSubsonicGuestCredential(c) {
   }
 }
 
-async function toggleSubsonicAppPasswordReveal() {
-  if (subsonicAppPasswordRevealed.value) {
-    subsonicAppPasswordRevealed.value = false
-    subsonicAppPasswordPeeking.value = false
-    return
-  }
-  subsonicAppPasswordRevealed.value = true
-  subsonicAppPasswordPeeking.value = false
-  // 展开时再拉一次，避免热更新 / 旧缓存导致空白
-  try {
-    await loadSubsonicInfo()
-    if (subsonicInfo.hasAppPassword && !subsonicInfo.appPassword) {
-      showToast('未能读取连接密码，请确认后端已更新并刷新页面', 'error')
-    }
-  } catch {}
-}
-
-function startSubsonicAppPasswordPeek(ev) {
-  if (!subsonicInfo.appPassword) return
-  subsonicAppPasswordPeeking.value = true
-  try { ev.currentTarget?.setPointerCapture?.(ev.pointerId) } catch {}
-}
-
-function stopSubsonicAppPasswordPeek() {
-  subsonicAppPasswordPeeking.value = false
-}
-
 async function saveSubsonicAppPassword() {
   if (subsonicBusy.value) return
   subsonicBusy.value = true
   try {
     const res = await api.settings.subsonicSetAppPassword(subsonicAppPassword.value)
-    subsonicAppPassword.value = ''
     subsonicInfo.hasAppPassword = Boolean(res?.hasAppPassword || res?.appPassword)
     subsonicInfo.appPassword = String(res?.appPassword || '')
-    await loadSubsonicInfo()
-    if (subsonicInfo.hasAppPassword) subsonicAppPasswordRevealed.value = true
+    subsonicAppPassword.value = subsonicInfo.appPassword
+    subsonicAppPasswordVisible.value = false
     showToast(subsonicInfo.hasAppPassword ? '连接密码已保存' : '连接密码已清除', 'success')
   } catch (e) {
     showToast(e.message || '保存失败', 'error')
@@ -3671,10 +3747,10 @@ async function copySubsonicApiKey() {
     showToast('暂无主 API Key', 'error')
     return
   }
-  try {
-    await navigator.clipboard.writeText(key)
+  const ok = await copyToClipboard(key)
+  if (ok) {
     showToast('已复制主 API Key（给朋友请用访客凭证）', 'success')
-  } catch {
+  } else {
     showToast('复制失败，请手动选中复制', 'error')
   }
 }
@@ -6531,23 +6607,24 @@ function showToast(text, type = 'info') {
 .source-list {
   display: grid;
   /* 统一卡宽；列数随宽度自动增减，大屏不拉伸 */
-  grid-template-columns: repeat(auto-fill, 248px);
+  grid-template-columns: repeat(auto-fill, 260px);
   gap: 12px;
   margin-bottom: 16px;
   justify-content: start;
-  align-items: stretch;
+  align-items: start;
 }
 .source-item {
-  --source-card-w: 248px;
-  --source-card-h: 336px;
+  --source-card-w: 260px;
+  --source-card-h: 300px;
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
   width: var(--source-card-w);
-  height: var(--source-card-h);
+  /* 高度随平台标签增多，避免监测 pill 被裁切 */
+  height: auto;
   min-height: var(--source-card-h);
-  max-height: var(--source-card-h);
+  max-height: none;
   max-width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -6555,7 +6632,7 @@ function showToast(text, type = 'info') {
   border-radius: 12px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-light);
-  overflow: hidden;
+  overflow: visible;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
 .source-item.active {
@@ -6614,8 +6691,8 @@ function showToast(text, type = 'info') {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  overflow: hidden;
+  gap: 6px;
+  overflow: visible;
 }
 .source-status-line {
   display: flex;
@@ -6653,22 +6730,22 @@ function showToast(text, type = 'info') {
 .source-probe-ratio.level-mixed { color: var(--warning, #e6a23c); }
 .source-probe-ratio.level-down { color: var(--error, #ef4444); }
 .source-probe-zone {
-  flex: 1 1 auto;
-  min-height: 52px;
-  max-height: 84px;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: none;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  gap: 0;
-  overflow: hidden;
+  gap: 6px;
+  overflow: visible;
 }
 .source-probe-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 6px;
   align-content: flex-start;
-  max-height: 52px;
-  overflow: hidden;
+  max-height: none;
+  overflow: visible;
 }
 .source-probe-pill {
   display: inline-flex;
@@ -6709,14 +6786,12 @@ function showToast(text, type = 'info') {
   justify-content: space-between;
   gap: 8px;
   flex-shrink: 0;
-  height: 38px;
   margin-top: 2px;
   padding-top: 2px;
   overflow: hidden;
 }
 .source-card-notices.empty {
-  visibility: hidden;
-  pointer-events: none;
+  display: none;
 }
 .source-notice-main {
   min-width: 0;
@@ -6744,7 +6819,7 @@ function showToast(text, type = 'info') {
 }
 .source-actions-row {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   width: 100%;
@@ -6755,16 +6830,16 @@ function showToast(text, type = 'info') {
 }
 .source-actions-main > .btn-sm,
 .source-actions-tools > .btn-sm {
-  flex: 1 1 0;
-  min-width: 0;
-  justify-content: flex-start;
-  height: 28px;
+  flex: 1 1 auto;
+  min-width: 64px;
+  justify-content: center;
+  height: 30px;
   box-sizing: border-box;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   padding-left: 10px;
-  padding-right: 8px;
+  padding-right: 10px;
 }
 /* 省略号占位固定，避免「检测」随点数增减左右晃 */
 .probe-busy-dots {
@@ -6795,6 +6870,10 @@ function showToast(text, type = 'info') {
 }
 .source-top-row.single {
   grid-template-columns: 1fr;
+}
+.source-bottom-row {
+  margin-top: 20px;
+  margin-bottom: 4px;
 }
 .source-option-card {
   min-width: 0;
@@ -6841,8 +6920,8 @@ function showToast(text, type = 'info') {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 28px;
-  padding: 0 10px;
+  height: 30px;
+  padding: 0 12px;
   border-radius: 999px;
   font-size: 12px;
   font-weight: 500;
@@ -7270,11 +7349,11 @@ function showToast(text, type = 'info') {
   }
   .source-item {
     --source-card-w: 100%;
-    --source-card-h: 320px;
+    --source-card-h: 280px;
     width: var(--source-card-w);
-    height: var(--source-card-h);
+    height: auto;
     min-height: var(--source-card-h);
-    max-height: var(--source-card-h);
+    max-height: none;
     gap: 8px;
     padding: 10px 10px 12px;
   }
@@ -7295,12 +7374,12 @@ function showToast(text, type = 'info') {
     font-size: 11px;
   }
   .source-probe-zone {
-    min-height: 44px;
-    max-height: 72px;
+    min-height: 0;
+    max-height: none;
   }
   .source-probe-pills {
     gap: 4px;
-    max-height: 44px;
+    max-height: none;
   }
   .source-probe-pill {
     padding: 0 6px;
@@ -7311,13 +7390,11 @@ function showToast(text, type = 'info') {
     font-size: 11px;
   }
   .source-card-notices {
-    height: 34px;
     margin-top: 2px;
     padding-top: 0;
   }
   .source-card-notices.empty {
-    visibility: hidden;
-    display: flex;
+    display: none;
   }
   .source-health-tip,
   .source-autoclose-tip {
@@ -7325,18 +7402,21 @@ function showToast(text, type = 'info') {
     font-size: 11px;
   }
   .source-card-foot {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+    display: flex;
+    flex-direction: column;
     gap: 6px;
     padding-top: 8px;
     width: 100%;
   }
   .source-actions-row {
-    display: contents;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
   }
   .source-platform-wrap {
     margin-left: 0;
     min-width: 0;
+    flex: 1 1 auto;
   }
   .source-expand-btn {
     width: 100%;
@@ -7346,11 +7426,12 @@ function showToast(text, type = 'info') {
   }
   .source-actions-main > .btn-sm,
   .source-actions-tools > .btn-sm {
-    flex: none;
-    width: 100%;
+    flex: 1 1 calc(50% - 6px);
+    width: auto;
+    min-width: 72px;
     height: 32px;
     min-height: 32px;
-    justify-content: flex-start;
+    justify-content: center;
   }
   .source-actions { width: 100%; }
   .source-platform-popover {
@@ -7423,11 +7504,11 @@ function showToast(text, type = 'info') {
   }
   .source-item {
     --source-card-w: 100%;
-    --source-card-h: 330px;
+    --source-card-h: 280px;
     width: var(--source-card-w);
-    height: var(--source-card-h);
+    height: auto;
     min-height: var(--source-card-h);
-    max-height: var(--source-card-h);
+    max-height: none;
     padding: 12px 12px 12px;
   }
   .source-name {
@@ -7435,21 +7516,21 @@ function showToast(text, type = 'info') {
     -webkit-line-clamp: 2;
   }
   .source-card-foot {
-    grid-template-columns: auto 1fr 1fr 1fr;
     gap: 6px;
   }
-  /* 单列：平台 | 停用 | 导出 | 删除 同一行 */
+  /* 单列：底部按钮可并排，空间不够再换行 */
+  .source-platform-wrap {
+    flex: 0 0 auto;
+  }
   .source-expand-btn {
     width: auto;
     min-width: 64px;
   }
   .source-actions-main > .btn-sm,
   .source-actions-tools > .btn-sm {
+    flex: 1 1 auto;
     width: auto;
-  }
-  /* 若有「更新」按钮，允许换到下一行 */
-  .source-card-foot > .btn-primary:first-of-type {
-    grid-column: auto;
+    min-width: 64px;
   }
 }
 
@@ -7495,17 +7576,6 @@ function showToast(text, type = 'info') {
   flex-shrink: 0;
   justify-content: flex-start;
   align-items: center;
-}
-.playlist-sync-settings {
-  margin-top: 20px;
-  padding: 14px 16px;
-  border-radius: 10px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-light);
-}
-.playlist-sync-title {
-  margin-bottom: 12px;
-  font-size: 16px;
 }
 
 .account-panel-body {
@@ -7636,34 +7706,98 @@ function showToast(text, type = 'info') {
 }
 .account-field input { width: 100%; min-width: 0; }
 .account-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.subsonic-saved-password {
+.account-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.account-avatar-preview {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 650;
+  color: #fff;
+  background: var(--lemon-gradient, linear-gradient(135deg, #f07018, #f5a623));
+}
+.account-avatar-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.account-avatar-meta {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
-.subsonic-reveal-toggle {
-  align-self: flex-start;
+.account-avatar-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  gap: 8px;
+}
+.account-avatar-preset {
+  aspect-ratio: 1;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--bg-elevated, var(--bg));
+  cursor: pointer;
+  transition: border-color .15s ease, transform .15s ease;
+}
+.account-avatar-preset:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: var(--border, rgba(0,0,0,.12));
+}
+.account-avatar-preset.active {
+  border-color: var(--accent, #f07018);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #f07018) 28%, transparent);
+}
+.account-avatar-preset:disabled {
+  opacity: .6;
+  cursor: not-allowed;
+}
+.account-avatar-preset img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.password-input-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+.password-input-wrap input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.password-eye-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
   margin: 0;
   padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--accent, #3d7eff);
-  font-size: 12px;
-  line-height: 1.5;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated, var(--bg-input));
+  color: var(--text-secondary);
   cursor: pointer;
-  text-align: left;
 }
-.subsonic-reveal-toggle:hover {
-  text-decoration: underline;
-}
-.subsonic-reveal-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border-light);
-  background: color-mix(in srgb, var(--bg-elevated, var(--bg)) 88%, transparent);
+.password-eye-btn:hover {
+  color: var(--accent, #3d7eff);
+  border-color: color-mix(in srgb, var(--accent, #3d7eff) 35%, var(--border));
 }
 .subsonic-reveal-row {
   display: flex;

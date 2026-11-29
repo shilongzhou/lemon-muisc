@@ -181,6 +181,22 @@ libraryRouter.get('/artists', (req, res) => {
   }
 })
 
+/** 按艺人名补全简介 / 头像（网络音源，供音乐库歌手页） */
+libraryRouter.get('/artist-info', async (req, res) => {
+  try {
+    const name = String(req.query.name || req.query.artist || '').trim()
+    if (!name) return res.status(400).json({ error: '缺少歌手名' })
+    const { lookupArtistBioByName } = await import('../utils/artistBio.js')
+    const info = await lookupArtistBioByName(req.user?.id, name)
+    res.json({
+      ok: true,
+      data: info || { name, desc: '', img: '' },
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message || '获取歌手简介失败' })
+  }
+})
+
 /** 专辑聚合分页 */
 libraryRouter.get('/albums', (req, res) => {
   try {

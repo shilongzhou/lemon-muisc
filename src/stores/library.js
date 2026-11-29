@@ -510,7 +510,7 @@ function slimBrowsePlaylistCard(card) {
     name: card.name,
     count: card.count || 0,
     coverUrl: card.coverUrl || '',
-    coverUrls: Array.isArray(card.coverUrls) ? card.coverUrls.slice(0, 4) : [],
+    coverUrls: Array.isArray(card.coverUrls) ? card.coverUrls.slice(0, 1) : [],
     coverStyle: card.coverStyle || 'cover',
     gradient: card.gradient,
     icon: card.icon,
@@ -639,7 +639,8 @@ function writeLocalRevision(rev) {
 }
 
 function bumpLocalRevision() {
-  const rev = Date.now()
+  // 同毫秒内多次变更也要严格递增，避免 PUT revision 冲突后被旧快照盖回
+  const rev = Math.max(Date.now(), readLocalRevision() + 1)
   writeLocalRevision(rev)
   return rev
 }
@@ -707,8 +708,7 @@ function applyLocalUserData({
 
 async function saveUserDataToServer() {
   if (!libraryApi) return false
-  const revision = bumpLocalRevision()
-  try {
+  const putOnce = async (revision) => {
     await libraryApi.library.userData.save({
       playlists: customPlaylists.value,
       favorites: favorites.value,
@@ -718,8 +718,20 @@ async function saveUserDataToServer() {
       playStats: playStats.value,
       revision,
     })
+  }
+  try {
+    await putOnce(bumpLocalRevision())
     return true
-  } catch {
+  } catch (e) {
+    // 与其它端/上一轮写冲突时：保持当前内存态，抬 revision 再写一次，避免收藏回滚
+    if (e?.code === 'REVISION_CONFLICT') {
+      try {
+        await putOnce(bumpLocalRevision())
+        return true
+      } catch {
+        return false
+      }
+    }
     return false
   }
 }
@@ -750,28 +762,34 @@ function bumpPlaylistCardsRevision() {
 
 function persistPlaylists() {
   writeJson(playlistsKey(), customPlaylists.value)
+  // 先抬本地 revision，避免 debounce 窗口内 WS/reload 用旧快照盖掉未上传变更
+  bumpLocalRevision()
   scheduleUserDataPersist()
   bumpPlaylistCardsRevision()
 }
 
 function persistFavorites() {
   writeJson(favoritesKey(), favorites.value)
+  bumpLocalRevision()
   scheduleUserDataPersist()
   bumpPlaylistCardsRevision()
 }
 
 function persistFavoriteAlbums() {
   writeJson(favoriteAlbumsKey(), favoriteAlbums.value)
+  bumpLocalRevision()
   scheduleUserDataPersist()
 }
 
 function persistFavoriteArtists() {
   writeJson(favoriteArtistsKey(), favoriteArtists.value)
+  bumpLocalRevision()
   scheduleUserDataPersist()
 }
 
 function persistRecent() {
   writeJson(recentKey(), recentPlays.value)
+  bumpLocalRevision()
   scheduleUserDataPersist()
   bumpPlaylistCardsRevision()
 }
@@ -803,7 +821,8 @@ function applyRemoteUserData({
   playStats: stats,
   revision,
 } = {}) {
-  skipNextUserDataPersist = true
+  // 不再设置 skipNextUserDataPersist：远程应用本身不会 schedule，
+  // 若置位会吞掉「刚收藏/改歌单」紧随其后的上传，表现为星标闪一下又灭。
   if (Array.isArray(playlists)) {
     customPlaylists.value = playlists.map(normalizePlaylist)
     writeJson(playlistsKey(), customPlaylists.value)
@@ -837,6 +856,7 @@ function scheduleUserDataPersist() {
     pendingUserDataPersist = true
     return
   }
+  // 仅登出清空时跳过；远程同步不得再吞本地收藏上传
   if (skipNextUserDataPersist) {
     skipNextUserDataPersist = false
     return
@@ -1050,9 +1070,23 @@ export async function initLibraryUserData(api, user = null) {
   }
 }
 
-export async function reloadLibraryUserData() {
+export async function reloadLibraryUserData(hint = {}) {
   if (!libraryApi) return
   try {
+    const localRevBefore = readLocalRevision()
+    const hintRev = Number(hint?.revision)
+    // 本地未上传变更（含 debounce 中）时，忽略不新于本地的 WS 回声，避免收藏被旧快照冲掉
+    if (userDataPersistTimer || pendingUserDataPersist) {
+      if (!Number.isFinite(hintRev) || hintRev <= localRevBefore) {
+        scheduleUserDataPersist()
+        return
+      }
+    }
+    if (Number.isFinite(hintRev) && hintRev > 0 && hintRev < localRevBefore) {
+      scheduleUserDataPersist()
+      return
+    }
+
     const res = await libraryApi.library.userData.get()
     const data = res.data || {}
     const serverRev = Number(data.revision) || 0
@@ -1060,7 +1094,8 @@ export async function reloadLibraryUserData() {
     const localPlayStats = normalizePlayStatsList(readJson(playStatsKey(), []))
     const mergedPlayStats = mergePlayStatsLists(data.playStats || [], localPlayStats)
     const playStatsNeedUpload = playStatsSignature(mergedPlayStats) !== playStatsSignature(data.playStats || [])
-    if (localRev > serverRev) {
+    // 拉取期间用户又点了收藏：以内存为准上传，绝不用响应里的旧 favorites 覆盖
+    if (localRev > serverRev || userDataPersistTimer || pendingUserDataPersist) {
       playStats.value = mergedPlayStats
       writeJson(playStatsKey(), playStats.value)
       await saveUserDataToServer()
@@ -1069,6 +1104,7 @@ export async function reloadLibraryUserData() {
     applyRemoteUserData({
       ...data,
       playStats: mergedPlayStats,
+      revision: serverRev,
     })
     if (playStatsNeedUpload) {
       bumpLocalRevision()
@@ -1216,47 +1252,134 @@ export function toggleFavorite(track) {
   return true
 }
 
+function favoriteAlbumIdCandidates(album) {
+  const ids = []
+  const source = String(album?.source || '').trim()
+  const rawId = String(album?.id || '').trim()
+  const platformId = String(album?.albumId || '').trim()
+    || (source && rawId && !rawId.includes('::') && !rawId.startsWith('net:') ? rawId : '')
+  if (source && platformId) ids.push(`net:${source}:${platformId}`)
+  if (rawId) ids.push(rawId)
+  if (platformId && platformId !== rawId) ids.push(platformId)
+  const encoded = encodeAlbumId(album?.artist || album?.author, album?.name)
+  if (encoded && encoded !== '::') ids.push(encoded)
+  return [...new Set(ids.filter(Boolean))]
+}
+
 function albumToFavoriteSnapshot(album) {
   const name = String(album?.name || '').trim()
   if (!name) return null
-  const artist = String(album?.artist || '').trim()
-  const id = String(album?.id || encodeAlbumId(artist, name) || '').trim()
+  const artist = String(album?.artist || album?.author || '').trim()
+  const source = String(album?.source || '').trim()
+  const rawId = String(album?.id || '').trim()
+  const platformId = String(album?.albumId || '').trim()
+    || (source && rawId && !rawId.includes('::') && !rawId.startsWith('net:') ? rawId : '')
+  const id = (source && platformId)
+    ? `net:${source}:${platformId}`
+    : String(rawId || encodeAlbumId(artist, name) || '').trim()
   if (!id) return null
   return {
     id,
     name,
     artist: artist || '未知艺术家',
     cover: album.cover || album.picUrl || album.img || '',
-    trackCount: Number(album.trackCount || album.tracks?.length || 0) || 0,
+    trackCount: Number(album.trackCount || album.tracks?.length || album.count || 0) || 0,
+    source: source || '',
+    albumId: platformId || '',
     addedAt: Date.now(),
   }
+}
+
+function favoriteArtistIdCandidates(artist) {
+  const ids = []
+  const source = String(artist?.source || '').trim()
+  const rawId = String(artist?.id || '').trim()
+  const platformId = String(artist?.artistId || '').trim()
+    || (source && rawId && !rawId.startsWith('net:') ? rawId : '')
+  if (source && platformId) ids.push(`net:${source}:${platformId}`)
+  if (rawId) ids.push(rawId)
+  if (platformId && platformId !== rawId) ids.push(platformId)
+  const byName = artistToId(artist?.name)
+  if (byName) ids.push(byName)
+  return [...new Set(ids.filter(Boolean))]
 }
 
 function artistToFavoriteSnapshot(artist) {
   const name = String(artist?.name || '').trim()
   if (!name) return null
-  const id = String(artist?.id || artistToId(name) || '').trim()
+  const source = String(artist?.source || '').trim()
+  const rawId = String(artist?.id || '').trim()
+  const platformId = String(artist?.artistId || '').trim()
+    || (source && rawId && !rawId.startsWith('net:') ? rawId : '')
+  const id = (source && platformId)
+    ? `net:${source}:${platformId}`
+    : String(rawId || artistToId(name) || '').trim()
   if (!id) return null
   return {
     id,
     name,
     cover: artist.cover || artist.picUrl || artist.img || '',
-    trackCount: Number(artist.trackCount || artist.tracks?.length || 0) || 0,
+    trackCount: Number(artist.trackCount || artist.tracks?.length || artist.songCount || 0) || 0,
     albumCount: Number(artist.albumCount || 0) || 0,
+    source: source || '',
+    artistId: platformId || '',
     addedAt: Date.now(),
   }
 }
 
+/** 解析收藏里的网络歌手 */
+export function resolveNetworkFavoriteArtist(artist) {
+  if (!artist) return null
+  const source = String(artist.source || '').trim()
+  const rawId = String(artist.id || '').trim()
+  const artistId = String(artist.artistId || '').trim()
+  if (source && artistId) return { source, artistId }
+  if (source && rawId && !rawId.startsWith('net:')) {
+    return { source, artistId: rawId }
+  }
+  const matched = /^net:([^:]+):(.+)$/.exec(rawId)
+  if (matched) {
+    return {
+      source: source || matched[1],
+      artistId: artistId || matched[2],
+    }
+  }
+  return null
+}
+
+/** 解析收藏里的网络专辑（source + 平台 albumId） */
+export function resolveNetworkFavoriteAlbum(album) {
+  if (!album) return null
+  const source = String(album.source || '').trim()
+  const rawId = String(album.id || '').trim()
+  const albumId = String(album.albumId || '').trim()
+  if (source && albumId) return { source, albumId }
+  if (source && rawId && !rawId.includes('::') && !rawId.startsWith('net:')) {
+    return { source, albumId: rawId }
+  }
+  const matched = /^net:([^:]+):(.+)$/.exec(rawId)
+  if (matched) {
+    return {
+      source: source || matched[1],
+      albumId: albumId || matched[2],
+    }
+  }
+  return null
+}
+
 export function isFavoriteAlbum(album) {
-  const id = String(album?.id || encodeAlbumId(album?.artist, album?.name) || '').trim()
-  return id ? favoriteAlbumIds.value.has(id) : false
+  const candidates = favoriteAlbumIdCandidates(album)
+  if (!candidates.length) return false
+  return candidates.some((id) => favoriteAlbumIds.value.has(id))
 }
 
 export function toggleFavoriteAlbum(album) {
   const snapshot = albumToFavoriteSnapshot(album)
   if (!snapshot) return false
   const list = [...favoriteAlbums.value]
-  const idx = list.findIndex((item) => String(item.id) === snapshot.id)
+  const candidates = new Set(favoriteAlbumIdCandidates(album))
+  candidates.add(snapshot.id)
+  const idx = list.findIndex((item) => candidates.has(String(item.id)))
   if (idx >= 0) list.splice(idx, 1)
   else list.unshift(snapshot)
   favoriteAlbums.value = list
@@ -1265,15 +1388,18 @@ export function toggleFavoriteAlbum(album) {
 }
 
 export function isFavoriteArtist(artist) {
-  const id = String(artist?.id || artistToId(artist?.name) || '').trim()
-  return id ? favoriteArtistIds.value.has(id) : false
+  const candidates = favoriteArtistIdCandidates(artist)
+  if (!candidates.length) return false
+  return candidates.some((id) => favoriteArtistIds.value.has(id))
 }
 
 export function toggleFavoriteArtist(artist) {
   const snapshot = artistToFavoriteSnapshot(artist)
   if (!snapshot) return false
   const list = [...favoriteArtists.value]
-  const idx = list.findIndex((item) => String(item.id) === snapshot.id)
+  const candidates = new Set(favoriteArtistIdCandidates(artist))
+  candidates.add(snapshot.id)
+  const idx = list.findIndex((item) => candidates.has(String(item.id)))
   if (idx >= 0) list.splice(idx, 1)
   else list.unshift(snapshot)
   favoriteArtists.value = list
@@ -1487,12 +1613,18 @@ export function getPlaylistCover(playlist, tracks = []) {
   return getPlaylistCoverUrls(playlist, tracks, 1)[0] || ''
 }
 
-/** 取歌单内不重复封面，用于宽卡拼贴（默认最多 4 张） */
-export function getPlaylistCoverUrls(playlist, tracks = [], limit = 4) {
-  const max = Math.max(1, Math.min(4, Number(limit) || 4))
-  if (playlist?.coverMode === 'custom' && playlist.coverUrl) {
-    return [playlist.coverUrl]
+function hashSeed(text = '') {
+  let hash = 0
+  const s = String(text || '')
+  for (let i = 0; i < s.length; i += 1) {
+    hash = ((hash << 5) - hash + s.charCodeAt(i)) | 0
   }
+  return Math.abs(hash)
+}
+
+/** 收集曲目封面；limit=1 时按歌单种子稳定随机取一张 */
+function collectTrackCoverUrls(tracks = [], { limit = 1, seed = '' } = {}) {
+  const max = Math.max(1, Math.min(4, Number(limit) || 1))
   const urls = []
   const seen = new Set()
   for (const t of tracks || []) {
@@ -1500,9 +1632,34 @@ export function getPlaylistCoverUrls(playlist, tracks = [], limit = 4) {
     if (!url || seen.has(url)) continue
     seen.add(url)
     urls.push(url)
-    if (urls.length >= max) break
   }
-  if (!urls.length && playlist?.coverUrl) urls.push(playlist.coverUrl)
+  if (!urls.length) return []
+  if (max === 1) {
+    if (urls.length === 1) return urls
+    const idx = hashSeed(seed || urls[0]) % urls.length
+    return [urls[idx]]
+  }
+  return urls.slice(0, max)
+}
+
+/**
+ * 歌单封面：
+ * - 自定义封面 / 网络歌单自带封面 → 用歌单本身封面（单张）
+ * - 收藏、自建等自动封面 → 从曲目里稳定随机取一张
+ */
+export function getPlaylistCoverUrls(playlist, tracks = [], limit = 1) {
+  const max = Math.max(1, Math.min(4, Number(limit) || 1))
+  const ownCover = String(playlist?.coverUrl || '').trim()
+  if (playlist?.coverMode === 'custom' && ownCover) {
+    return [ownCover]
+  }
+  // 网络导入歌单：有平台封面就优先用
+  if (isImportedPlaylist(playlist) && ownCover) {
+    return [ownCover]
+  }
+  const seed = `${playlist?.id || playlist?.name || 'playlist'}:${(playlist?.trackKeys || tracks || []).length}`
+  const urls = collectTrackCoverUrls(tracks, { limit: max, seed })
+  if (!urls.length && ownCover) return [ownCover]
   return urls
 }
 
@@ -1613,7 +1770,9 @@ function buildPlaylistCardsUncached(allTracks, { limit } = {}) {
     // 收藏清空后回退渐变心形，避免残留旧封面
     const useGradientStyle = GRADIENT_CARD_IDS.has(card.id)
       || (card.id === 'favorites' && tracks.length === 0)
-    const coverUrls = useGradientStyle ? [] : getPlaylistCoverUrls({ coverMode: 'auto' }, tracks)
+    const coverUrls = useGradientStyle
+      ? []
+      : getPlaylistCoverUrls({ id: card.id, coverMode: 'auto' }, tracks, 1)
     return {
       ...card,
       // 漫游歌单有曲目时展示，便于从「漫游播放」启动后回看
@@ -1629,7 +1788,7 @@ function buildPlaylistCardsUncached(allTracks, { limit } = {}) {
   const custom = customPlaylists.value.map(pl => {
     const normalized = normalizePlaylist(pl)
     const tracks = resolvePlaylistTracks(normalized, allTracks)
-    const coverUrls = getPlaylistCoverUrls(normalized, tracks)
+    const coverUrls = getPlaylistCoverUrls(normalized, tracks, 1)
     return {
       id: normalized.id,
       name: normalized.name,
@@ -3459,11 +3618,11 @@ export function initLibraryHotReload(api, { onWS } = {}) {
       showLibraryHotNotice('音乐库后台扫描已完成', 5000)
     }
   })
-  offUserDataChanged = onWS('library:user-data-changed', () => {
-    reloadLibraryUserData()
+  offUserDataChanged = onWS('library:user-data-changed', (payload) => {
+    reloadLibraryUserData(payload || {})
   })
-  offPlaylistsChanged = onWS('library:playlists-changed', () => {
-    reloadLibraryUserData()
+  offPlaylistsChanged = onWS('library:playlists-changed', (payload) => {
+    reloadLibraryUserData(payload || {})
   })
   offDownloadComplete = onWS('download:status', (payload) => {
     // 同名跳过：未写入新文件，不触发「新增歌曲」提示

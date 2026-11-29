@@ -64,6 +64,183 @@ export function parsePlaylistId(id) {
   return raw.slice(3)
 }
 
+/** 网络曲 Subsonic id：ol- + base64url(trackKey)，如 wy:123 → ol-... */
+export function onlineTrackIdOf(key) {
+  const k = String(key || '').trim()
+  if (!k || k.startsWith('local:')) return ''
+  return `ol-${Buffer.from(k, 'utf8').toString('base64url')}`
+}
+
+export function parseOnlineTrackId(id) {
+  const raw = String(id || '')
+  if (!raw.startsWith('ol-')) return ''
+  try {
+    return Buffer.from(raw.slice(3), 'base64url').toString('utf8')
+  } catch {
+    return ''
+  }
+}
+
+/** 网络专辑：oa- + base64url(source:albumId) */
+export function onlineAlbumIdOf(source, albumId) {
+  const s = String(source || '').trim()
+  const a = String(albumId || '').trim()
+  if (!s || !a) return ''
+  return `oa-${Buffer.from(`${s}:${a}`, 'utf8').toString('base64url')}`
+}
+
+export function parseOnlineAlbumId(id) {
+  const raw = String(id || '')
+  if (!raw.startsWith('oa-')) return null
+  try {
+    const body = Buffer.from(raw.slice(3), 'base64url').toString('utf8')
+    const idx = body.indexOf(':')
+    if (idx <= 0) return null
+    const source = body.slice(0, idx).trim()
+    const albumId = body.slice(idx + 1).trim()
+    if (!source || !albumId) return null
+    return { source, albumId, key: `${source}:${albumId}` }
+  } catch {
+    return null
+  }
+}
+
+export function isOnlineAlbumId(id) {
+  return String(id || '').startsWith('oa-')
+}
+
+/** Web 收藏 id：net:source:platformId */
+export function parseNetFavoriteId(id) {
+  const matched = /^net:([^:]+):(.+)$/.exec(String(id || '').trim())
+  if (!matched) return null
+  const source = matched[1].trim()
+  const platformId = matched[2].trim()
+  if (!source || !platformId) return null
+  return { source, platformId, key: `${source}:${platformId}` }
+}
+
+/**
+ * 把柠檬 Web / Subsonic 收藏条目解析为网络专辑（oa-）
+ * Web 侧常用 net:source:albumId，并带 source + albumId 字段
+ */
+export function resolveFavoriteNetworkAlbum(fav) {
+  if (!fav || typeof fav !== 'object') return null
+  const id = String(fav.id || '').trim()
+  if (isOnlineAlbumId(id)) {
+    const parsed = parseOnlineAlbumId(id)
+    return parsed ? { ...parsed, subsonicId: id } : null
+  }
+  const source = String(fav.source || '').trim()
+  const albumId = String(fav.albumId || fav.rawAlbumId || '').trim()
+  if (source && albumId && source !== 'local') {
+    const subsonicId = onlineAlbumIdOf(source, albumId)
+    return subsonicId
+      ? { source, albumId, key: `${source}:${albumId}`, subsonicId }
+      : null
+  }
+  const net = parseNetFavoriteId(id)
+  if (net && net.source !== 'local') {
+    const subsonicId = onlineAlbumIdOf(net.source, net.platformId)
+    return subsonicId
+      ? { source: net.source, albumId: net.platformId, key: net.key, subsonicId }
+      : null
+  }
+  return null
+}
+
+/**
+ * 网络歌手收藏：优先用名字生成 oar-（Subsonic 艺人按名浏览）
+ * Web 侧常用 net:source:artistId
+ */
+export function resolveFavoriteNetworkArtist(fav) {
+  if (!fav || typeof fav !== 'object') return null
+  const id = String(fav.id || '').trim()
+  const name = String(fav.name || '').trim()
+  if (isOnlineArtistId(id)) {
+    const parsedName = parseOnlineArtistId(id) || name
+    if (!parsedName) return null
+    return {
+      name: parsedName,
+      subsonicId: onlineArtistIdOf(parsedName),
+      source: String(fav.source || '').trim(),
+      artistId: String(fav.artistId || '').trim(),
+    }
+  }
+  const source = String(fav.source || '').trim()
+  const artistId = String(fav.artistId || '').trim()
+  const net = parseNetFavoriteId(id)
+  const isNetwork = (source && source !== 'local' && (artistId || name))
+    || (net && net.source !== 'local')
+  if (!isNetwork) return null
+  const displayName = name || (net ? net.platformId : '') || artistId
+  if (!displayName) return null
+  return {
+    name: displayName,
+    subsonicId: onlineArtistIdOf(displayName),
+    source: source || net?.source || '',
+    artistId: artistId || net?.platformId || '',
+  }
+}
+
+export function favoriteCoverUrl(fav) {
+  if (!fav || typeof fav !== 'object') return ''
+  return String(fav.cover || fav.img || fav.picUrl || fav.avatar || '').trim()
+}
+
+/** 网络艺人：oar- + base64url(name) */
+export function onlineArtistIdOf(name) {
+  const n = String(name || '').trim() || '未知艺术家'
+  return `oar-${Buffer.from(n, 'utf8').toString('base64url')}`
+}
+
+export function parseOnlineArtistId(id) {
+  const raw = String(id || '')
+  if (!raw.startsWith('oar-')) return ''
+  try {
+    return Buffer.from(raw.slice(4), 'base64url').toString('utf8')
+  } catch {
+    return ''
+  }
+}
+
+export function isOnlineArtistId(id) {
+  return String(id || '').startsWith('oar-')
+}
+
+/** 播客频道：pc- + feedId */
+export function podcastChannelIdOf(feedId) {
+  const id = String(feedId || '').trim()
+  if (!id) return ''
+  return id.startsWith('pc-') ? id : `pc-${id}`
+}
+
+export function parsePodcastChannelId(id) {
+  const raw = String(id || '')
+  if (!raw.startsWith('pc-')) return ''
+  return raw.slice(3)
+}
+
+export function isPodcastChannelId(id) {
+  return String(id || '').startsWith('pc-')
+}
+
+/** 播客单集：pe- + episodeId */
+export function podcastEpisodeIdOf(episodeId) {
+  const id = String(episodeId || '').trim()
+  if (!id) return ''
+  return id.startsWith('pe-') ? id : `pe-${id}`
+}
+
+export function parsePodcastEpisodeId(id) {
+  const raw = String(id || '')
+  if (!raw.startsWith('pe-')) return ''
+  return raw.slice(3)
+}
+
+export function isPodcastEpisodeId(id) {
+  return String(id || '').startsWith('pe-')
+}
+
 /** 稳定短哈希，用于无 UUID 场景 */
 export function shortHash(text) {
   return createHash('sha1').update(String(text || '')).digest('hex').slice(0, 16)

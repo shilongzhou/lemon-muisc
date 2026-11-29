@@ -11,6 +11,7 @@ import {
   attachCastSession,
   getCastSession,
   markCastPlayed,
+  playCastQueueIndex,
   stopCastSession,
   pauseCastSession,
   resumeCastSession,
@@ -52,6 +53,22 @@ dlnaRouter.post('/session', (req, res) => {
   })
   if (!updated?.active) return res.status(404).json({ error: '当前没有投屏会话' })
   res.json({ ok: true, ...updated })
+})
+
+/** 点选投屏队列中的某一首 */
+dlnaRouter.post('/play-index', async (req, res) => {
+  try {
+    const udn = String(req.body?.udn || '').trim()
+    const index = Number(req.body?.index)
+    const session = await playCastQueueIndex(req.user.id, { udn, index })
+    if (!session?.active) return res.status(404).json({ error: '当前没有投屏会话' })
+    res.json({ ok: true, ...session })
+  } catch (e) {
+    const status = Number(e.status) || 400
+    res.status(status >= 400 && status < 600 ? status : 400).json({
+      error: e.message || '切换曲目失败',
+    })
+  }
 })
 
 dlnaRouter.post('/play', async (req, res) => {

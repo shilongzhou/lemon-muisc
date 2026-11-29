@@ -4,17 +4,29 @@ import {
   queryAlbums,
   queryArtists,
   queryCachedTracks,
+  queryGenres,
 } from './libraryCache.js'
 import { getMusicPathsForUser } from './filePaths.js'
+import { getLibraryUserData, getRatingsMap } from './libraryUserData.js'
 import {
   albumIdOf,
   artistIdOf,
+  favoriteCoverUrl,
   folderIdOf,
+  isOnlineArtistId,
   parseAlbumId,
   parseArtistId,
   parseFolderId,
+  parseOnlineArtistId,
+  resolveFavoriteNetworkAlbum,
   trackIdOf,
 } from './subsonicIds.js'
+import {
+  findOnlineAlbumSnapshot,
+  rememberOnlineAlbumSnapshotFromFav,
+  toOnlineAlbum,
+} from './subsonicOnline.js'
+import { lookupArtistBioByName } from './artistBio.js'
 
 export function userMusicDirs(userId) {
   return getMusicPathsForUser(userId).filter(Boolean)
@@ -122,12 +134,148 @@ export function listAllArtists(userId) {
   return items
 }
 
+/** 给 Child / Album / Artist 挂上 userRating（有评分才写） */
+export function withUserRatings(userId, items = []) {
+  const ratings = getRatingsMap(userId)
+  if (!items?.length || !Object.keys(ratings).length) return items || []
+  return items.map((item) => {
+    if (!item?.id) return item
+    const rating = ratings[String(item.id)]
+    if (!(rating >= 1 && rating <= 5)) return item
+    return { ...item, userRating: rating }
+  })
+}
+
+export function listGenres(userId) {
+  const dirs = userMusicDirs(userId)
+  const chunk = queryGenres({ dirs, page: 1, limit: 200, sort: 'name' })
+  return (chunk.items || []).map((g) => ({
+    value: g.name,
+    songCount: g.trackCount || 0,
+    albumCount: 0,
+  }))
+}
+
+function starredAlbumsFromUser(userId) {
+  const data = getLibraryUserData(userId)
+  const out = []
+  const seen = new Set()
+  for (const fav of data.favoriteAlbums || []) {
+    const id = String(fav?.id || '').trim()
+    if (!id) continue
+    let album = null
+
+    // Web 收藏多为 net:source:albumId；Subsonic 必须输出 oa-，否则客户端当成本地专辑 → 无封面/无曲目
+    const online = resolveFavoriteNetworkAlbum(fav)
+    if (online) {
+      const snap = findOnlineAlbumSnapshot(userId, online.subsonicId) || findOnlineAlbumSnapshot(userId, online.key) || {}
+      const source = snap.source || online.source || ''
+      const albumId = snap.albumId || online.albumId || ''
+      const pickName = (...cands) => {
+        for (const c of cands) {
+          const s = String(c || '').trim()
+          if (s && !s.startsWith('oa-') && !s.startsWith('net:') && s !== id && s !== online.subsonicId) return s
+        }
+        return ''
+      }
+      const name = pickName(snap.name, fav.name, fav.title, fav.albumName) || albumId || '网络专辑'
+      const artist = pickName(snap.artist, fav.artist) || '未知艺术家'
+      const cover = favoriteCoverUrl(snap) || favoriteCoverUrl(fav)
+      album = toOnlineAlbum({
+        source,
+        albumId,
+        name,
+        artist,
+        songCount: snap.songCount || fav.trackCount || fav.songCount || 0,
+        year: snap.year || fav.year,
+        img: cover,
+        picUrl: cover,
+      })
+      if (!album) {
+        album = {
+          id: online.subsonicId,
+          name,
+          artist,
+          coverArt: online.subsonicId,
+          songCount: Number(fav.trackCount) || 0,
+        }
+      }
+      rememberOnlineAlbumSnapshotFromFav(userId, {
+        key: online.key,
+        source,
+        albumId,
+        name,
+        artist,
+        img: cover,
+        picUrl: cover,
+        songCount: album.songCount || 0,
+      })
+    } else {
+      const name = String(fav?.name || '').trim()
+      const artist = String(fav?.artist || '').trim() || '未知艺术家'
+      if (!name) continue
+      album = id.startsWith('al-')
+        ? (getAlbumDetail(userId, id) || toAlbum({ name, artist, trackCount: fav.trackCount || 0 }))
+        : (getAlbumDetail(userId, albumIdOf(artist, name)) || toAlbum({ name, artist, trackCount: fav.trackCount || 0 }))
+    }
+
+    if (!album?.id || seen.has(album.id)) continue
+    seen.add(album.id)
+    out.push({
+      ...album,
+      starred: fav.addedAt || fav.starredAt
+        ? new Date(fav.addedAt || fav.starredAt).toISOString()
+        : undefined,
+    })
+  }
+  return out
+}
+
+function frequentAlbumsFromPlays(userId, { size = 20, offset = 0 } = {}) {
+  const data = getLibraryUserData(userId)
+  const dirs = userMusicDirs(userId)
+  const albumScore = new Map()
+  for (const row of data.playStats || []) {
+    const track = getTrackById(row.trackId || row.id, dirs) || getTrackById(row.trackId || row.id, null)
+    const playCount = Number(row.playCount || row.count) || 0
+    if (!track || playCount <= 0) continue
+    const artist = track.albumArtist || track.artist || '未知艺术家'
+    const album = track.album || '未知专辑'
+    const id = albumIdOf(artist, album)
+    const prev = albumScore.get(id) || { artist, album, score: 0, latest: 0 }
+    prev.score += playCount
+    prev.latest = Math.max(prev.latest, Number(row.lastPlayedAt || row.updatedAt) || 0)
+    albumScore.set(id, prev)
+  }
+  const ranked = [...albumScore.values()]
+    .sort((a, b) => b.score - a.score || b.latest - a.latest)
+  const start = Math.max(0, Number(offset) || 0)
+  const count = Math.min(500, Math.max(1, Number(size) || 20))
+  return ranked.slice(start, start + count).map((a) => toAlbum({
+    name: a.album,
+    artist: a.artist,
+    trackCount: 0,
+    latestMtime: a.latest,
+  }))
+}
+
 export function listAlbums(userId, { type = 'newest', size = 20, offset = 0, fromYear, toYear, genre } = {}) {
+  const t = String(type || 'newest')
+  if (t === 'starred') {
+    const all = starredAlbumsFromUser(userId)
+    const start = Math.max(0, Number(offset) || 0)
+    const count = Math.min(500, Math.max(1, Number(size) || 20))
+    return withUserRatings(userId, all.slice(start, start + count))
+  }
+  if (t === 'frequent') {
+    return withUserRatings(userId, frequentAlbumsFromPlays(userId, { size, offset }))
+  }
+
   const dirs = userMusicDirs(userId)
   const sort =
-    type === 'alphabeticalByName' ? 'name'
-      : type === 'alphabeticalByArtist' ? 'artist'
-        : type === 'frequent' || type === 'highest' ? 'count'
+    t === 'alphabeticalByName' ? 'name'
+      : t === 'alphabeticalByArtist' ? 'artist'
+        : t === 'highest' ? 'count'
           : 'recent'
   // 多取再切片，兼容 offset
   const need = Math.min(500, Math.max(1, Number(size) || 20) + Math.max(0, Number(offset) || 0))
@@ -156,7 +304,15 @@ export function listAlbums(userId, { type = 'newest', size = 20, offset = 0, fro
       return true
     })
   }
-  if (type === 'random') {
+  if (t === 'highest') {
+    const ratings = getRatingsMap(userId)
+    filtered = [...filtered].sort((a, b) => {
+      const ra = ratings[albumIdOf(a.artist, a.name)] || 0
+      const rb = ratings[albumIdOf(b.artist, b.name)] || 0
+      return rb - ra || (b.trackCount || 0) - (a.trackCount || 0)
+    })
+  }
+  if (t === 'random') {
     for (let i = filtered.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1))
       ;[filtered[i], filtered[j]] = [filtered[j], filtered[i]]
@@ -164,7 +320,7 @@ export function listAlbums(userId, { type = 'newest', size = 20, offset = 0, fro
   }
   const start = Math.max(0, Number(offset) || 0)
   const count = Math.min(500, Math.max(1, Number(size) || 20))
-  return filtered.slice(start, start + count).map(toAlbum)
+  return withUserRatings(userId, filtered.slice(start, start + count).map(toAlbum))
 }
 
 export function getAlbumDetail(userId, albumId) {
@@ -415,7 +571,138 @@ export function randomSongs(userId, { size = 10, genre, fromYear, toYear } = {})
     const j = Math.floor(Math.random() * (i + 1))
     ;[items[i], items[j]] = [items[j], items[i]]
   }
-  return items.slice(0, Math.min(500, Math.max(1, Number(size) || 10))).map((t) => toChildSong(t))
+  return withUserRatings(
+    userId,
+    items.slice(0, Math.min(500, Math.max(1, Number(size) || 10))).map((t) => toChildSong(t)),
+  )
+}
+
+/** 同艺人 / 同流派其它曲（排除自身） */
+export function similarSongs(userId, songId, { count = 20 } = {}) {
+  const dirs = userMusicDirs(userId)
+  const track = getTrackById(songId, dirs) || getTrackById(songId, null)
+  if (!track) return []
+  const limit = Math.min(100, Math.max(1, Number(count) || 20))
+  const artist = track.artist || track.albumArtist || ''
+  const genre = String(track.genre || '').split(/[/;|,]/)[0]?.trim() || ''
+  const pool = []
+  if (artist) {
+    const chunk = queryCachedTracks({ dirs, page: 1, limit: 80, artist, sort: 'mtime' })
+    pool.push(...(chunk.items || []))
+  }
+  if (genre) {
+    const chunk = queryCachedTracks({ dirs, page: 1, limit: 80, genre, sort: 'mtime' })
+    pool.push(...(chunk.items || []))
+  }
+  const seen = new Set([trackIdOf(track)])
+  const out = []
+  for (const t of pool) {
+    const id = trackIdOf(t)
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push(toChildSong(t))
+    if (out.length >= limit) break
+  }
+  if (out.length < limit) {
+    const more = randomSongs(userId, { size: limit * 2 })
+    for (const s of more) {
+      if (out.length >= limit) break
+      if (!s?.id || seen.has(s.id)) continue
+      seen.add(s.id)
+      out.push(s)
+    }
+  }
+  return withUserRatings(userId, out.slice(0, limit))
+}
+
+export function topSongs(userId, artistName, { count = 50 } = {}) {
+  const name = String(artistName || '').trim()
+  if (!name) return []
+  const dirs = userMusicDirs(userId)
+  const limit = Math.min(200, Math.max(1, Number(count) || 50))
+  const chunk = queryCachedTracks({ dirs, page: 1, limit: Math.min(200, limit * 2), artist: name, sort: 'mtime' })
+  const data = getLibraryUserData(userId)
+  const playMap = Object.create(null)
+  for (const row of data.playStats || []) {
+    const id = String(row.trackId || row.id || '').trim()
+    if (id) playMap[id] = Number(row.playCount || row.count) || 0
+  }
+  const songs = (chunk.items || [])
+    .map((t) => ({ song: toChildSong(t), plays: playMap[trackIdOf(t)] || 0 }))
+    .sort((a, b) => b.plays - a.plays || String(a.song.title || '').localeCompare(String(b.song.title || ''), 'zh-CN'))
+    .slice(0, limit)
+    .map((x) => x.song)
+  return withUserRatings(userId, songs)
+}
+
+function resolveArtistInfoName(artistIdOrName) {
+  const raw = String(artistIdOrName || '').trim()
+  if (!raw) return ''
+  if (isOnlineArtistId(raw)) return parseOnlineArtistId(raw) || ''
+  if (raw.startsWith('ar-')) return parseArtistId(raw) || ''
+  return raw
+}
+
+export async function artistInfoFor(userId, artistIdOrName) {
+  const empty = {
+    biography: '',
+    musicBrainzId: '',
+    lastFmUrl: '',
+    smallImageUrl: '',
+    mediumImageUrl: '',
+    largeImageUrl: '',
+    similarArtist: [],
+  }
+  const name = resolveArtistInfoName(artistIdOrName)
+  if (!name) return empty
+
+  const dirs = userMusicDirs(userId)
+  const others = []
+  let page = 1
+  while (others.length < 40 && page < 5) {
+    const chunk = queryArtists({ dirs, page, limit: 50, sort: 'name' })
+    for (const a of chunk.items || []) {
+      if (!a?.name || a.name === name) continue
+      others.push(a)
+    }
+    if ((chunk.items || []).length < 50) break
+    page += 1
+  }
+  for (let i = others.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[others[i], others[j]] = [others[j], others[i]]
+  }
+
+  let biography = ''
+  let img = ''
+  try {
+    const bio = await lookupArtistBioByName(userId, name)
+    biography = String(bio?.desc || '').trim()
+    img = String(bio?.img || '').trim()
+  } catch (e) {
+    console.warn('[subsonic] artistInfo bio', e?.message || e)
+  }
+
+  return {
+    biography,
+    musicBrainzId: '',
+    lastFmUrl: '',
+    smallImageUrl: img || '',
+    mediumImageUrl: img || '',
+    largeImageUrl: img || '',
+    similarArtist: others.slice(0, 10).map((a) => toArtist(a)),
+  }
+}
+
+export function albumInfoFor() {
+  return {
+    notes: '',
+    musicBrainzId: '',
+    lastFmUrl: '',
+    smallImageUrl: '',
+    mediumImageUrl: '',
+    largeImageUrl: '',
+  }
 }
 
 export function coverPathForId(userId, id) {

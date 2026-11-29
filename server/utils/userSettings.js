@@ -46,6 +46,7 @@ export const USER_SETTING_KEYS = new Set([
   'library.favoriteArtists',
   'library.recentPlays',
   'library.playStats',
+  'library.ratings',
   'library.userDataRevision',
   'ui.theme',
   'ui.librarySongColumns',

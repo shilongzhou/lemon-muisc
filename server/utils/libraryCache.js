@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import { getDB } from '../db.js'
-import { getMusicPaths, getAllMusicScanRoots, isUnderConfiguredMusicDir, isPathUnderMusicDirs, getUserAccessibleRoots } from './filePaths.js'
+import { getMusicPaths, getAllMusicScanRoots, isUnderConfiguredMusicDir, isPathUnderMusicDirs, getUserAccessibleRoots, mapToContainerPath } from './filePaths.js'
 import { listAudioFiles, listAudioFilesAsync } from './audioScan.js'
 import { parseFilename, cleanFilenameNoise } from './filenameParse.js'
 import { readMetaLite, isLikelyTagMojibake } from '../meta.js'
@@ -478,7 +478,7 @@ function rowToSlimFile(row) {
   return attachTrackId(out, row)
 }
 
-function buildDirSqlFilter(dirs) {
+export function buildDirSqlFilter(dirs) {
   const musicDirs = (dirs || []).filter(Boolean)
   if (!musicDirs.length) return null
   const clauses = []
@@ -1030,6 +1030,132 @@ export function getTrackById(trackId, dirsOverride = null) {
     attachTrackId(file, row)
   }
   return file
+}
+
+function trackFromRowId(trackId, dirsOverride = null) {
+  const id = String(trackId || '').trim()
+  if (!id) return null
+  // 歌单显式引用的曲目：目录映射不一致时放宽一次，避免详情变空
+  return getTrackById(id, dirsOverride) || getTrackById(id, null)
+}
+
+function collectPathLookupCandidates(filePath) {
+  const raw = String(filePath || '').trim()
+  if (!raw) return []
+  const out = []
+  const seen = new Set()
+  const push = (p) => {
+    const s = String(p || '').trim()
+    if (!s || seen.has(s)) return
+    seen.add(s)
+    out.push(s)
+  }
+  const mapped = mapToContainerPath(raw) || raw
+  for (const base of [raw, mapped]) {
+    push(base)
+    push(base.replace(/\\/g, '/'))
+    push(base.replace(/\//g, '\\'))
+    try { push(path.resolve(base)) } catch { /* ignore */ }
+    try { push(path.resolve(base.replace(/\\/g, '/'))) } catch { /* ignore */ }
+  }
+  return out
+}
+
+/**
+ * 按文件路径查库内曲目（兼容斜杠、挂载映射差异）。
+ * 用于 Subsonic 歌单 trackKeys（local:路径）解析。
+ */
+export function lookupLibraryTrackByPath(filePath, dirsOverride = null) {
+  ensureLibraryCacheTable()
+  const db = getDB()
+  const raw = String(filePath || '').trim()
+  if (!db || !raw) return null
+
+  for (const candidate of collectPathLookupCandidates(raw)) {
+    const entry = getCacheEntry(candidate)
+    const id = entry?.trackId || entry?.id
+    if (id) {
+      const track = trackFromRowId(id, dirsOverride)
+      if (track) return track
+    }
+  }
+
+  const norms = [...new Set(
+    collectPathLookupCandidates(raw).map((p) => p.replace(/\\/g, '/').toLowerCase()),
+  )]
+  if (norms.length) {
+    try {
+      const placeholders = norms.map(() => '?').join(',')
+      const row = db.prepare(`
+        SELECT track_id FROM library_index
+        WHERE lower(replace(file_path, '\\', '/')) IN (${placeholders})
+        LIMIT 1
+      `).get(...norms)
+      if (row?.track_id) {
+        const track = trackFromRowId(row.track_id, dirsOverride)
+        if (track) return track
+      }
+    } catch { /* ignore */ }
+  }
+
+  const base = path.basename(raw.replace(/\\/g, '/'))
+  if (base && base.includes('.')) {
+    try {
+      const like = `%${base.replace(/[\\%_]/g, (ch) => `\\${ch}`)}`
+      const rows = db.prepare(`
+        SELECT track_id, file_path FROM library_index
+        WHERE file_path LIKE ? ESCAPE '\\'
+        LIMIT 30
+      `).all(like)
+      const want = raw.replace(/\\/g, '/').toLowerCase()
+      const wantBase = base.toLowerCase()
+      for (const row of rows || []) {
+        const fp = String(row.file_path || '').replace(/\\/g, '/').toLowerCase()
+        if (fp === want || fp.endsWith(`/${wantBase}`)) {
+          const track = trackFromRowId(row.track_id, dirsOverride)
+          if (track) return track
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  return null
+}
+
+/**
+ * 按歌名/歌手在本地库中找同曲（导入歌单在线 key 的兜底）。
+ */
+export function findLibraryTrackByIdentity({ title, artist } = {}, dirsOverride = null) {
+  const wantTitle = String(title || '').trim()
+  const wantArtist = String(artist || '').trim()
+  if (!wantTitle || !normalizeSongTitle(wantTitle)) return null
+
+  const dirs = (Array.isArray(dirsOverride) && dirsOverride.length)
+    ? dirsOverride
+    : getAllMusicScanRoots()
+  if (!dirs.length) return null
+
+  const result = queryCachedTracks({
+    dirs,
+    page: 1,
+    limit: 40,
+    maxLimit: 50,
+    q: wantTitle,
+    sort: 'title',
+  })
+  const probe = { name: wantTitle, singer: wantArtist }
+  for (const item of result.items || []) {
+    if (!isSameSongForLibraryMatch(probe, {
+      name: item.title || item.name || '',
+      singer: item.artist || item.singer || '',
+    })) continue
+    const id = item.trackId || item.id
+    if (id) {
+      const track = trackFromRowId(id, dirsOverride)
+      if (track) return track
+    }
+    return item
+  }
+  return null
 }
 
 /** trackId → 绝对路径 */

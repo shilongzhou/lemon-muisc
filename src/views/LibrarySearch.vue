@@ -102,6 +102,17 @@
               <button type="button" class="icon-action-btn" title="加入试听列表" @click.stop="addToQueueSong(song)">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
               </button>
+              <button
+                v-if="hasDlnaCastActivity"
+                type="button"
+                class="icon-action-btn"
+                :class="{ added: songInCast(song) }"
+                :title="songInCast(song) ? '已在投屏列表' : '添加到投屏播放'"
+                @click.stop="addToCastSong(song)"
+              >
+                <svg v-if="songInCast(song)" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polyline points="20 6 9 17 4 12" stroke="currentColor" stroke-width="2" fill="none"/></svg>
+                <CastIcon v-else :size="16" />
+              </button>
               <button type="button" class="icon-action-btn" title="加入歌单" @click.stop="openPickPlaylist(song)">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/></svg>
               </button>
@@ -240,6 +251,7 @@ import { SEARCH_HISTORY_KEYS } from '../composables/useSearchHistory.js'
 import CoverArt from '../components/CoverArt.vue'
 import PlaylistCover from '../components/PlaylistCover.vue'
 import MobileRowActions from '../components/MobileRowActions.vue'
+import CastIcon from '../components/CastIcon.vue'
 import ListPager from '../components/ListPager.vue'
 import TrackMetaLinks from '../components/TrackMetaLinks.vue'
 import PickPlaylistModal from '../components/PickPlaylistModal.vue'
@@ -247,7 +259,10 @@ import { useListPageSize } from '../composables/useListPageSize.js'
 import { formatTrackTags, formatAlbumTags } from '../utils/format.js'
 import { getTrackFilePath } from '../utils/trackPath.js'
 import { confirmDeleteLibraryTrack } from '../utils/deleteLibraryFile.js'
-import { playItem, addToQueue, isPlayingItem, isPaused } from '../stores/player.js'
+import {
+  playItem, addToQueue, isPlayingItem, isPaused,
+  hasDlnaCastActivity, isInCastQueue, requestAddToCastQueue,
+} from '../stores/player.js'
 import {
   libraryScanned,
   librarySongColumns,
@@ -559,6 +574,28 @@ async function addToQueueSong(song) {
     showToast('已加入试听列表', 'success')
   } catch (e) {
     showToast(e.message || '加入失败', 'error')
+  }
+}
+
+function songInCast(song) {
+  return isInCastQueue(trackPayload(song), 'local')
+}
+
+async function addToCastSong(song) {
+  try {
+    const res = await requestAddToCastQueue(trackPayload(song), 'local')
+    if (res?.reason === 'cancelled') return
+    if (res?.already) {
+      showToast('已在投屏列表', 'info')
+      return
+    }
+    if (!res?.ok) {
+      showToast(res?.reason === 'inactive' ? '当前没有投屏' : '加入投屏失败', 'error')
+      return
+    }
+    showToast(`已加入投屏: ${song.name}`, 'success')
+  } catch (e) {
+    showToast(e.message || '加入投屏失败', 'error')
   }
 }
 

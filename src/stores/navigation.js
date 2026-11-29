@@ -35,6 +35,7 @@ const ROUTE_PAGE_MAP = {
   LibraryMood: 'library',
   Podcasts: 'podcasts',
   PodcastFeed: 'podcasts',
+  Radio: 'radio',
   Download: 'download',
   FileManager: 'file-manager',
   TagEditTrack: 'tag',
@@ -48,6 +49,7 @@ const PATH_PAGE_MAP = {
   '/discover': 'discover',
   '/library': 'library',
   '/podcasts': 'podcasts',
+  '/radio': 'radio',
   '/download': 'download',
   '/file-manager': 'file-manager',
   '/tag': 'file-manager',
@@ -62,6 +64,7 @@ const prefetchers = {
   '/library': () => import('../views/Library.vue'),
   '/library/mood': () => import('../views/LibraryMood.vue'),
   '/podcasts': () => import('../views/Podcasts.vue'),
+  '/radio': () => import('../views/Radio.vue'),
   '/download': () => import('../views/Download.vue'),
   '/file-manager': () => import('../views/FileManager.vue'),
   '/tag': () => import('../views/FileManager.vue'),
@@ -79,6 +82,7 @@ function resolvePage(to) {
     if (path.startsWith('/discover')) return 'discover'
     if (path.startsWith('/library')) return 'library'
     if (path.startsWith('/podcasts')) return 'podcasts'
+    if (path.startsWith('/radio')) return 'radio'
     if (path.startsWith('/tag')) return 'tag'
     if (path.startsWith('/file-manager')) return 'file-manager'
     if (path.startsWith('/settings')) return 'settings'

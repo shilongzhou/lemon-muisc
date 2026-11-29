@@ -82,10 +82,13 @@ export function useTrackListView(getTracks, {
     onScroll,
     resetView,
     measureViewport,
-    showPagination: computed(() => !useVirtualMode.value && (
-      totalPages.value > 1
-      || trackCount.value > effectivePageSize.value
-      || trackCount.value > 10
-    )),
+    // 必须尊重 paginateWhen：搜索列表等场景关闭本地分页时，勿再露出「条/页」以免与远端翻页叠成两排
+    showPagination: computed(() => {
+      if (typeof paginateWhen === 'function' ? !paginateWhen() : !paginateWhen) return false
+      if (useVirtualMode.value) return false
+      return totalPages.value > 1
+        || trackCount.value > effectivePageSize.value
+        || trackCount.value > 10
+    }),
   }
 }

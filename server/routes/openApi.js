@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import express from 'express'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
@@ -6,6 +7,7 @@ import { createRequire } from 'module'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(__dirname, '../..')
+const require = createRequire(import.meta.url)
 
 function firstExisting(...paths) {
   return paths.find((p) => p && fs.existsSync(p)) || null
@@ -27,13 +29,23 @@ function openApiYamlPath() {
   )
 }
 
+function swaggerUiDistDir() {
+  try {
+    return path.dirname(require.resolve('swagger-ui-dist/package.json'))
+  } catch {
+    return firstExisting(
+      path.join(ROOT, 'node_modules', 'swagger-ui-dist'),
+      path.join(process.cwd(), 'node_modules', 'swagger-ui-dist'),
+    )
+  }
+}
+
 let cachedSpec = null
 let cachedMtime = 0
 let cachedPath = ''
 
 function readAppVersion() {
   try {
-    const require = createRequire(import.meta.url)
     const pkg = require('../../package.json')
     return pkg.version || '0.0.0'
   } catch {
@@ -112,28 +124,74 @@ openApiPublicRouter.get('/openapi.yaml', (_req, res) => {
   res.status(404).json({ error: 'openapi.yaml 不存在' })
 })
 
+const swaggerDir = swaggerUiDistDir()
+if (swaggerDir) {
+  // 本地托管，避免依赖 unpkg（国内 / 内网常见空白页）
+  openApiPublicRouter.use(
+    '/docs/assets',
+    express.static(swaggerDir, {
+      index: false,
+      fallthrough: false,
+      maxAge: '7d',
+    }),
+  )
+}
+
 openApiPublicRouter.get('/docs', (_req, res) => {
+  const hasAssets = Boolean(swaggerDir)
+  const cssHref = hasAssets ? '/api/docs/assets/swagger-ui.css' : 'https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui.css'
+  const jsHref = hasAssets ? '/api/docs/assets/swagger-ui-bundle.js' : 'https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui-bundle.js'
   res.type('html').send(`<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Lemon Music Open API</title>
-  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui.css" />
-  <style>body{margin:0}.topbar{display:none!important}</style>
+  <link rel="stylesheet" href="${cssHref}" />
+  <style>
+    body{margin:0;background:#fafafa;color:#333;font-family:system-ui,sans-serif}
+    .topbar{display:none!important}
+    #docs-fallback{display:none;max-width:720px;margin:48px auto;padding:0 20px;line-height:1.6}
+    #docs-fallback h1{font-size:20px;margin:0 0 12px}
+    #docs-fallback a{color:#0b5fff}
+    #docs-fallback code{background:#eee;padding:1px 6px;border-radius:4px}
+  </style>
 </head>
 <body>
   <div id="swagger-ui"></div>
-  <script src="https://unpkg.com/swagger-ui-dist@5.17.14/swagger-ui-bundle.js"></script>
+  <div id="docs-fallback">
+    <h1>无法加载交互文档界面</h1>
+    <p>Swagger UI 资源未加载成功。可直接查看机器可读规格：</p>
+    <ul>
+      <li><a href="/api/openapi.json">/api/openapi.json</a></li>
+      <li><a href="/api/openapi.yaml">/api/openapi.yaml</a></li>
+      <li>文字说明见仓库 <code>docs/open-api.md</code></li>
+    </ul>
+  </div>
+  <script src="${jsHref}"></script>
   <script>
-    const openapiUrl = location.pathname.replace(/\\/docs\\/?$/, '/openapi.json')
-    window.ui = SwaggerUIBundle({
-      url: openapiUrl,
-      dom_id: '#swagger-ui',
-      deepLinking: true,
-      presets: [SwaggerUIBundle.presets.apis],
-      layout: 'BaseLayout'
-    })
+    (function () {
+      var fallback = document.getElementById('docs-fallback')
+      function showFallback() {
+        if (fallback) fallback.style.display = 'block'
+      }
+      if (typeof SwaggerUIBundle !== 'function') {
+        showFallback()
+        return
+      }
+      var openapiUrl = location.pathname.replace(/\\/docs\\/?$/, '/openapi.json')
+      try {
+        window.ui = SwaggerUIBundle({
+          url: openapiUrl,
+          dom_id: '#swagger-ui',
+          deepLinking: true,
+          presets: [SwaggerUIBundle.presets.apis],
+          layout: 'BaseLayout'
+        })
+      } catch (e) {
+        showFallback()
+      }
+    })()
   </script>
 </body>
 </html>`)

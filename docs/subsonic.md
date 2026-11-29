@@ -1,6 +1,6 @@
 # Subsonic / OpenSubsonic 接入说明
 
-柠檬音乐提供 Subsonic 兼容接口，第三方播放器可浏览与播放**本机音乐库**（不含在线音源插件曲库）。
+柠檬音乐提供 Subsonic 兼容接口，第三方播放器可浏览与播放本机音乐库；有关键词搜索时可合并已启用音源的网络结果（歌曲 / 专辑 / 艺人）。
 
 ## 连接信息
 
@@ -83,16 +83,285 @@ curl -s "http://127.0.0.1:7983/rest/ping.view?u=USER&p=PASS&v=1.16.1&c=curl&f=js
 
 ## 已实现接口（MVP）
 
-- 系统：`ping`、`getLicense`、`getOpenSubsonicExtensions`、`tokenInfo`、`getUser`
-- 浏览：`getMusicFolders`、`getIndexes`、`getArtists`、`getArtist`、`getAlbum`、`getSong`、`getAlbumList` / `getAlbumList2`、`getMusicDirectory`
-- 检索：`search2` / `search3`（空 query / `*` 返回全库，供「全部歌曲」）、`getRandomSongs`
-- 媒体：`stream`、`download`、`getCoverArt`
+- 系统：`ping`、`getLicense`、`getOpenSubsonicExtensions`、`tokenInfo`、`getUser`、`getAvatar`（[文档](https://opensubsonic.github.io/docs/endpoints/getavatar/)：按 `username` 返回头像二进制；未设置头像/预设时回退平台 logo）
+- 浏览：`getMusicFolders`、`getIndexes`、`getArtists`、`getArtist`、`getAlbum`、`getSong`、`getAlbumList` / `getAlbumList2`（含 `recent` / `newest` / `frequent` / `starred` / `byGenre` / `byYear` / `random` / 字母序）、`getMusicDirectory`、`getGenres`
+- 检索：`search2` / `search3`（**一个搜索**：有关键词时本地 + 网络的歌曲 / 专辑 / 艺人合并；空 query / `*` 仅返回全库本地，供「全部歌曲」）、`getRandomSongs`、`getSimilarSongs` / `getSimilarSongs2`、`getTopSongs`
+- 媒体：`stream`、`download`、`getCoverArt`（APE/DSD 等难播格式会转 MP3；客户端传 `maxBitRate` / `format=mp3` 时也可转码）
 - 歌词：`getLyrics`、`getLyricsBySongId`（读文件内嵌标签 + 同名 `.lrc`；流媒体不会改原文件）
 - 歌单：`getPlaylists`、`getPlaylist`、`createPlaylist`、`updatePlaylist`、`deletePlaylist`
-- 收藏：`star`、`unstar`、`getStarred` / `getStarred2`
+- 收藏 / 评分：`star`、`unstar`、`getStarred` / `getStarred2`（歌曲 + 专辑 + 艺人）、`setRating`（1–5，列表可带 `userRating`）
+- 元信息：`getAlbumInfo` / `getAlbumInfo2`、`getArtistInfo` / `getArtistInfo2`（含本地相似艺人）
 - 播放记录：`scrobble`（写入最近播放 / 播放统计）
+- 扫库：`startScan`、`getScanStatus`（对接柠檬本地库扫描任务）
+- 播客（**OpenSubsonic 官方协议**）：见下方 [播客接口说明](#podcast-api)
+- 情绪地图（柠檬扩展 `moodMap`）：见下方 [情绪地图接口](#mood-map-api)
 
-占位：`getAlbumInfo`、`getArtistInfo`、`getGenres`、`getScanStatus`（返回空或未扫描）。
+未实现（非刚需）：Jukebox、外链分享等。  
+
+**说明：** 客户端独立「播客」能力请对接本节 OpenSubsonic 播客接口。部分 App 首页「有声书」专区仍只认道理鱼 / ABS，与播客协议无关；ABS 兼容层一般不推荐（见 [audiobookshelf.md](./audiobookshelf.md)）。
+
+## 播客接口说明（OpenSubsonic）
+
+<a id="podcast-api"></a>
+
+对齐官方文档：
+
+- [OpenSubsonic Endpoints](https://opensubsonic.github.io/docs/endpoints/)（播客相关）
+- [getPodcasts](https://opensubsonic.github.io/docs/endpoints/getpodcasts/)
+- [getPodcastEpisode](https://opensubsonic.github.io/docs/endpoints/getpodcastepisode/)（扩展名 `getPodcastEpisode`）
+- [getNewestPodcasts](https://opensubsonic.github.io/docs/endpoints/getnewestpodcasts/) 等
+
+数据来自柠檬 Web **播客**订阅；节目为**在线流**，不必本地下载。`getOpenSubsonicExtensions` 已声明扩展：`getPodcastEpisode`（另有 `formPost` / `transcodeOffset` / `songLyrics` / `moodMap`）。
+
+### 权限与探测
+
+| 项 | 约定 |
+| --- | --- |
+| OpenSubsonic | 响应含 `openSubsonic: true`；扩展列表含 `getPodcastEpisode` |
+| 用户权限 | [`getUser`](http://127.0.0.1:7983/rest/getUser.view) → `podcastRole: true` |
+| 是否有订阅 | [`getPodcasts`](http://127.0.0.1:7983/rest/getPodcasts.view) → `podcasts.channel`（可先 `includeEpisodes=false`） |
+| 协议路径 | 标准 `/rest/*` |
+
+### 接口一览
+
+| 能力 | 链接 | 主要参数 |
+| --- | --- | --- |
+| 扩展列表 | [`getOpenSubsonicExtensions`](http://127.0.0.1:7983/rest/getOpenSubsonicExtensions.view) | — |
+| 频道列表 / 单频道 | [`getPodcasts`](http://127.0.0.1:7983/rest/getPodcasts.view) | `includeEpisodes`（默认 true）；`id`（频道 id） |
+| 单集详情（OS 扩展） | [`getPodcastEpisode`](http://127.0.0.1:7983/rest/getPodcastEpisode.view) | `id`（单集 id）→ `podcastEpisode` |
+| 最新单集 | [`getNewestPodcasts`](http://127.0.0.1:7983/rest/getNewestPodcasts.view) | `count`（默认 20） |
+| 订阅 | [`createPodcastChannel`](http://127.0.0.1:7983/rest/createPodcastChannel.view) | `url`（RSS） |
+| 退订 | [`deletePodcastChannel`](http://127.0.0.1:7983/rest/deletePodcastChannel.view) | `id`（频道 id） |
+| 刷新 | [`refreshPodcasts`](http://127.0.0.1:7983/rest/refreshPodcasts.view) | 可选 `id` |
+| 下载 / 删单集 | [`downloadPodcastEpisode`](http://127.0.0.1:7983/rest/downloadPodcastEpisode.view) · [`deletePodcastEpisode`](http://127.0.0.1:7983/rest/deletePodcastEpisode.view) | `id`；在线流 **占位成功** |
+| 播放 | [`stream`](http://127.0.0.1:7983/rest/stream.view) | `id` = 单集 id（同 `streamId`） |
+| 封面 | [`getCoverArt`](http://127.0.0.1:7983/rest/getCoverArt.view) | `id` = 频道 / 单集 id |
+| 单集（Child） | [`getSong`](http://127.0.0.1:7983/rest/getSong.view) | `id` = 单集 id |
+| 续听 | [`getBookmarks`](http://127.0.0.1:7983/rest/getBookmarks.view) · [`createBookmark`](http://127.0.0.1:7983/rest/createBookmark.view) · [`deleteBookmark`](http://127.0.0.1:7983/rest/deleteBookmark.view) | `position` 为 **毫秒** |
+
+推荐顺序：`getOpenSubsonicExtensions` → `getPodcasts?includeEpisodes=false` → `getPodcasts?id=pc-…` 或 `getPodcastEpisode?id=pe-…` → `stream?id=pe-…` → `createBookmark`。
+
+### ID 规则
+
+| 对象 | id 前缀 | 示例 |
+| --- | --- | --- |
+| 频道（channel） | `pc-` | `pc-<feedId>` |
+| 单集（episode） | `pe-` | `pe-<episodeId>` |
+
+`streamId` 与单集 `id` 一致，可用于 `stream` / `getCoverArt` / `getPodcastEpisode` / 书签。
+
+### 频道字段（channel）
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 频道 id（`pc-…`） |
+| `url` | RSS 地址 |
+| `title` | 标题 |
+| `description` | 简介 |
+| `coverArt` | 封面 id（同 `id`） |
+| `originalImageUrl` | 原始封面 URL（若有） |
+| `status` | `completed` / `error` |
+| `errorMessage` | `status=error` 时原因 |
+| `episode` | 单集数组（`includeEpisodes=false` 时可省略） |
+
+### 单集字段（episode / podcastEpisode）
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 单集 id（`pe-…`） |
+| `streamId` | 播放 id（与 `id` 相同） |
+| `channelId` | 所属频道 |
+| `parent` / `albumId` | 同频道 id |
+| `title` / `album` / `artist` | 标题 / 节目名 / 作者 |
+| `coverArt` | 封面 id |
+| `description` | 单集简介 |
+| `duration` | 时长（秒） |
+| `publishDate` / `created` | ISO-8601 |
+| `type` / `mediaType` | `podcast` |
+| `contentType` / `suffix` | 如 `audio/mpeg` / `mp3` |
+| `status` | 可播即为 `completed`（进度走书签） |
+| `isDir` / `isVideo` | `false` |
+
+### 自测示例
+
+```bash
+# 扩展列表（应含 getPodcastEpisode）
+curl -s "http://127.0.0.1:7983/rest/getOpenSubsonicExtensions.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json"
+
+# 频道列表（不含单集）
+curl -s "http://127.0.0.1:7983/rest/getPodcasts.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json&includeEpisodes=false"
+
+# 某频道；将 PC_ID 换成 channel.id
+curl -s "http://127.0.0.1:7983/rest/getPodcasts.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json&id=PC_ID"
+
+# 单集详情（OpenSubsonic 扩展）
+curl -s "http://127.0.0.1:7983/rest/getPodcastEpisode.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json&id=PE_ID"
+
+# 播放
+curl -s -o /dev/null -w "%{http_code}\n" "http://127.0.0.1:7983/rest/stream.view?u=USER&p=PASS&v=1.16.1&c=curl&id=PE_ID"
+```
+
+## 情绪地图接口（柠檬扩展）
+
+<a id="mood-map-api"></a>
+
+OpenSubsonic 扩展名：`moodMap`（见 `getOpenSubsonicExtensions`）。数据与 Web「情绪地图」总览同源：已分析曲目的 valence / arousal 坐标归类。仅返回当前用户可访问音乐目录内、且 `mood_status=ok` 的曲目。
+
+### 探测
+
+| 项 | 约定 |
+| --- | --- |
+| 扩展列表 | [`getOpenSubsonicExtensions`](http://127.0.0.1:7983/rest/getOpenSubsonicExtensions.view) → 含 `moodMap` |
+| 协议路径 | 标准 `/rest/*`（`.view` 可选） |
+
+### 接口一览
+
+| 能力 | 链接 | 主要参数 |
+| --- | --- | --- |
+| 分类 + 标签（含歌曲数） | [`getMoodMap`](http://127.0.0.1:7983/rest/getMoodMap.view) | — |
+| 按分类/标签分页取曲 | [`getMoodSongs`](http://127.0.0.1:7983/rest/getMoodSongs.view) | `category` 或 `tag`；`offset`；`size` |
+| 播放 / 封面 | [`stream`](http://127.0.0.1:7983/rest/stream.view) · [`getCoverArt`](http://127.0.0.1:7983/rest/getCoverArt.view) | `id` = 曲目 id（同 `song.id`） |
+
+推荐顺序：`getOpenSubsonicExtensions` → `getMoodMap` → `getMoodSongs?category=…` / `tag=…` → `stream?id=…`。
+
+### 分类与标签 id
+
+| 类型 | id | 名称 | 说明 |
+| --- | --- | --- | --- |
+| 分类 | `happy` | 开心 | 互斥主分类 |
+| 分类 | `heal` | 治愈 | 互斥主分类 |
+| 分类 | `sad` | 伤感 | 互斥主分类 |
+| 分类 | `fire` | 热血 | 互斥主分类 |
+| 分类 | `night` | 深夜 | 互斥主分类 |
+| 分类 | `travel` | 旅行 | 互斥主分类 |
+| 标签 | 同上分类 id | 同名 | 可作 `tag=` 传入，口径与分类相同 |
+| 标签 | `commute` | 通勤 | 区域标签（可与主分类重叠计数） |
+| 标签 | `memory` | 回忆 | 区域标签（可与主分类重叠计数） |
+
+### getMoodMap
+
+无额外业务参数（仍需 Subsonic 鉴权：`u` / `p` 或 API Key 等）。
+
+**响应**（`f=json` 时位于 `subsonic-response.moodMap`）：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `analyzedCount` | number | 已分析曲目总数 |
+| `category` | array | 全部分类（含 `songCount=0`） |
+| `category[].id` | string | 分类 id |
+| `category[].name` | string | 显示名 |
+| `category[].songCount` | number | 该分类歌曲数 |
+| `tag` | array | 有曲目的标签（`songCount>0`）；含分类同名标签 + `commute` / `memory` |
+| `tag[].id` / `name` / `songCount` | — | 同分类字段 |
+
+**示例响应**：
+
+```json
+{
+  "subsonic-response": {
+    "status": "ok",
+    "version": "1.16.1",
+    "type": "Lemon Music",
+    "openSubsonic": true,
+    "moodMap": {
+      "analyzedCount": 1280,
+      "category": [
+        { "id": "happy", "name": "开心", "songCount": 210 },
+        { "id": "heal", "name": "治愈", "songCount": 320 },
+        { "id": "sad", "name": "伤感", "songCount": 180 },
+        { "id": "fire", "name": "热血", "songCount": 150 },
+        { "id": "night", "name": "深夜", "songCount": 240 },
+        { "id": "travel", "name": "旅行", "songCount": 180 }
+      ],
+      "tag": [
+        { "id": "heal", "name": "治愈", "songCount": 320 },
+        { "id": "night", "name": "深夜", "songCount": 240 },
+        { "id": "happy", "name": "开心", "songCount": 210 },
+        { "id": "commute", "name": "通勤", "songCount": 96 },
+        { "id": "memory", "name": "回忆", "songCount": 140 }
+      ]
+    }
+  }
+}
+```
+
+### getMoodSongs
+
+| 参数 | 必填 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `category` | 与 `tag` 二选一 | — | 分类 id（见上表） |
+| `tag` | 与 `category` 二选一 | — | 标签 id；若同时传，**以 `tag` 为准** |
+| `offset` | 否 | `0` | 分页偏移 |
+| `size` | 否 | `50` | 每页条数，最大 `500` |
+
+缺 `category`/`tag` → 错误码 `10`；未知 id → 错误码 `70`。列表按曲名（大小写不敏感）再按路径升序。
+
+**响应**（`subsonic-response.moodSongs`）：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `category` | string? | 本次使用的分类（若有） |
+| `tag` | string? | 本次使用的标签（若有） |
+| `offset` | number | 实际偏移 |
+| `size` | number | 实际页大小 |
+| `total` | number | 匹配总数（用于分页） |
+| `song` | array | 标准 Subsonic **Child** 歌曲列表（含 `userRating` 等时与曲库一致） |
+
+`song[]` 常用字段：`id`、`title`、`album`、`artist`、`albumId`、`artistId`、`coverArt`、`duration`、`path`、`suffix`、`contentType`、`isDir=false`、`type=music`。可用同一 `id` 调 `stream` / `getCoverArt` / `getSong`。
+
+**示例响应**：
+
+```json
+{
+  "subsonic-response": {
+    "status": "ok",
+    "version": "1.16.1",
+    "type": "Lemon Music",
+    "openSubsonic": true,
+    "moodSongs": {
+      "category": "happy",
+      "offset": 0,
+      "size": 20,
+      "total": 210,
+      "song": [
+        {
+          "id": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+          "parent": "al-…",
+          "isDir": false,
+          "title": "示例歌名",
+          "album": "示例专辑",
+          "artist": "示例艺人",
+          "coverArt": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+          "duration": 240,
+          "path": "/music/…",
+          "suffix": "flac",
+          "contentType": "audio/flac",
+          "albumId": "al-…",
+          "artistId": "ar-…",
+          "type": "music",
+          "mediaType": "song"
+        }
+      ]
+    }
+  }
+}
+```
+
+### 自测示例
+
+```bash
+# 应含 moodMap
+curl -s "http://127.0.0.1:7983/rest/getOpenSubsonicExtensions.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json"
+
+# 分类 + 标签 + 歌曲数
+curl -s "http://127.0.0.1:7983/rest/getMoodMap.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json"
+
+# 按分类分页
+curl -s "http://127.0.0.1:7983/rest/getMoodSongs.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json&category=happy&offset=0&size=20"
+
+# 按标签分页
+curl -s "http://127.0.0.1:7983/rest/getMoodSongs.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json&tag=commute&size=20"
+```
 
 ## 快速自测
 
@@ -107,6 +376,185 @@ curl -s "http://127.0.0.1:7983/rest/getAlbumList2.view?u=USER&p=PASS&v=1.16.1&c=
 
 ## 说明与限制
 
-- 仅映射本地 SQLite 音乐库索引与用户歌单/收藏。
-- APE / DSD 等需转码的格式：当前 `stream` 直出原文件，部分客户端可能无法播放。
+- 映射本地 SQLite 音乐库索引与用户歌单/收藏；歌单同时包含本地曲（`local:路径` / `trackId`）与网络曲（`source:id`，Subsonic id 为 `ol-…`，`stream` 走音源取链代理）。
+- `search2` / `search3` 有关键词时：本地优先，再用网络结果填满名额——歌曲 `ol-…`、专辑 `oa-…`、艺人 `oar-…`。点进网络专辑/艺人会拉在线详情；元数据会缓存以便 `stream` / 封面 / 歌词。
+- 网络曲需已启用对应平台（有激活音源时走插件；否则可用内置平台）；取链失败时该曲可能无法播放。
+- APE / DSD 等难播格式：`stream` 会尽量转 MP3；也可由客户端传 `maxBitRate` / `format=mp3` 触发转码（需服务器已装 ffmpeg）。
 - 与原生 `/api`、`/api/v1` 并存，互不影响。
+
+## 箭头自定义接口（歌词 / 封面 / 艺人头像 / 简介）
+
+<a id="media-apis"></a>
+
+箭头音乐可在「歌词来源 / 封面接口 / 艺术家头像接口 / 艺术家简介接口」中添加**自定义服务**。添加方式为深链（参数值须 **URL 编码**）；`url` 必填，`title`、`headers` 可省略；未提供 `title` 时默认用接口域名；`headers` 支持 JSON 或 `key: value`。
+
+| 类型 | 深链 `type` | 深链模板 |
+| --- | --- | --- |
+| 歌词 | `lyric` | `amcfy://app/api?type=lyric&url={url}&title={title}&headers={headers}` |
+| 封面 | `album-cover` | `amcfy://app/api?type=album-cover&url={url}&title={title}&headers={headers}` |
+| 艺人头像 | `artist-avatar` | `amcfy://app/api?type=artist-avatar&url={url}&title={title}&headers={headers}` |
+| 艺人简介 | `artist-info` | `amcfy://app/api?type=artist-info&url={url}&title={title}&headers={headers}` |
+
+下方 `HOST` = `http://<柠檬主机>:7983`（外网换成你的域名 / HTTPS）。鉴权优先用 **API Key**（设置 → 账号管理 → Subsonic 连接），填进 Headers：`Authorization: Bearer <apiKey>`；也可用 URL 查询参数 `u` / `p`（连接密码）。
+
+---
+
+### 1. 歌词接口（`type=lyric`）
+
+箭头表单约定：
+
+| 项 | 说明 |
+| --- | --- |
+| 方法 | `GET` |
+| 服务地址 | 可直接返回歌词的 URL；支持占位符（常见 `{title}` / `{artist}` / `{album}` / `{duration}`） |
+| Headers | 每行一个，`key: value` |
+| 歌词路径 | JSON 路径，用于从响应里取出歌词正文；纯文本响应可留空 |
+
+**对接柠檬（Subsonic `getLyrics`）：**
+
+- 服务地址：
+
+```text
+HOST/rest/getLyrics.view?artist={artist}&title={title}&f=json&c=amcfy&v=1.16.1
+```
+
+- Headers（API Key 时）：
+
+```text
+Authorization: Bearer <apiKey>
+```
+
+- 歌词路径：
+
+```text
+["subsonic-response"].lyrics.value
+```
+
+或（部分解析器）：
+
+```text
+subsonic-response.lyrics.value
+```
+
+- 深链示例（先把 `url` / `title` / `headers` 各自 URL 编码后再拼）：
+
+```text
+amcfy://app/api?type=lyric&url=<编码后的服务地址>&title=%E6%9F%A0%E6%AA%AC%E6%AD%8C%E8%AF%8D&headers=<编码后的Headers>
+```
+
+说明：柠檬会按歌手 + 歌名查本地内嵌 / `.lrc`，没有时再走在线取词。OpenSubsonic 曲目内歌词仍可用连接内的 [`getLyricsBySongId`](http://127.0.0.1:7983/rest/getLyricsBySongId.view)（平台歌词来源），与本自定义入口互补。
+
+---
+
+### 2. 封面接口（`type=album-cover`）
+
+箭头表单约定：
+
+| 项 | 说明 |
+| --- | --- |
+| 方法 | `GET` |
+| 服务地址 | 返回**图片二进制**或 **302 到图片**；占位符 `{title}` / `{artist}` / `{album}` |
+| Headers | 如 `Content-Type: image/*`、`Authorization: Bearer …` |
+
+**对接柠檬（Subsonic `getCoverArt`，按曲库 id）：**
+
+柠檬封面接口按 **id** 出图（曲目 / 专辑 `al-…` / 艺人 `ar-…` / 歌单 `pl-…` / 播客 `pc-…` `pe-…` 等），不是按歌名搜图：
+
+```text
+HOST/rest/getCoverArt.view?id={id}&size=500&c=amcfy&v=1.16.1
+```
+
+Headers：
+
+```text
+Authorization: Bearer <apiKey>
+```
+
+深链：
+
+```text
+amcfy://app/api?type=album-cover&url=<编码后的服务地址>&title=%E6%9F%A0%E6%AA%AC%E5%B0%81%E9%9D%A2&headers=<编码后的Headers>
+```
+
+若箭头自定义封面只能填 `{title}/{artist}/{album}`、不能传曲库 `id`，则无法直接套 `getCoverArt`；此时请优先用箭头「平台封面 / 内嵌封面」。按歌名搜封面的柠檬 HTTP 助手接口**尚未提供**。
+
+---
+
+### 3. 艺术家头像接口（`type=artist-avatar`）
+
+箭头表单约定：
+
+| 项 | 说明 |
+| --- | --- |
+| 方法 | `GET` |
+| 服务地址 | 使用 `{artist}` 代表艺术家名称；返回图片或跳转图片 |
+| Headers | 同上 |
+
+**对接柠檬：**
+
+艺人头像同样走 `getCoverArt`，`id` 为艺人 id（本地多为 `ar-…`）：
+
+```text
+HOST/rest/getCoverArt.view?id={id}&size=500&c=amcfy&v=1.16.1
+```
+
+按艺人名 `{artist}` 直接出图的助手接口**尚未提供**。当前库内艺人图多为曲目内嵌 / 专辑图顶替。
+
+深链模板：
+
+```text
+amcfy://app/api?type=artist-avatar&url={url}&title={title}&headers={headers}
+```
+
+---
+
+### 4. 艺术家简介接口（`type=artist-info`）
+
+箭头表单约定：
+
+| 项 | 说明 |
+| --- | --- |
+| 方法 | `GET` |
+| 服务地址 | 使用 `{artist}`；返回 JSON 或纯文本 |
+| Headers | 如 `Content-Type: application/json`、`Authorization: Bearer …` |
+| 简介 JSON 路径 | 如 `data[0].bio`；纯文本可留空 |
+
+**对接柠檬（Subsonic `getArtistInfo2`）：**
+
+```text
+HOST/rest/getArtistInfo2.view?id={id}&f=json&c=amcfy&v=1.16.1
+```
+
+或按名称：
+
+```text
+HOST/rest/getArtistInfo2.view?name={artist}&f=json&c=amcfy&v=1.16.1
+```
+
+简介 JSON 路径（按实际调用的接口选一）：
+
+```text
+# getArtistInfo2（推荐，箭头等常用）
+["subsonic-response"].artistInfo2.biography
+
+# getArtistInfo
+["subsonic-response"].artistInfo.biography
+```
+
+深链模板：
+
+```text
+amcfy://app/api?type=artist-info&url={url}&title={title}&headers={headers}
+```
+
+**现状：** `getArtistInfo` 返回 `artistInfo`，`getArtistInfo2` 返回 `artistInfo2`（含 `biography` / `*ImageUrl` / `similarArtist`）；按艺人名（`id=ar-…` / `oar-…` 或 `name=`）向已启用平台检索补全。自定义简介源仍可作备选。
+
+---
+
+### 填写检查清单
+
+1. 深链里的 `url` / `title` / `headers` **整段 URL 编码**后再写入 `amcfy://…`。  
+2. 柠檬建议用 API Key + `Authorization: Bearer …`，避免把密码写进 URL。  
+3. 歌词 / 简介响应为 JSON 时，务必填对「歌词路径 / 简介 JSON 路径」。  
+4. 封面 / 头像须返回图片流（或重定向到图片），不要返回 HTML。  
+5. 同一柠檬实例可同时：Subsonic 连库播放 + 上述自定义来源补歌词 / 图。

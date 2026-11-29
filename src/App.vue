@@ -65,6 +65,34 @@
             <span class="nav-item-text">情绪地图</span>
             <span class="nav-tooltip">情绪地图</span>
           </router-link>
+          <router-link
+            to="/podcasts"
+            class="nav-item"
+            :class="{ active: isPodcastNav, pending: navPending('/podcasts') }"
+            @click="onNavIntent('/podcasts')"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/>
+              <circle cx="12" cy="12" r="5.4" fill="none" stroke="currentColor" stroke-width="2"/>
+              <circle cx="12" cy="10" r="1.85" fill="currentColor"/>
+              <path fill="currentColor" d="M8.55 18.9c.55-2.35 1.85-3.55 3.45-3.55s2.9 1.2 3.45 3.55C14.35 20.25 13.3 21 12 21s-2.35-.75-3.45-2.1z"/>
+            </svg>
+            <span class="nav-item-text">播客</span>
+            <span class="nav-tooltip">播客</span>
+          </router-link>
+          <router-link
+            to="/radio"
+            class="nav-item"
+            :class="{ active: isRadioNav, pending: navPending('/radio') }"
+            @click="onNavIntent('/radio')"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5m8.5 0c2.3 2.3 2.3 6.1 0 8.5M19.1 4.9C23 8.8 23 15.1 19.1 19"/>
+              <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+            </svg>
+            <span class="nav-item-text">电台</span>
+            <span class="nav-tooltip">网络电台</span>
+          </router-link>
         </div>
         <p class="nav-label nav-label-gap">工具与设置</p>
         <span class="nav-divider nav-divider-gap" aria-hidden="true"></span>
@@ -123,7 +151,10 @@
       <div class="sidebar-footer">
         <div v-if="currentUser" class="user-bar">
           <router-link to="/settings?tab=account" class="user-info" :title="currentUser.username">
-            <span class="user-avatar" aria-hidden="true">{{ userInitial }}</span>
+            <span class="user-avatar" aria-hidden="true">
+              <img v-if="userAvatarUrl" class="user-avatar-img" :src="userAvatarUrl" alt="" />
+              <template v-else>{{ userInitial }}</template>
+            </span>
             <span class="user-meta">
               <span class="user-name">{{ currentUser.displayName || currentUser.username }}</span>
               <span class="user-role">{{ currentUser.role === 'admin' ? '管理员' : '用户' }}</span>
@@ -221,7 +252,7 @@
       </div>
     </div>
 
-    <main class="content" :class="{ 'content-fixed': isTagPage || isMoodPage || isSettingsPage, 'content-navigating': isRouteLoading }">
+    <main class="content" :class="{ 'content-fixed': isTagPage || isMoodPage || isSettingsPage || isRadioPage, 'content-navigating': isRouteLoading }">
       <div v-if="isRouteLoading" class="route-loading-bar" aria-hidden="true" />
       <div class="route-view-host">
         <router-view v-slot="{ Component }">
@@ -234,9 +265,10 @@
       </div>
     </main>
 
-    <PlayerBar />
+    <PlayerBar v-if="!isRadioPage" />
     <FullscreenPlayer />
     <TagEditModal />
+    <PickCastDeviceModal v-if="castDevicePickRequest" />
 
     <div v-if="showFaultModal" class="modal-overlay source-fault-overlay" @click.self="handleFaultDismiss">
       <div class="source-fault-modal">
@@ -532,11 +564,44 @@
             @click="closeMobileMore"
             @touchstart.passive="onTabPrefetch('/settings')"
           >
-            <span class="mobile-more-avatar" aria-hidden="true">{{ userInitial }}</span>
+            <span class="mobile-more-avatar" aria-hidden="true">
+              <img v-if="userAvatarUrl" class="user-avatar-img" :src="userAvatarUrl" alt="" />
+              <template v-else>{{ userInitial }}</template>
+            </span>
             <span class="mobile-more-account-meta">
               <span class="mobile-more-account-name">{{ currentUser.displayName || currentUser.username }}</span>
               <span class="mobile-more-account-role">{{ currentUser.role === 'admin' ? '管理员' : '用户' }}</span>
             </span>
+          </router-link>
+          <router-link
+            to="/podcasts"
+            class="mobile-more-item"
+            :class="{ active: isPodcastNav }"
+            role="menuitem"
+            @click="onNavIntent('/podcasts'); closeMobileMore()"
+            @touchstart.passive="onTabPrefetch('/podcasts')"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/>
+              <circle cx="12" cy="12" r="5.4" fill="none" stroke="currentColor" stroke-width="2"/>
+              <circle cx="12" cy="10" r="1.85" fill="currentColor"/>
+              <path fill="currentColor" d="M8.55 18.9c.55-2.35 1.85-3.55 3.45-3.55s2.9 1.2 3.45 3.55C14.35 20.25 13.3 21 12 21s-2.35-.75-3.45-2.1z"/>
+            </svg>
+            <span>播客</span>
+          </router-link>
+          <router-link
+            to="/radio"
+            class="mobile-more-item"
+            :class="{ active: isRadioNav }"
+            role="menuitem"
+            @click="onNavIntent('/radio'); closeMobileMore()"
+            @touchstart.passive="onTabPrefetch('/radio')"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5m8.5 0c2.3 2.3 2.3 6.1 0 8.5M19.1 4.9C23 8.8 23 15.1 19.1 19"/>
+              <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+            </svg>
+            <span>网络电台</span>
           </router-link>
           <router-link
             to="/file-manager"
@@ -618,7 +683,10 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { connectWS, connected as wsConnected, onWS, disconnectWS } from './ws.js'
-import { initPlayer, showFullscreenPlayer, playerNotice, clearPlayerNotice, setAutoMatchOnPlay, PLAYER_AUTO_MATCH_ON_PLAY_KEY } from './stores/player.js'
+import {
+  initPlayer, showFullscreenPlayer, playerNotice, clearPlayerNotice,
+  setAutoMatchOnPlay, PLAYER_AUTO_MATCH_ON_PLAY_KEY, castDevicePickRequest,
+} from './stores/player.js'
 import { checkForUpdate, hasUpdate } from './composables/useUpdateCheck.js'
 import { api } from './api.js'
 import {
@@ -655,6 +723,7 @@ import {
 import { platformLabel } from './utils/platforms.js'
 import PlayerBar from './components/PlayerBar.vue'
 import TagEditModal from './components/TagEditModal.vue'
+import PickCastDeviceModal from './components/PickCastDeviceModal.vue'
 import FullscreenPlayer from './components/FullscreenPlayer.vue'
 import PageSkeleton from './components/PageSkeleton.vue'
 import ConfirmModal from './components/ConfirmModal.vue'
@@ -689,6 +758,7 @@ const route = useRoute()
 const router = useRouter()
 const SIDEBAR_COLLAPSED_KEY = 'lemon-sidebar-collapsed'
 const sidebarCollapsed = ref(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1')
+const userAvatarUrl = computed(() => String(currentUser.value?.avatarUrl || '').trim())
 const userInitial = computed(() => {
   const name = currentUser.value?.displayName || currentUser.value?.username || ''
   return (name.trim().slice(0, 1) || '?').toUpperCase()
@@ -718,11 +788,16 @@ const isTagPage = computed(() => {
   return !tab || tab === 'tag'
 })
 const isMoodPage = computed(() => route.path === '/library/mood')
+const isRadioPage = computed(() => route.path === '/radio' || route.path.startsWith('/radio/'))
 const isSettingsPage = computed(() => route.path === '/settings')
 const isDiscoverNav = computed(() => route.path === '/discover' || route.path.startsWith('/discover/'))
 const isLibraryNav = computed(() => route.path === '/library' || (route.path.startsWith('/library/') && route.path !== '/library/mood'))
+const isPodcastNav = computed(() => route.path === '/podcasts' || route.path.startsWith('/podcasts/'))
+const isRadioNav = computed(() => route.path === '/radio' || route.path.startsWith('/radio/'))
 const isMobileMoreNav = computed(() => (
   isFileManagerNav.value
+  || isPodcastNav.value
+  || isRadioNav.value
   || route.path === '/settings'
   || route.path === '/about'
 ))
@@ -1765,6 +1840,13 @@ onUnmounted(() => {
   color: #fff;
   background: var(--lemon-gradient);
   flex-shrink: 0;
+  overflow: hidden;
+}
+.user-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 .theme-toggle {
   display: flex;
@@ -1878,10 +1960,20 @@ onUnmounted(() => {
   flex: 1;
   min-height: 0;
 }
-/* 情绪地图：桌面收紧边距，地图尽量铺满主区域 */
+/* 情绪地图：桌面收紧边距；网络电台自带底栏样式，不预留全局播放栏高度 */
 @media (min-width: 769px) {
   .content-fixed:has(.mood-page) {
-    padding: 16px 16px 88px;
+    padding: 12px 16px 88px;
+  }
+  .content-fixed:has(.radio-page) {
+    padding: 0;
+  }
+}
+@media (max-width: 768px) {
+  .content-fixed:has(.radio-page) {
+    /* 顶栏留给页面自管；底栏用电台坞 + 手机 Tab，不再预留全局播放栏 */
+    padding: calc(52px + env(safe-area-inset-top, 0px)) 0 0;
+    min-height: calc(100dvh - var(--mobile-nav-height, 56px));
   }
 }
 
@@ -2268,6 +2360,7 @@ onUnmounted(() => {
     color: var(--accent);
     font-size: 12px;
     font-weight: 650;
+    overflow: hidden;
   }
 
   .mobile-more-account-meta {

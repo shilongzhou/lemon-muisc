@@ -332,55 +332,77 @@
       </section>
     </div>
 
-    <section v-if="isAdminUser" class="about-admin">
-      <h2 class="section-title about-admin-heading">账号恢复</h2>
-      <p class="account-info-text account-intro">
-        忘记登录密码时，在命令行重置即可，<b>只改密码</b>，不会清空歌单、收藏或音乐文件。
-        记得密码时直接去「设置 → 账号管理」。文件管理器改不了这个密码。
+    <section class="about-card card protocol-card">
+      <h2 class="section-title">开放协议 · 可作为服务器</h2>
+      <p class="protocol-intro">
+        柠檬音乐不只是 Web 前端，本身也可作为服务端运行：第三方播放器可通过
+        <b>Subsonic / OpenSubsonic</b> 连接曲库与播客；社区客户端可通过
+        <b>柠檬开放 API</b> 对接完整能力。两者与本站 Web 并存，互不影响。
       </p>
+      <div class="protocol-grid">
+        <article class="protocol-item">
+          <div class="protocol-item-head">
+            <h3 class="protocol-name">Subsonic / OpenSubsonic</h3>
+            <code class="protocol-path">/rest</code>
+          </div>
+          <p class="protocol-desc">
+            兼容 Symfonium、Amperfy、Ultrasonic、Flacbox、箭头音乐等客户端。
+            支持曲库浏览 / 搜索 / 流媒体、歌单收藏、播客（OpenSubsonic）、情绪地图扩展；
+            鉴权可用登录密码、连接密码（Token）或 API Key，也可发放访客凭证。
+          </p>
+          <ul class="protocol-points">
+            <li>服务根地址填本站主机即可，多数 App 会自动请求 <code>/rest</code></li>
+            <li>连接信息在「设置 → 账号管理 → Subsonic 连接」复制</li>
+          </ul>
+          <div class="protocol-links">
+            <a class="btn-ghost btn-sm" :href="subsonicDocUrl" target="_blank" rel="noopener">协议文档</a>
+            <a class="btn-ghost btn-sm" :href="subsonicPodcastDocUrl" target="_blank" rel="noopener">播客接口</a>
+            <RouterLink class="btn-primary btn-sm" to="/settings">去配置</RouterLink>
+          </div>
+        </article>
 
-      <div class="account-actions">
-        <div class="account-action card">
-          <h3 class="action-title">飞牛 NAS</h3>
-          <ol class="action-steps">
-            <li>控制面板开启 SSH → 打开「终端」，用<b>飞牛系统账号</b>登录（也可用电脑 <code>ssh 飞牛用户名@NAS的IP</code>）。</li>
-            <li>需已安装应用中心 <b>Node.js v22</b>。飞牛终端里<b>不要用 npm</b>（会报 command not found）。</li>
-            <li>配置在 <code>@appdata</code>，不是 <code>@appconf</code>。不在 vol1 时把命令里的路径改成实际卷。</li>
-          </ol>
-          <div class="cmd-wrap">
-            <span class="cmd-label">1. 列出柠檬音乐账号</span>
-            <pre class="cmd-block">PATH=/var/apps/nodejs_v22/target/bin:$PATH CONFIG_PATH=/vol1/@appdata/lemon-music/config node /var/apps/lemon-music/target/scripts/reset-password.js --list</pre>
+        <article class="protocol-item">
+          <div class="protocol-item-head">
+            <h3 class="protocol-name">柠檬开放 API</h3>
+            <code class="protocol-path">/api/v1</code>
           </div>
-          <div class="cmd-wrap">
-            <span class="cmd-label">2. 重置密码（换成你的用户名和新密码）</span>
-            <pre class="cmd-block">PATH=/var/apps/nodejs_v22/target/bin:$PATH CONFIG_PATH=/vol1/@appdata/lemon-music/config node /var/apps/lemon-music/target/scripts/reset-password.js 用户名 新密码</pre>
+          <p class="protocol-desc">
+            柠檬自有协议，面向社区原生客户端与脚本（如 iOS / Android 客户端）。
+            提供登录、曲库、搜索、播放票、下载、播客、网络电台等完整能力；请在请求中带
+            <code>X-Lemon-Client</code> 便于统计区分各 App。
+          </p>
+          <ul class="protocol-points">
+            <li>推荐前缀 <code>/api/v1</code>（与 Web 使用的 <code>/api</code> 同源）</li>
+            <li>本机可直接打开交互式 Swagger 文档，无需额外部署</li>
+            <li>网络电台（自建流 / Radio Browser）见文档链接</li>
+          </ul>
+          <div class="protocol-links">
+            <a class="btn-primary btn-sm" :href="lemonApiDocsUrl" target="_blank" rel="noopener">交互文档</a>
+            <a class="btn-ghost btn-sm" :href="radioDocUrl" target="_blank" rel="noopener">网络电台</a>
+            <a class="btn-ghost btn-sm" :href="openApiDocUrl" target="_blank" rel="noopener">说明文档</a>
+            <a class="btn-ghost btn-sm" :href="openApiSpecUrl" target="_blank" rel="noopener">OpenAPI</a>
           </div>
-        </div>
-
-        <div class="account-action card">
-          <h3 class="action-title">本地测试端 / Docker</h3>
-          <p class="action-desc">仅在本地测试端或 Docker 容器内使用；飞牛请用上面的命令。</p>
-          <div class="cmd-wrap">
-            <span class="cmd-label">本地测试端</span>
-            <pre class="cmd-block">npm run auth:reset-password -- --list
-npm run auth:reset-password -- 用户名 新密码</pre>
-          </div>
-          <div class="cmd-wrap">
-            <span class="cmd-label">Docker Compose</span>
-            <pre class="cmd-block">docker compose exec lemon-music node scripts/reset-password.js --list
-docker compose exec lemon-music node scripts/reset-password.js 用户名 新密码</pre>
-          </div>
-        </div>
+        </article>
       </div>
+    </section>
 
-      <div class="account-tip">
-        <span class="account-tip-icon" aria-hidden="true">ℹ</span>
-        <ul class="account-tip-list">
-          <li>账号库：<code>lx-music.db</code>，飞牛默认 <code>/vol1/@appdata/lemon-music/config/</code>。</li>
-          <li>提示「没有任何用户」时执行：<code>find /vol1 /vol2 -name "lx-music.db"</code>，把找到的目录填进 <code>CONFIG_PATH</code>。</li>
-          <li>重置后刷新登录页；若仍自动登录，清除本站 Cookie 或改用无痕窗口。</li>
-        </ul>
+    <section
+      v-if="isAdminUser"
+      class="about-card card account-recover-card"
+      role="button"
+      tabindex="0"
+      @click="accountRecoverOpen = true"
+      @keydown.enter.prevent="accountRecoverOpen = true"
+      @keydown.space.prevent="accountRecoverOpen = true"
+    >
+      <div class="account-recover-head">
+        <h2 class="section-title">账号恢复</h2>
+        <span class="account-recover-cta">查看步骤</span>
       </div>
+      <p class="account-recover-desc">
+        忘记登录密码时，用命令行重置即可，<b>只改密码</b>，不会清空歌单、收藏或音乐文件。
+        记得密码时去「设置 → 账号管理」。
+      </p>
     </section>
 
     <p class="about-export-hint">
@@ -422,20 +444,117 @@ docker compose exec lemon-music node scripts/reset-password.js 用户名 新密�
     </div>
   </div>
 
+  <div
+    v-if="accountRecoverOpen"
+    class="notes-modal-mask"
+    @click.self="accountRecoverOpen = false"
+  >
+    <div
+      class="notes-modal account-recover-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="account-recover-title"
+    >
+      <div class="notes-modal-head">
+        <h3 id="account-recover-title">账号恢复</h3>
+        <button type="button" class="btn-ghost btn-xs" @click="accountRecoverOpen = false">关闭</button>
+      </div>
+      <div class="account-recover-modal-body">
+        <p class="account-info-text">
+          在命令行重置登录密码，<b>只改密码</b>，不会清空歌单、收藏或音乐文件。
+          文件管理器改不了这个密码；记得密码时直接去「设置 → 账号管理」。
+        </p>
+
+        <div class="account-actions">
+          <div class="account-action">
+            <h4 class="action-title">飞牛 NAS</h4>
+            <ol class="action-steps">
+              <li>控制面板开启 SSH → 打开「终端」，用<b>飞牛系统账号</b>登录（也可用电脑 <code>ssh 飞牛用户名@NAS的IP</code>）。</li>
+              <li>需已安装应用中心 <b>Node.js v22</b>。飞牛终端里<b>不要用 npm</b>（会报 command not found）。</li>
+              <li>配置在 <code>@appdata</code>，不是 <code>@appconf</code>。不在 vol1 时把命令里的路径改成实际卷。</li>
+            </ol>
+            <div class="cmd-wrap">
+              <div class="cmd-label-row">
+                <span class="cmd-label">1. 列出柠檬音乐账号</span>
+                <button type="button" class="btn-ghost btn-xs" @click.stop="copyCmd(CMD_NAS_LIST, 'nas-list')">
+                  {{ copiedCmdKey === 'nas-list' ? '已复制' : '复制' }}
+                </button>
+              </div>
+              <pre class="cmd-block">{{ CMD_NAS_LIST }}</pre>
+            </div>
+            <div class="cmd-wrap">
+              <div class="cmd-label-row">
+                <span class="cmd-label">2. 重置密码（换成你的用户名和新密码）</span>
+                <button type="button" class="btn-ghost btn-xs" @click.stop="copyCmd(CMD_NAS_RESET, 'nas-reset')">
+                  {{ copiedCmdKey === 'nas-reset' ? '已复制' : '复制' }}
+                </button>
+              </div>
+              <pre class="cmd-block">{{ CMD_NAS_RESET }}</pre>
+            </div>
+          </div>
+
+          <div class="account-action">
+            <h4 class="action-title">本地测试端 / Docker</h4>
+            <p class="action-desc">仅在本地测试端或 Docker 容器内使用；飞牛请用上面的命令。</p>
+            <div class="cmd-wrap">
+              <div class="cmd-label-row">
+                <span class="cmd-label">本地测试端</span>
+                <button type="button" class="btn-ghost btn-xs" @click.stop="copyCmd(CMD_LOCAL, 'local')">
+                  {{ copiedCmdKey === 'local' ? '已复制' : '复制' }}
+                </button>
+              </div>
+              <pre class="cmd-block">{{ CMD_LOCAL }}</pre>
+            </div>
+            <div class="cmd-wrap">
+              <div class="cmd-label-row">
+                <span class="cmd-label">Docker Compose</span>
+                <button type="button" class="btn-ghost btn-xs" @click.stop="copyCmd(CMD_DOCKER, 'docker')">
+                  {{ copiedCmdKey === 'docker' ? '已复制' : '复制' }}
+                </button>
+              </div>
+              <pre class="cmd-block">{{ CMD_DOCKER }}</pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="account-tip">
+          <span class="account-tip-icon" aria-hidden="true">ℹ</span>
+          <ul class="account-tip-list">
+            <li>账号库：<code>lx-music.db</code>，飞牛默认 <code>/vol1/@appdata/lemon-music/config/</code>。</li>
+            <li>提示「没有任何用户」时执行：<code>find /vol1 /vol2 -name "lx-music.db"</code>，把找到的目录填进 <code>CONFIG_PATH</code>。</li>
+            <li>重置后刷新登录页；若仍自动登录，清除本站 Cookie 或改用无痕窗口。</li>
+          </ul>
+        </div>
+      </div>
+      <div class="notes-modal-foot">
+        <button type="button" class="btn-primary btn-sm" @click="accountRecoverOpen = false">知道了</button>
+      </div>
+    </div>
+  </div>
+
   <div v-if="toast" class="toast" :class="toast.type">{{ toast.text }}</div>
 </template>
 
 <script setup>
 defineOptions({ name: 'About' })
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import { RouterLink } from 'vue-router'
 import { api } from '../api.js'
 import { checkForUpdate, hasUpdate } from '../composables/useUpdateCheck.js'
 import { APP_NAME, APP_DISPLAY_NAME, APP_DESCRIPTION, APP_FEATURES, REPO_URL } from '../constants/app.js'
 import { isAdmin as isAdminUser } from '../utils/auth.js'
+import { copyToClipboard } from '../utils/clipboard.js'
 import { getPwaInstallState, onPwaInstallState, promptPwaInstall } from '../utils/pwa.js'
 import { APP_ICON_URL } from '../utils/appIcon.js'
 import { onWS } from '../ws.js'
 import { formatRuntimeLogText, downloadTextFile, logRuntime } from '../utils/runtimeLog.js'
+
+const subsonicDocUrl = `${REPO_URL}/blob/main/docs/subsonic.md`
+const subsonicPodcastDocUrl = `${REPO_URL}/blob/main/docs/subsonic.md#podcast-api`
+const openApiDocUrl = `${REPO_URL}/blob/main/docs/open-api.md`
+const radioDocUrl = `${REPO_URL}/blob/main/docs/radio.md`
+const lemonApiDocsUrl = '/api/docs'
+const openApiSpecUrl = '/api/openapi.json'
 
 /** 群号 / 二维码：服务端每天从 GitHub README 拉取一次，缺省再回落 */
 const FALLBACK_QQ_GROUP_ID = '1104393408'
@@ -491,6 +610,25 @@ const fpkProgressPct = computed(() => {
 })
 
 const notesOpen = ref(false)
+const accountRecoverOpen = ref(false)
+const copiedCmdKey = ref('')
+let copiedCmdTimer = null
+
+const CMD_NAS_LIST = 'PATH=/var/apps/nodejs_v22/target/bin:$PATH CONFIG_PATH=/vol1/@appdata/lemon-music/config node /var/apps/lemon-music/target/scripts/reset-password.js --list'
+const CMD_NAS_RESET = 'PATH=/var/apps/nodejs_v22/target/bin:$PATH CONFIG_PATH=/vol1/@appdata/lemon-music/config node /var/apps/lemon-music/target/scripts/reset-password.js 用户名 新密码'
+const CMD_LOCAL = `npm run auth:reset-password -- --list
+npm run auth:reset-password -- 用户名 新密码`
+const CMD_DOCKER = `docker compose exec lemon-music node scripts/reset-password.js --list
+docker compose exec lemon-music node scripts/reset-password.js 用户名 新密码`
+
+async function copyCmd(text, key) {
+  const ok = await copyToClipboard(text)
+  if (!ok) return
+  copiedCmdKey.value = key
+  if (copiedCmdTimer) clearTimeout(copiedCmdTimer)
+  copiedCmdTimer = setTimeout(() => { copiedCmdKey.value = '' }, 2000)
+}
+
 const updateCardEl = ref(null)
 const autoUpdateError = ref('')
 const installJob = computed(() => (fpkJob.value?.action === 'install' ? fpkJob.value : null))
@@ -783,12 +921,11 @@ function scheduleInstallPoll(delay) {
 async function copyFpkDir() {
   const dir = fpkUpdateDir.value
   if (!dir) return
-  try {
-    await navigator.clipboard.writeText(dir)
-    fpkDirCopied.value = true
-    if (fpkDirCopyTimer) clearTimeout(fpkDirCopyTimer)
-    fpkDirCopyTimer = setTimeout(() => { fpkDirCopied.value = false }, 2000)
-  } catch {}
+  const ok = await copyToClipboard(dir)
+  if (!ok) return
+  fpkDirCopied.value = true
+  if (fpkDirCopyTimer) clearTimeout(fpkDirCopyTimer)
+  fpkDirCopyTimer = setTimeout(() => { fpkDirCopied.value = false }, 2000)
 }
 
 async function downloadFpkToNas(asset, useMirror = true) {
@@ -837,10 +974,8 @@ async function downloadFpkToNas(asset, useMirror = true) {
 async function copyText(text, onOk) {
   const val = String(text || '').trim()
   if (!val) return
-  try {
-    await navigator.clipboard.writeText(val)
-    onOk?.()
-  } catch {}
+  const ok = await copyToClipboard(val)
+  if (ok) onOk?.()
 }
 
 async function exportRuntimeLogs() {
@@ -900,12 +1035,11 @@ async function copyLogPath(kind) {
 }
 
 async function copyGroupId() {
-  try {
-    await navigator.clipboard.writeText(qqGroupId.value)
-    groupIdCopied.value = true
-    if (groupCopyTimer) clearTimeout(groupCopyTimer)
-    groupCopyTimer = setTimeout(() => { groupIdCopied.value = false }, 2000)
-  } catch {}
+  const ok = await copyToClipboard(qqGroupId.value)
+  if (!ok) return
+  groupIdCopied.value = true
+  if (groupCopyTimer) clearTimeout(groupCopyTimer)
+  groupCopyTimer = setTimeout(() => { groupIdCopied.value = false }, 2000)
 }
 
 async function installPwa() {
@@ -919,12 +1053,22 @@ async function installPwa() {
 }
 const healthLoading = ref(false)
 
+function onAboutKeydown(e) {
+  if (e.key !== 'Escape') return
+  if (accountRecoverOpen.value) {
+    accountRecoverOpen.value = false
+    return
+  }
+  if (notesOpen.value) notesOpen.value = false
+}
+
 onMounted(() => {
   loadInfo()
   if (isAdminUser.value) loadServerHealth()
   stopPwaWatch = onPwaInstallState((state) => {
     pwa.value = state
   })
+  window.addEventListener('keydown', onAboutKeydown)
   fpkWsUnsubs.push(onWS('about:fpk-progress', (job) => applyFpkJob(job, { toastOnTerminal: false })))
   fpkWsUnsubs.push(onWS('about:fpk-done', (job) => applyFpkJob(job)))
   fpkWsUnsubs.push(onWS('about:fpk-error', (job) => applyFpkJob(job)))
@@ -933,11 +1077,13 @@ onMounted(() => {
 onUnmounted(() => {
   if (typeof stopPwaWatch === 'function') stopPwaWatch()
   stopPwaWatch = null
+  window.removeEventListener('keydown', onAboutKeydown)
   if (groupCopyTimer) clearTimeout(groupCopyTimer)
   if (logDirCopyTimer) clearTimeout(logDirCopyTimer)
   if (appLogCopyTimer) clearTimeout(appLogCopyTimer)
   if (fpkDirCopyTimer) clearTimeout(fpkDirCopyTimer)
   if (toastTimer) clearTimeout(toastTimer)
+  if (copiedCmdTimer) clearTimeout(copiedCmdTimer)
   stopFpkPoll()
   while (fpkWsUnsubs.length) {
     try { fpkWsUnsubs.pop()?.() } catch {}
@@ -1611,10 +1757,6 @@ function formatDate(iso) {
   user-select: none;
 }
 .memory-details summary::-webkit-details-marker { display: none; }
-.account-intro {
-  margin: 0 0 4px;
-  padding: 0 2px;
-}
 .log-path-desc {
   margin: 0;
   font-size: 13px;
@@ -1843,46 +1985,163 @@ function formatDate(iso) {
   font-size: 13px;
 }
 
-/* ── 管理员区 ── */
-.about-admin {
+/* ── 开放协议卡片 ── */
+.protocol-card {
+  padding: 16px 18px;
+  gap: 12px;
+}
+.protocol-intro {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.protocol-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.protocol-item {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
+  padding: 14px 14px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-input, rgba(255, 255, 255, 0.03));
 }
-
-.about-admin-heading {
+.protocol-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.protocol-name {
   margin: 0;
-  padding: 0 2px;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
 }
-
-.about-admin-heading + .account-info,
-.about-admin-heading + .account-actions {
-  margin-top: 0;
-}
-
-.about-admin-heading:not(:first-child) {
-  margin-top: 8px;
-}
-
-.account-info {
-  padding: 16px 18px;
-  background: var(--bg-input);
-  border-color: var(--border-light);
-}
-
-.account-info-label {
-  display: block;
+.protocol-path {
   font-size: 12px;
   font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-muted, rgba(255, 180, 60, 0.12));
+  color: var(--accent);
+  border: 1px solid var(--brand-border, rgba(255, 180, 60, 0.28));
+}
+.protocol-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+.protocol-points {
+  margin: 0;
+  padding-left: 1.15em;
+  font-size: 12px;
+  line-height: 1.55;
   color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  margin-bottom: 8px;
+}
+.protocol-points li + li {
+  margin-top: 4px;
+}
+.protocol-points code,
+.protocol-desc code {
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.protocol-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 2px;
+}
+.protocol-links a {
+  text-decoration: none;
 }
 
+/* ── 账号恢复卡片 ── */
+.account-recover-card {
+  padding: 16px 18px;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+  user-select: none;
+}
+.account-recover-card:hover,
+.account-recover-card:focus-visible {
+  border-color: var(--brand-border, rgba(255, 180, 60, 0.45));
+  background: color-mix(in srgb, var(--accent, #f59e0b) 6%, var(--bg-card, transparent));
+  outline: none;
+}
+.account-recover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.account-recover-head .section-title {
+  margin: 0;
+}
+.account-recover-cta {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.account-recover-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.account-recover-modal {
+  width: min(720px, 100%);
+  max-height: min(86vh, 760px);
+}
+.account-recover-modal-body {
+  flex: 1;
+  overflow: auto;
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.account-recover-modal-body .account-info-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.account-recover-modal-body .account-actions {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+.account-recover-modal-body .account-action {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+.cmd-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .account-info-text {
   margin: 0 0 12px;
   font-size: 13px;
@@ -1972,46 +2231,6 @@ function formatDate(iso) {
   color: var(--text-muted);
 }
 
-.account-path {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
-  border-radius: var(--radius);
-  background: var(--bg-card);
-  border: 1px solid var(--border-light);
-}
-
-.account-path-label {
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.account-path-value {
-  font-size: 12px;
-  word-break: break-all;
-  color: var(--text);
-}
-
-.account-actions {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 14px;
-  align-items: stretch;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.account-action {
-  padding: 16px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-}
-
 .action-title {
   margin: 0 0 6px;
   font-size: 14px;
@@ -2026,8 +2245,7 @@ function formatDate(iso) {
   color: var(--text-secondary);
 }
 
-.action-steps,
-.action-notes {
+.action-steps {
   margin: 0 0 12px;
   padding-left: 1.2em;
   font-size: 13px;
@@ -2035,8 +2253,7 @@ function formatDate(iso) {
   color: var(--text-secondary);
 }
 
-.action-steps li + li,
-.action-notes li + li {
+.action-steps li + li {
   margin-top: 6px;
 }
 
@@ -2059,7 +2276,7 @@ function formatDate(iso) {
   color: var(--text-muted);
 }
 
-.about-admin code {
+.account-recover-modal-body code {
   font-size: 12px;
   background: var(--bg-input);
   padding: 1px 6px;
@@ -2169,6 +2386,12 @@ function formatDate(iso) {
   }
 }
 
+@media (max-width: 900px) {
+  .protocol-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 768px) {
   .about-row {
     grid-template-columns: 1fr;
@@ -2229,10 +2452,6 @@ function formatDate(iso) {
   }
 
   .about-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .account-actions {
     grid-template-columns: 1fr;
   }
 

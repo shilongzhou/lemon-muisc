@@ -1,9 +1,8 @@
 import needle from 'needle'
 
 const FETCH_TIMEOUT_MS = 60000
-/** 喜马拉雅等长专辑 RSS 常超过 8MB；苹果播客可订阅，这里放宽 */
+/** 喜马拉雅等长专辑 RSS 常超过 8MB；苹果播客可订阅，这里放宽。单集数量不截断，以完整入库为准 */
 const MAX_BYTES = 32 * 1024 * 1024
-const MAX_EPISODES = 400
 
 function stripCdata(s) {
   return String(s || '')
@@ -73,7 +72,7 @@ function parseItems(xml) {
     while ((m = entryRe.exec(xml))) blocks.push(m[0])
   }
   const out = []
-  for (const block of blocks.slice(0, MAX_EPISODES)) {
+  for (const block of blocks) {
     const audioUrl = enclosureUrl(block)
     if (!audioUrl) continue
     const title = innerTag(block, ['title']) || '未命名节目'

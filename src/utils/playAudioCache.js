@@ -133,8 +133,9 @@ async function evictToFit(index, needBytes) {
 
 /**
  * 后台把已成功试听的音频写入本地缓存（二次拉取，不挡开播）
+ * @param {{ delayMs?: number }} [opts] 网络曲请拉长 delay，避免与边播边拉抢带宽导致中途卡顿
  */
-export function scheduleStorePlayAudio(item, source, quality, url) {
+export function scheduleStorePlayAudio(item, source, quality, url, opts = {}) {
   if (!prefs.enabled || !canUseCacheApi()) return
   const key = buildPlayAudioCacheKey(item, source, quality)
   const rawUrl = String(url || '').trim()
@@ -201,8 +202,10 @@ export function scheduleStorePlayAudio(item, source, quality, url) {
     }
   }
 
-  // 错峰：等开播缓冲后再拉，减少和播放抢带宽
-  setTimeout(run, 2500)
+  // 错峰：本地稍等即可；网络代理流再拉一份会翻倍占带宽，默认延后到接近听完
+  const delayRaw = Number(opts?.delayMs)
+  const delayMs = Number.isFinite(delayRaw) && delayRaw >= 0 ? delayRaw : 2500
+  setTimeout(run, delayMs)
 }
 
 export async function getPlayAudioCacheStats() {

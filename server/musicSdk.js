@@ -971,6 +971,216 @@ export async function searchAlbums(keyword, source, page = 1, limit = 30) {
   return searchPluginMedia(source, keyword, page, limit, 'album')
 }
 
+function mapArtistItem({ id, name, img, albumCount, songCount, source, desc }) {
+  return {
+    id: String(id || ''),
+    name: cleanHtml(name),
+    img: img || '',
+    albumCount: Number(albumCount) || 0,
+    songCount: Number(songCount) || 0,
+    desc: cleanHtml(desc || ''),
+    source,
+  }
+}
+
+function buildArtistSearchResult(list, total, limit) {
+  const safeTotal = total || list.length
+  return {
+    list,
+    allPage: Math.max(1, Math.ceil(safeTotal / limit)),
+    total: safeTotal,
+  }
+}
+
+async function wyArtistSearch(keyword, page = 1, limit = 30) {
+  const offset = (page - 1) * limit
+  const buf = await req('get',
+    `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(keyword)}&type=100&offset=${offset}&limit=${limit}`,
+    null, WY_HEADERS)
+  const data = parseJSON(buf)
+  const artists = data?.result?.artists
+  if (!Array.isArray(artists) || !artists.length) return { list: [], allPage: 0, total: 0 }
+  const total = data.result.artistCount || artists.length
+  return buildArtistSearchResult(artists.map((item) => mapArtistItem({
+    id: item.id,
+    name: item.name,
+    img: item.picUrl || item.img1v1Url || '',
+    albumCount: item.albumSize,
+    songCount: item.musicSize || item.songSize,
+    desc: item.briefDesc || item.occupation || '',
+    source: 'wy',
+  })), total, limit)
+}
+
+async function txArtistSearch(keyword, page = 1, limit = 30) {
+  // musicu search_type=100 已空返回；改用 smartbox + H5 直达歌手 / 歌曲歌手聚合
+  const artists = new Map()
+  const addArtist = (item) => {
+    const mid = String(item.mid || item.singerMID || item.singer_mid || item.singermid || '')
+    const id = mid || String(item.id || item.singerID || item.singer_id || item.singerid || '')
+    if (!id || artists.has(id)) {
+      if (id && artists.has(id)) {
+        const prev = artists.get(id)
+        if (!prev.img && item.img) prev.img = item.img
+        if (!prev.albumCount && item.albumCount) prev.albumCount = item.albumCount
+        if (!prev.songCount && item.songCount) prev.songCount = item.songCount
+      }
+      return
+    }
+    artists.set(id, mapArtistItem({
+      id,
+      name: item.name || item.singerName || item.singer_name || item.singername || '',
+      img: item.img || item.pic || item.singerPic || item.singer_pic
+        || (mid ? `https://y.gtimg.cn/music/photo_new/T001R300x300M000${mid}.jpg` : ''),
+      albumCount: item.albumCount || item.albumNum || item.album_num || item.albumnum || 0,
+      songCount: item.songCount || item.songNum || item.song_num || item.songnum || 0,
+      source: 'tx',
+    }))
+  }
+
+  try {
+    const smartBuf = await req(
+      'get',
+      `https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?is_xml=0&format=json&key=${encodeURIComponent(keyword)}&platform=yqq.json`,
+      null,
+      { Referer: 'https://y.qq.com/', 'User-Agent': TX_H5_HEADERS['User-Agent'] },
+    )
+    const smart = parseJSON(smartBuf)
+    for (const item of smart?.data?.singer?.itemlist || []) {
+      addArtist({
+        mid: item.mid,
+        id: item.mid || item.id,
+        name: item.name || item.singer,
+        img: item.pic || '',
+      })
+    }
+  } catch {}
+
+  try {
+    const data = await txH5Search(keyword, 1, Math.max(limit, 20), 0)
+    const zhida = data?.data?.zhida
+    if (zhida && Number(zhida.type) === 2) {
+      addArtist({
+        mid: zhida.singermid || zhida.singer_mid,
+        id: zhida.singermid || zhida.singerid,
+        name: zhida.singername,
+        albumCount: zhida.albumnum,
+        songCount: zhida.songnum,
+      })
+    }
+    for (const song of data?.data?.song?.list || []) {
+      for (const s of song.singer || []) {
+        addArtist({
+          mid: s.mid || s.singer_mid,
+          id: s.mid || s.id,
+          name: s.name,
+        })
+      }
+    }
+  } catch {}
+
+  const all = [...artists.values()].filter((x) => x.id)
+  if (!all.length) return { list: [], allPage: 0, total: 0 }
+  const safePage = Math.max(1, Number(page) || 1)
+  const safeLimit = Math.max(1, Math.min(50, Number(limit) || 30))
+  const start = (safePage - 1) * safeLimit
+  return buildArtistSearchResult(all.slice(start, start + safeLimit), all.length, safeLimit)
+}
+
+async function kwArtistSearch(keyword, page = 1, limit = 30) {
+  const url = `https://search.kuwo.cn/r.s?client=kt&all=${encodeURIComponent(keyword)}&pn=${page - 1}&rn=${limit}&uid=0&ver=kwplayer_ar_9.2.2.1&vipver=1&show_copyright_off=1&newver=1&ft=artist&cluster=0&strategy=2012&encoding=utf8&rformat=json&vermerge=1&moession=`
+  const raw = await req('get', url)
+  const data = parseKuwoPlaylistBody(raw)
+  const list = data?.abslist || data?.artistlist || []
+  if (!list?.length) return { list: [], allPage: 0, total: 0 }
+  const total = parseInt(data.total || data.TOTAL, 10) || 0
+  return buildArtistSearchResult(list.map((item) => {
+    const id = item.ARTISTID || item.artistid || item.id || item.DC_TARGETID || ''
+    const pic = item.hts_img || item.img
+      || (item.PICPATH ? `https://img1.kuwo.cn/star/starheads/${String(item.PICPATH).replace(/^\/+/, '')}` : '')
+      || (item.pic ? `https://img1.kuwo.cn/star/starheads/120/${item.pic}` : '')
+    return mapArtistItem({
+      id,
+      name: item.ARTIST || item.name || item.artist || '',
+      img: pic,
+      albumCount: item.albumNum || item.ALBUMNUM || 0,
+      songCount: item.musicNum || item.SONGNUM || item.songnum || 0,
+      source: 'kw',
+    })
+  }).filter((x) => x.id), total, limit)
+}
+
+async function kgArtistSearch(keyword, page = 1, limit = 30) {
+  const url = `http://mobilecdn.kugou.com/api/v3/search/singer?format=json&keyword=${encodeURIComponent(keyword)}&page=${page}&pagesize=${limit}`
+  const data = await kgFetchMobileJson(url, 2)
+  // 该接口 data 直接是歌手数组，不是 { info/lists }
+  const raw = data?.data
+  const info = Array.isArray(raw) ? raw : (raw?.info || raw?.lists || [])
+  if (data?.status !== 1 || !Array.isArray(info) || !info.length) return { list: [], allPage: 0, total: 0 }
+  const total = (Array.isArray(raw) ? info.length : (raw?.total || info.length)) || info.length
+
+  const mapped = await Promise.all(info.map(async (item) => {
+    const id = item.singerid || item.singer_id || item.id
+    let img = String(item.imgurl || item.avatar || item.img || '').replace('{size}', '400')
+    let albumCount = item.albumcount || item.album_count || 0
+    let songCount = item.songcount || item.song_count || 0
+    if (id && (!img || !albumCount || !songCount)) {
+      try {
+        const detail = await kgFetchMobileJson(
+          `http://mobilecdn.kugou.com/api/v3/singer/info?singerid=${encodeURIComponent(id)}`,
+          0,
+        )
+        const d = detail?.data || {}
+        if (!img) img = String(d.imgurl || d.avatar || '').replace('{size}', '400')
+        albumCount = albumCount || d.albumcount || 0
+        songCount = songCount || d.songcount || 0
+      } catch {}
+    }
+    return mapArtistItem({
+      id,
+      name: item.singername || item.singer_name || item.author_name || item.name,
+      img,
+      albumCount,
+      songCount,
+      source: 'kg',
+    })
+  }))
+
+  return buildArtistSearchResult(mapped.filter((x) => x.id), total, limit)
+}
+
+async function mgArtistSearch(keyword, page = 1, limit = 30) {
+  const url = `https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/search_all.do?text=${encodeURIComponent(keyword)}&pageNo=${page}&pageSize=${limit}&searchSwitch=%7B%22singer%22%3A1%7D`
+  const buf = await req('get', url, null, MG_HEADERS)
+  const data = parseJSON(buf)
+  const result = data?.singerResultData?.result || data?.artistResultData?.result
+  if (!Array.isArray(result) || !result.length) return { list: [], allPage: 0, total: 0 }
+  const total = parseInt(data.singerResultData?.totalCount || data.artistResultData?.totalCount, 10) || result.length
+  return buildArtistSearchResult(result.map((item) => mapArtistItem({
+    id: item.id || item.singerId || item.artistId,
+    name: item.name || item.singer || item.title,
+    img: item.imgItems?.[0]?.img || item.img || item.picUrl || '',
+    albumCount: item.albumNum || item.albumCount || 0,
+    songCount: item.songNum || item.songCount || 0,
+    source: 'mg',
+  })).filter((x) => x.id), total, limit)
+}
+
+const artistSearchMap = {
+  wy: wyArtistSearch,
+  tx: txArtistSearch,
+  kw: kwArtistSearch,
+  kg: kgArtistSearch,
+  mg: mgArtistSearch,
+}
+
+export async function searchArtists(keyword, source, page = 1, limit = 30) {
+  const fn = artistSearchMap[source]
+  if (fn) return fn(keyword, page, limit)
+  const { searchPluginMedia } = await import('./sourceManager.js')
+  return searchPluginMedia(source, keyword, page, limit, 'artist')
+}
+
 function buildPlaylistSearchResult(list, total, limit) {
   const safeTotal = total || list.length
   return {
@@ -1431,6 +1641,316 @@ const albumMap = { wy: wyAlbum, tx: txAlbum, kw: kwAlbum, kg: kgAlbum, mg: mgAlb
 export async function fetchAlbum(source, id) {
   if (!AVAILABLE_SOURCES[source]) throw new Error(`不支持的平台: ${source}`)
   const fn = albumMap[source]
+  if (!fn) throw new Error(`不支持的平台: ${source}`)
+  return fn(String(id))
+}
+
+async function wyArtist(id) {
+  const buf = await req('get', `https://music.163.com/api/v1/artist/${encodeURIComponent(id)}`, null, WY_HEADERS)
+  const data = parseJSON(buf)
+  if (data?.code !== 200 || !data.artist) throw new Error('无法获取网易云歌手')
+  const artist = data.artist
+  let list = (data.hotSongs || []).map((item) => mapWyPlaylistTrack(item, item.privilege, {
+    artist: artist.name,
+    artists: artist.alias ? [{ name: artist.name }] : [],
+  }))
+  if (!list.length) throw new Error('无法获取网易云歌手歌曲')
+  list = await wyFillMissingTrackPics(list, WY_HEADERS)
+  return {
+    list,
+    total: artist.musicSize || list.length,
+    source: 'wy',
+    info: {
+      id: String(artist.id || id),
+      name: cleanHtml(artist.name),
+      img: artist.picUrl || artist.img1v1Url || '',
+      desc: cleanHtml(artist.briefDesc || ''),
+      albumCount: artist.albumSize || 0,
+      songCount: artist.musicSize || list.length,
+    },
+  }
+}
+
+async function txArtist(id) {
+  const singerMid = String(id || '')
+  const singerId = /^\d+$/.test(singerMid) ? Number(singerMid) : 0
+  const pageSize = 50
+  let begin = 0
+  let total = 0
+  let detail = null
+  const list = []
+  while (true) {
+    const payload = {
+      comm: { cv: 1602, ct: 20 },
+      detail: {
+        method: 'GetSingerDetail',
+        module: 'music.musichallSinger.SingerInfoServer',
+        param: singerId
+          ? { singer_id: [singerId] }
+          : { singer_mids: [singerMid] },
+      },
+      songs: {
+        method: 'GetSingerSongList',
+        module: 'musichall.song_list_server',
+        param: {
+          singerMid: singerMid || undefined,
+          singerId: singerId || undefined,
+          begin,
+          num: pageSize,
+          order: 1,
+        },
+      },
+    }
+    // QQ 新接口参数兼容
+    if (!payload.songs.param.singerMid && !payload.songs.param.singerId) {
+      payload.songs.param.singerMid = singerMid
+    }
+    const buf = await req('get', `https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data=${encodeURIComponent(JSON.stringify(payload))}`)
+    const data = parseJSON(buf)
+    if (!detail) detail = data?.detail?.data || {}
+    const songData = data?.songs?.data || {}
+    total = parseInt(songData.totalNum || songData.total, 10) || total
+    const batch = (songData.songList || songData.list || [])
+      .map((entry) => mapTxSongItem(entry.songInfo || entry.song || entry))
+      .filter((s) => s.name || s.id)
+    list.push(...batch)
+    if (!batch.length || list.length >= (total || batch.length) || batch.length < pageSize || list.length >= 200) break
+    begin += pageSize
+  }
+  if (!list.length) {
+    // 回退：按歌手名搜歌曲
+    const name = detail?.singer_list?.[0]?.basic_info?.name
+      || detail?.singerlist?.[0]?.basic_info?.name
+      || detail?.basic_info?.name
+      || ''
+    if (name) {
+      const searched = await txSearch(name, 1, 50)
+      list.push(...(searched.list || []))
+      total = searched.total || list.length
+    }
+  }
+  if (!list.length) throw new Error('无法获取 QQ 音乐歌手歌曲')
+  const basic = detail?.singer_list?.[0]?.basic_info
+    || detail?.singerlist?.[0]?.basic_info
+    || detail?.basic_info
+    || {}
+  const mid = basic.singer_mid || basic.mid || singerMid
+  return {
+    list: list.slice(0, 200),
+    total: total || list.length,
+    source: 'tx',
+    info: {
+      id: mid || String(id),
+      name: cleanHtml(basic.name || basic.singer_name || list[0]?.singer || ''),
+      img: basic.pic || (mid ? `https://y.gtimg.cn/music/photo_new/T001R500x500M000${mid}.jpg` : ''),
+      desc: cleanHtml(basic.desc || basic.introduction || ''),
+      albumCount: Number(basic.album_num || 0) || 0,
+      songCount: total || list.length,
+    },
+  }
+}
+
+async function kwArtistInfo(artistId) {
+  // 优先 wapi（标准 JSON）；失败再回落 search.kuwo 的 artistinfo
+  const tryParse = async (url, headers) => {
+    const raw = await req('get', url, null, headers)
+    const text = Buffer.isBuffer(raw) ? raw.toString() : String(raw || '')
+    try {
+      return JSON.parse(text)
+    } catch {
+      try { return parseKuwoPlaylistBody(raw) } catch { return null }
+    }
+  }
+  try {
+    const data = await tryParse(
+      `http://wapi.kuwo.cn/api/www/artist/artist?artistid=${encodeURIComponent(artistId)}&httpsStatus=1`,
+      { Referer: 'https://www.kuwo.cn/', 'User-Agent': 'Mozilla/5.0' },
+    )
+    const row = data?.data || data
+    if (row && (row.name || row.info || row.desc)) {
+      return {
+        name: row.name || '',
+        img: row.pic300 || row.pic120 || row.pic || '',
+        desc: row.info || row.desc || row.intro || '',
+        albumCount: parseInt(row.albumNum || row.albumnum, 10) || 0,
+        songCount: parseInt(row.musicNum || row.musicnum, 10) || 0,
+      }
+    }
+  } catch { /* fall through */ }
+  try {
+    const data = await tryParse(
+      `https://search.kuwo.cn/r.s?stype=artistinfo&artistid=${encodeURIComponent(artistId)}&encoding=utf8&rformat=json`,
+    )
+    if (!data || typeof data !== 'object') return null
+    return {
+      name: data.name || data.ARTIST || data.artist || '',
+      img: data.pic || data.pic300 || data.hts_img || data.img || '',
+      desc: data.desc || data.info || data.intro || '',
+      albumCount: parseInt(data.albumnum || data.albumNum || data.ALBUMNUM, 10) || 0,
+      songCount: parseInt(data.musicnum || data.musicNum || data.SONGNUM, 10) || 0,
+    }
+  } catch {
+    return null
+  }
+}
+
+async function kwArtist(id) {
+  const artistId = String(id || '')
+  const pageSize = 50
+  let pn = 0
+  let total = 0
+  const list = []
+  let artistName = ''
+  let artistPic = ''
+  let artistDesc = ''
+  let albumCount = 0
+  const infoPromise = kwArtistInfo(artistId)
+  while (pn < 4) {
+    const url = `https://search.kuwo.cn/r.s?stype=artist2music&artistid=${encodeURIComponent(artistId)}&pn=${pn}&rn=${pageSize}&encoding=utf8&rformat=json`
+    const raw = await req('get', url)
+    const data = parseKuwoPlaylistBody(raw)
+    if (!artistName) {
+      artistName = data?.artist || data?.ARTIST || data?.name || ''
+      artistPic = data?.pic || data?.hts_img || data?.img || ''
+    }
+    const batchRaw = data?.abslist || data?.musiclist || []
+    const batch = batchRaw.map((item) => ({
+      id: String(item.MUSICRID || item.musicrid || item.DC_TARGETID || item.id || '').replace(/^MUSIC_/, ''),
+      name: cleanHtml(item.SONGNAME || item.name || item.NAME),
+      singer: formatArtists(item.ARTIST || item.artist || artistName),
+      album: cleanHtml(item.ALBUM || item.album || ''),
+      interval: formatTime(item.DURATION || item.duration || 0),
+      source: 'kw',
+      songId: String(item.MUSICRID || item.musicrid || item.DC_TARGETID || item.id || '').replace(/^MUSIC_/, ''),
+      picUrl: item.web_albumpic_short
+        ? `https://img4.kuwo.cn/star/albumcover/500/${item.web_albumpic_short}`
+        : (item.hts_img || item.img || ''),
+      img: item.web_albumpic_short
+        ? `https://img4.kuwo.cn/star/albumcover/500/${item.web_albumpic_short}`
+        : (item.hts_img || item.img || ''),
+    })).filter((s) => s.id || s.name)
+    total = parseInt(data?.total || data?.TOTAL, 10) || total
+    list.push(...batch)
+    if (!batch.length || list.length >= (total || batch.length) || batch.length < pageSize) break
+    pn += 1
+  }
+  const meta = await infoPromise
+  if (meta) {
+    artistName = meta.name || artistName
+    artistPic = meta.img || artistPic
+    artistDesc = meta.desc || ''
+    albumCount = meta.albumCount || 0
+    if (meta.songCount) total = total || meta.songCount
+  }
+  if (!list.length) throw new Error('无法获取酷我歌手歌曲')
+  return {
+    list,
+    total: total || list.length,
+    source: 'kw',
+    info: {
+      id: artistId,
+      name: cleanHtml(artistName || list[0]?.singer || ''),
+      img: artistPic,
+      desc: cleanHtml(artistDesc),
+      albumCount,
+      songCount: total || list.length,
+    },
+  }
+}
+
+async function kgArtist(id) {
+  const singerId = String(id || '')
+  const pageSize = 50
+  let page = 1
+  let total = 0
+  const list = []
+  let info = null
+  const profilePromise = kgFetchMobileJson(
+    `http://mobilecdn.kugou.com/api/v3/singer/info?singerid=${encodeURIComponent(singerId)}`,
+    1,
+  ).catch(() => null)
+  while (page <= 4) {
+    const url = `http://mobilecdn.kugou.com/api/v3/singer/song?singerid=${encodeURIComponent(singerId)}&page=${page}&pagesize=${pageSize}`
+    const data = await kgFetchMobileJson(url, 2)
+    if (data?.status !== 1) break
+    if (!info) info = data.data || {}
+    const batchRaw = data?.data?.info || data?.data?.lists || []
+    const batch = batchRaw.map(mapKgSongItem).filter((s) => s.hash || s.name)
+    total = parseInt(data?.data?.total, 10) || total
+    list.push(...batch)
+    if (!batch.length || list.length >= (total || batch.length) || batch.length < pageSize) break
+    page += 1
+  }
+  if (!list.length) throw new Error('无法获取酷狗歌手歌曲')
+  const profile = (await profilePromise)?.data || {}
+  const name = profile.singername || info?.singername || info?.author_name || list[0]?.singer || ''
+  const img = String(profile.imgurl || info?.imgurl || info?.avatar || '').replace('{size}', '400')
+  return {
+    list,
+    total: total || list.length,
+    source: 'kg',
+    info: {
+      id: singerId,
+      name: cleanHtml(name),
+      img,
+      desc: cleanHtml(profile.intro || profile.profile || info?.intro || ''),
+      albumCount: Number(profile.albumcount || info?.albumcount || 0) || 0,
+      songCount: Number(profile.songcount || total || list.length) || 0,
+    },
+  }
+}
+
+async function mgArtist(id) {
+  const artistId = String(id || '')
+  // 咪咕歌手歌曲：用资源接口；失败则按歌手名回退搜索
+  let list = []
+  let info = { id: artistId, name: '', img: '', desc: '', albumCount: 0, songCount: 0 }
+  try {
+    const url = `https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/resourceinfo.do?resourceType=2002&resourceId=${encodeURIComponent(artistId)}`
+    const buf = await req('get', url, null, MG_HEADERS)
+    const data = parseJSON(buf)
+    const resource = data?.resource?.[0] || data?.data || {}
+    info = {
+      id: artistId,
+      name: cleanHtml(resource.songName || resource.name || resource.title || ''),
+      img: resource.imgItems?.[0]?.img || resource.img || '',
+      desc: cleanHtml(resource.intro || resource.summary || ''),
+      albumCount: Number(resource.albumCount || 0) || 0,
+      songCount: Number(resource.songCount || 0) || 0,
+    }
+    const songs = resource.songList || resource.songItems || resource.songs || []
+    list = songs.map((item) => ({
+      id: String(item.copyrightId || item.songId || item.contentId || item.id || ''),
+      name: cleanHtml(item.songName || item.name || ''),
+      singer: formatArtists(item.singer || (item.singerList || []).map((s) => s.name).join('/') || info.name),
+      album: cleanHtml(item.album || item.albumName || ''),
+      source: 'mg',
+      songId: String(item.copyrightId || item.songId || item.contentId || item.id || ''),
+      copyrightId: String(item.copyrightId || ''),
+      contentId: String(item.contentId || ''),
+      picUrl: item.imgItems?.[0]?.img || item.img || info.img || '',
+      img: item.imgItems?.[0]?.img || item.img || info.img || '',
+    })).filter((s) => s.id || s.name)
+  } catch {}
+  if (!list.length && info.name) {
+    const searched = await mgSearch(info.name, 1, 50)
+    list = searched.list || []
+    info.songCount = searched.total || list.length
+  }
+  if (!list.length) throw new Error('无法获取咪咕歌手歌曲')
+  return {
+    list,
+    total: info.songCount || list.length,
+    source: 'mg',
+    info,
+  }
+}
+
+const artistMap = { wy: wyArtist, tx: txArtist, kw: kwArtist, kg: kgArtist, mg: mgArtist }
+
+export async function fetchArtist(source, id) {
+  if (!AVAILABLE_SOURCES[source]) throw new Error(`不支持的平台: ${source}`)
+  const fn = artistMap[source]
   if (!fn) throw new Error(`不支持的平台: ${source}`)
   return fn(String(id))
 }

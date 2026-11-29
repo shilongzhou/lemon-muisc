@@ -530,9 +530,9 @@ function buildDailyLocal(pool, seed, size, { excludeKeys = new Set() } = {}) {
 }
 
 /** 激活音源已开放的平台（与发现页一致，已含用户平台开关） */
-async function listDailyOnlinePlatforms() {
+async function listDailyOnlinePlatforms({ force = false } = {}) {
   try {
-    await loadDiscoverSources(api, { force: false })
+    await loadDiscoverSources(api, { force })
   } catch {}
   let keys = Object.keys(discoverState.sources || {}).filter((k) => PLATFORM_ORDER.includes(k))
   if (!keys.length) {
@@ -548,6 +548,40 @@ async function listDailyOnlinePlatforms() {
     } catch {}
   }
   return PLATFORM_ORDER.filter((k) => keys.includes(k))
+}
+
+function platformsSignature(platforms = []) {
+  return [...new Set((platforms || []).map(String).filter(Boolean))].sort().join(',')
+}
+
+function sanitizeNetPicks(cached, platforms) {
+  if (!cached) return null
+  const set = new Set(platforms || [])
+  const keep = (p) => (p?.id && set.has(String(p.source || '')) ? p : null)
+  const hot = keep(cached.hot)
+  const car = keep(cached.car)
+  const night = keep(cached.night)
+  if (!hot && !car && !night && !(platforms || []).length) {
+    return {
+      source: '',
+      platforms: [],
+      platformsSig: '',
+      hot: null,
+      car: null,
+      night: null,
+      at: cached.at || Date.now(),
+    }
+  }
+  if (!hot && !car && !night) return null
+  return {
+    ...cached,
+    source: hot?.source || car?.source || night?.source || platforms[0] || '',
+    platforms: [...platforms],
+    platformsSig: platformsSignature(platforms),
+    hot,
+    car,
+    night,
+  }
 }
 
 function normalizeOnlineTrack(t, platform) {
@@ -919,28 +953,72 @@ function pickNetPlaylist(list, seed, pred, excludeId = '', { strict = false } = 
 
 async function fetchRecommendPage(source, sort) {
   const res = await api.playlist.recommend(source, sort, 1, 30)
-  return res?.data?.list || []
+  return (res?.data?.list || []).map((p) => ({
+    ...p,
+    source: p.source || source,
+  }))
+}
+
+/** 当前仍开启的平台集合（与发现页同源） */
+export async function listEnabledMixPlatforms({ force = false } = {}) {
+  return listDailyOnlinePlatforms({ force })
 }
 
 async function pickDailyNetworkPlaylists({ force = false, today, uid } = {}) {
-  const storeKey = `lemon-mix-net-v3:${uid}:${today}`
+  // v5：按「当前开启平台」签名缓存；开关平台后自动失效重选
+  const storeKey = `lemon-mix-net-v5:${uid}:${today}`
+  const platforms = await listDailyOnlinePlatforms({ force: true })
+  const sig = platformsSignature(platforms)
+
   if (!force) {
     const cached = readPersist(storeKey)
-    if (cached?.source && (cached.hot?.id || cached.car?.id || cached.night?.id)) return cached
-  }
-  try {
-    await loadDiscoverSources(api)
-    const source = discoverState.activeSource || Object.keys(discoverState.sources || {})[0] || ''
-    if (!source) return null
-    let list = []
-    try {
-      list = await fetchRecommendPage(source, 'hot')
-    } catch {}
-    if (!list.length) {
-      try { list = await fetchRecommendPage(source, 'new') } catch {}
+    if (cached && String(cached.platformsSig || '') === sig) {
+      if (!platforms.length) return sanitizeNetPicks(cached, platforms)
+      const kept = sanitizeNetPicks(cached, platforms)
+      if (kept?.hot?.id || kept?.car?.id || kept?.night?.id) return kept
     }
-    if (!list.length) return null
-    const hot = pickNetPlaylist(list, `${today}-net-hot`, t => NET_HOT_RE.test(t))
+  }
+
+  try {
+    if (!platforms.length) {
+      const empty = {
+        source: '',
+        platforms: [],
+        platformsSig: '',
+        hot: null,
+        car: null,
+        night: null,
+        at: Date.now(),
+      }
+      persist(storeKey, empty)
+      return null
+    }
+
+    const pages = await Promise.all(platforms.map(async (source) => {
+      let list = []
+      try {
+        list = await fetchRecommendPage(source, 'hot')
+      } catch {}
+      if (!list.length) {
+        try { list = await fetchRecommendPage(source, 'new') } catch {}
+      }
+      return list
+    }))
+    const list = pages.flat().filter((p) => p?.id)
+    if (!list.length) {
+      persist(storeKey, {
+        source: '',
+        platforms,
+        platformsSig: sig,
+        hot: null,
+        car: null,
+        night: null,
+        at: Date.now(),
+      })
+      return null
+    }
+
+    const hot = pickNetPlaylist(list, `${today}-net-hot`, (t) => NET_HOT_RE.test(t))
     // 深夜必须命中轻柔向歌单名，避免回退成热歌/劲爆单
     const night = pickNetPlaylist(
       list,
@@ -952,11 +1030,30 @@ async function pickDailyNetworkPlaylists({ force = false, today, uid } = {}) {
     const car = pickNetPlaylist(
       list,
       `${today}-net-car`,
-      t => NET_CAR_RE.test(t),
+      (t) => NET_CAR_RE.test(t),
       night?.id || hot?.id,
     )
-    if (!hot && !car && !night) return null
-    const picked = { source, hot, car, night, at: Date.now() }
+    if (!hot && !car && !night) {
+      persist(storeKey, {
+        source: '',
+        platforms,
+        platformsSig: sig,
+        hot: null,
+        car: null,
+        night: null,
+        at: Date.now(),
+      })
+      return null
+    }
+    const picked = {
+      source: hot?.source || car?.source || night?.source || platforms[0],
+      platforms,
+      platformsSig: sig,
+      hot,
+      car,
+      night,
+      at: Date.now(),
+    }
     persist(storeKey, picked)
     return picked
   } catch {
@@ -964,9 +1061,72 @@ async function pickDailyNetworkPlaylists({ force = false, today, uid } = {}) {
   }
 }
 
+/**
+ * 点击推荐歌单前：按当前开启平台刷新 network 挂载。
+ * - 平台全关 → 清掉 network，只留本地 tracks
+ * - 重新开启 → 重新挑选可用平台歌单（不沿用已关闭平台的旧链接）
+ */
+export async function syncRecoPlaylistsToEnabledPlatforms() {
+  const today = dateKey()
+  const uid = userKey()
+  const netPicks = await pickDailyNetworkPlaylists({ force: false, today, uid })
+  const platforms = netPicks?.platforms || (await listDailyOnlinePlatforms({ force: false }))
+  const enabled = new Set(platforms)
+
+  const localSubtitle = (card) => {
+    const n = (card.tracks || []).length
+    if (card.id === 'mix-night') {
+      if (card.locked) return '晚间 22:00 后解锁 · 轻音乐与舒缓曲'
+      return n ? `轻柔 · 一半喜欢一半新歌 · ${n} 首` : '曲库暂少轻柔曲'
+    }
+    if (card.id === 'mix-car') {
+      return n ? `${n} 首 · 一半喜欢一半新歌` : '60 首 · 一半喜欢一半新歌'
+    }
+    return n ? `一半喜欢一半新歌 · ${n} 首` : '本周更新 · 从华语曲目中挑选'
+  }
+
+  const patchNetwork = (card, net) => {
+    const ok = net?.id && enabled.has(String(net.source || ''))
+    return {
+      ...card,
+      network: ok ? net : null,
+      subtitle: ok
+        ? (card.id === 'mix-night'
+          ? `轻柔夜听 · ${net.name}${net.total ? ` · ${net.total} 首` : ''}`
+          : `今日 · ${net.name}${net.total ? ` · ${net.total} 首` : ''}`)
+        : localSubtitle(card),
+    }
+  }
+
+  if (!recoPlaylists.value?.length) {
+    await refreshLibraryMix({ force: false })
+    return recoPlaylists.value
+  }
+
+  recoPlaylists.value = recoPlaylists.value.map((card) => {
+    if (card.id === 'mix-hot') return patchNetwork(card, netPicks?.hot || null)
+    if (card.id === 'mix-night') return patchNetwork(card, netPicks?.night || null)
+    if (card.id === 'mix-car') return patchNetwork(card, netPicks?.car || null)
+    return {
+      ...card,
+      network: card.network?.id && enabled.has(String(card.network.source || ''))
+        ? card.network
+        : null,
+    }
+  })
+  return recoPlaylists.value
+}
+
 export async function loadNetworkPlaylistTracks(card) {
   const n = card?.network
   if (!n?.id || !n?.source) return []
+  // 该平台已关：不请求，交给调用方回退本地曲 / 其它平台
+  const enabled = await listDailyOnlinePlatforms()
+  if (!enabled.includes(String(n.source))) {
+    const err = new Error(`平台「${n.source}」已关闭`)
+    err.code = 'PLATFORM_CLOSED'
+    throw err
+  }
   const res = await api.playlist.fetch(n.id, n.source, { partial: true })
   const data = res?.data || {}
   let list = (data.list || []).map(t => cleanTrackItem({ ...t, source: t.source || n.source }))

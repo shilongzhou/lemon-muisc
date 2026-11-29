@@ -20,10 +20,29 @@
           <p class="artist-hero-label">歌手</p>
           <h1 class="artist-hero-title">{{ artist.name }}</h1>
           <p class="artist-hero-meta">{{ artistTrackTotal }} 首 · {{ artist.albumCount }} 张专辑</p>
+          <p
+            v-if="artist.desc"
+            class="artist-hero-desc"
+            :class="{ expanded: descExpanded }"
+          >{{ artist.desc }}</p>
+          <button
+            v-if="artist.desc && artist.desc.length > 90"
+            type="button"
+            class="btn-ghost btn-xs artist-desc-toggle"
+            @click="descExpanded = !descExpanded"
+          >{{ descExpanded ? '收起简介' : '展开简介' }}</button>
+          <p v-else-if="bioLoading" class="artist-hero-desc muted">正在获取歌手简介…</p>
           <div class="artist-hero-actions">
             <button class="btn-primary btn-sm" :disabled="!artist.tracks.length" @click="playAll">播放全部</button>
             <button class="btn-ghost btn-sm" :disabled="!artist.tracks.length" @click="shufflePlay">随机播放</button>
             <button class="btn-ghost btn-sm" :disabled="!artist.tracks.length" @click="queueAll">加入试听列表</button>
+            <button
+              v-if="hasDlnaCastActivity"
+              class="btn-ghost btn-sm"
+              type="button"
+              :disabled="!castBatchCount || castBusy"
+              @click="castBatch"
+            >{{ castBusy ? '加入中…' : (selectedCount ? `投送当前勾选 (${selectedCount})` : '全部加入投屏') }}</button>
             <button
               class="btn-ghost btn-sm"
               type="button"
@@ -40,6 +59,24 @@
         <h2 class="section-title">歌曲</h2>
         <div v-if="!artist.tracks.length" class="detail-empty">该歌手暂无歌曲</div>
         <template v-else>
+          <div class="track-toolbar">
+            <label class="track-select-all">
+              <input
+                type="checkbox"
+                :checked="pageAllSelected"
+                :indeterminate.prop="pageSomeSelected && !pageAllSelected"
+                @change="toggleSelectPage"
+              />
+              全选本页
+            </label>
+            <span v-if="selectedCount" class="batch-count">已选 {{ selectedCount }}</span>
+            <button
+              v-if="selectedCount"
+              type="button"
+              class="btn-ghost btn-sm"
+              @click="clearSelection"
+            >取消勾选</button>
+          </div>
           <div class="track-list">
             <div
               v-for="(song, i) in pagedTracks"
@@ -50,6 +87,13 @@
               @mouseleave="hoverKey = ''"
               @dblclick="playOne(song)"
             >
+              <label class="track-check" @click.stop>
+                <input
+                  type="checkbox"
+                  :checked="selectedMap.has(song.key)"
+                  @change="toggleSelect(song)"
+                />
+              </label>
               <span class="track-index">{{ listStart + i + 1 }}</span>
               <button
                 type="button"
@@ -91,6 +135,17 @@
               >
                 <button type="button" class="icon-action-btn" title="加入试听列表" @click.stop="queueOne(song)">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                </button>
+                <button
+                  v-if="hasDlnaCastActivity"
+                  type="button"
+                  class="icon-action-btn"
+                  :class="{ added: songInCast(song) }"
+                  :title="songInCast(song) ? '已在投屏列表' : '添加到投屏播放'"
+                  @click.stop="castOne(song)"
+                >
+                  <svg v-if="songInCast(song)" viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polyline points="20 6 9 17 4 12" stroke="currentColor" stroke-width="2" fill="none"/></svg>
+                  <CastIcon v-else :size="16" />
                 </button>
                 <button type="button" class="icon-action-btn" title="加入歌单" @click.stop="openPickPlaylist(song)">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15V6"/><path d="M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z"/><path d="M12 12H3"/><path d="M16 6H3"/><path d="M12 18H3"/></svg>
@@ -144,12 +199,16 @@ import { api } from '../api.js'
 import PickPlaylistModal from '../components/PickPlaylistModal.vue'
 import CoverArt from '../components/CoverArt.vue'
 import MobileRowActions from '../components/MobileRowActions.vue'
+import CastIcon from '../components/CastIcon.vue'
 import ListPager from '../components/ListPager.vue'
 import TrackMetaLinks from '../components/TrackMetaLinks.vue'
 import { useListPageSize, resolveLoadedTotal } from '../composables/useListPageSize.js'
 import { formatTrackTags } from '../utils/format.js'
 import { confirmDeleteLibraryTrack } from '../utils/deleteLibraryFile.js'
-import { playItem, addToQueue, isInQueue, isPlayingItem, isPaused } from '../stores/player.js'
+import {
+  playItem, addToQueue, isInQueue, isPlayingItem, isPaused,
+  hasDlnaCastActivity, isInCastQueue, requestAddToCastQueue, requestAddManyToCastQueue,
+} from '../stores/player.js'
 import {
   libraryScanned,
   artistFromId,
@@ -169,7 +228,10 @@ const route = useRoute()
 const artistId = ref('')
 const artist = ref(null)
 const loading = ref(false)
+const bioLoading = ref(false)
+const descExpanded = ref(false)
 const page = ref(1)
+let bioSeq = 0
 const { pageSize } = useListPageSize()
 const hoverKey = ref('')
 const actionsOpenKey = ref('')
@@ -183,6 +245,9 @@ const isNarrow = ref(false)
 const toast = ref(null)
 const pickPlaylistTrack = ref(null)
 const deleteBusy = ref(false)
+const castBusy = ref(false)
+/** @type {import('vue').Ref<Map<string, any>>} */
+const selectedMap = ref(new Map())
 let narrowMq = null
 
 const artistFavorited = computed(() => (artist.value ? isFavoriteArtist(artist.value) : false))
@@ -195,11 +260,63 @@ const pagedTracks = computed(() => {
   const start = (page.value - 1) * size
   return tracks.slice(start, start + size)
 })
+const selectedCount = computed(() => selectedMap.value.size)
+const castBatchCount = computed(() => selectedCount.value || artistTrackTotal.value || pagedTracks.value.length)
+const pageAllSelected = computed(() => (
+  pagedTracks.value.length > 0 && pagedTracks.value.every((s) => selectedMap.value.has(s.key))
+))
+const pageSomeSelected = computed(() => (
+  pagedTracks.value.some((s) => selectedMap.value.has(s.key))
+))
+
+function toggleSelect(song) {
+  if (!song?.key) return
+  const next = new Map(selectedMap.value)
+  if (next.has(song.key)) next.delete(song.key)
+  else next.set(song.key, song)
+  selectedMap.value = next
+}
+
+function toggleSelectPage() {
+  const next = new Map(selectedMap.value)
+  if (pageAllSelected.value) {
+    for (const s of pagedTracks.value) next.delete(s.key)
+  } else {
+    for (const s of pagedTracks.value) next.set(s.key, s)
+  }
+  selectedMap.value = next
+}
+
+function clearSelection() {
+  selectedMap.value = new Map()
+}
 
 function onToggleArtistFavorite() {
   if (!artist.value) return
   const added = toggleFavoriteArtist(artist.value)
   showToast(added ? '已收藏歌手' : '已取消收藏歌手', added ? 'success' : 'info')
+}
+
+async function loadArtistBio(name) {
+  const seq = ++bioSeq
+  bioLoading.value = true
+  try {
+    const res = await api.library.artistInfo(name)
+    if (seq !== bioSeq) return
+    const info = res?.data || res || {}
+    const desc = String(info.desc || '').trim()
+    const img = String(info.img || '').trim()
+    if (!artist.value || artist.value.name !== name) return
+    artist.value = {
+      ...artist.value,
+      desc: desc || artist.value.desc || '',
+      cover: artist.value.cover || img || '',
+    }
+  } catch {
+    // 简介失败不阻断曲目列表
+  } finally {
+    if (seq === bioSeq) bioLoading.value = false
+  }
 }
 
 async function loadArtist() {
@@ -209,6 +326,7 @@ async function loadArtist() {
     return
   }
   loading.value = true
+  descExpanded.value = false
   try {
     const [tracksRes, albumsRes, artistsRes] = await Promise.all([
       fetchLibraryTracksPage(api, {
@@ -230,6 +348,7 @@ async function loadArtist() {
       id: artistId.value,
       name,
       cover,
+      desc: '',
       trackCount: Math.max(
         resolveLoadedTotal(tracksRes.total, page.value, pageSize.value, tracksRes.items.length),
         Number(meta?.trackCount) || 0,
@@ -237,6 +356,7 @@ async function loadArtist() {
       albumCount: albumsRes.total,
       tracks: tracksRes.items,
     }
+    loadArtistBio(name)
   } catch {
     artist.value = null
   } finally {
@@ -247,6 +367,7 @@ async function loadArtist() {
 watch(() => route.query.id, (id) => {
   artistId.value = id ? String(id) : ''
   page.value = 1
+  selectedMap.value = new Map()
 })
 
 watch([artistId, page, pageSize], () => {
@@ -381,6 +502,28 @@ function queueOne(song) {
   showToast(`已加入列表: ${song.name}`, 'success')
 }
 
+function songInCast(song) {
+  return isInCastQueue(trackPayload(song), 'local')
+}
+
+async function castOne(song) {
+  try {
+    const res = await requestAddToCastQueue(trackPayload(song), 'local')
+    if (res?.reason === 'cancelled') return
+    if (res?.already) {
+      showToast('已在投屏列表', 'info')
+      return
+    }
+    if (!res?.ok) {
+      showToast(res?.reason === 'inactive' ? '当前没有投屏' : '加入投屏失败', 'error')
+      return
+    }
+    showToast(`已加入投屏: ${song.name}`, 'success')
+  } catch (e) {
+    showToast(e.message || '加入投屏失败', 'error')
+  }
+}
+
 function openPickPlaylist(song) {
   pickPlaylistTrack.value = trackPayload(song)
 }
@@ -427,6 +570,34 @@ async function queueAll() {
     }
   }
   showToast(added ? `已加入 ${added} 首` : '歌曲已在试听列表', added ? 'success' : 'info')
+}
+
+async function castBatch() {
+  if (castBusy.value) return
+  castBusy.value = true
+  try {
+    const list = selectedCount.value
+      ? [...selectedMap.value.values()]
+      : await loadAllArtistTracks()
+    if (!list.length) return
+    const res = await requestAddManyToCastQueue(list.map((s) => ({ item: trackPayload(s), source: 'local' })))
+    if (res?.reason === 'cancelled') return
+    if (!res?.ok && !res?.added) {
+      showToast(
+        res?.already ? '歌曲已在投屏列表' : (res?.reason === 'inactive' ? '当前没有投屏' : '加入投屏失败'),
+        res?.already ? 'info' : 'error',
+      )
+      return
+    }
+    showToast(
+      res.skipped ? `已加入投屏 ${res.added} 首（跳过 ${res.skipped} 首）` : `已加入投屏 ${res.added} 首`,
+      'success',
+    )
+  } catch (e) {
+    showToast(e.message || '加入投屏失败', 'error')
+  } finally {
+    castBusy.value = false
+  }
 }
 
 function artistInitial(name) {
@@ -505,6 +676,32 @@ function showToast(text, type = 'info') {
   font-weight: 700;
   line-height: 1.25;
 }
+.artist-hero-desc {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+}
+.artist-hero-desc.expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+.artist-hero-desc.muted {
+  color: var(--text-muted);
+  -webkit-line-clamp: 1;
+}
+.artist-desc-toggle {
+  align-self: flex-start;
+  margin: 0 0 10px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
 .artist-hero-meta {
   margin: 0 0 14px;
   font-size: 14px;
@@ -526,6 +723,33 @@ function showToast(text, type = 'info') {
   font-size: 14px;
   padding: 12px 0;
 }
+.track-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  padding: 0 4px;
+}
+.track-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+.track-select-all input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.batch-count {
+  font-size: 13px;
+  color: var(--text-muted);
+}
 .track-list {
   display: flex;
   flex-direction: column;
@@ -544,6 +768,18 @@ function showToast(text, type = 'info') {
 .track-row.active,
 .track-row.hovered { background: var(--bg-hover); }
 .track-row.active .track-name { color: var(--accent); }
+.track-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.track-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
 .track-index { width: 28px; color: var(--text-muted); font-size: 14px; flex-shrink: 0; }
 .song-cover-btn {
   position: relative;

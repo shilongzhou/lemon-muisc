@@ -34,6 +34,11 @@ import { initDB, getDB } from './db.js'
 import { migrateFilePaths } from './utils/filePaths.js'
 import { apiRouter } from './routes/index.js'
 import { subsonicRouter } from './routes/subsonic.js'
+import {
+  absApiRouter,
+  absRootRouter,
+  absStreamRouter,
+} from './routes/audiobookshelf.js'
 import { apiVersionHeader } from './routes/openApi.js'
 import { initDownloadQueue } from './routes/download.js'
 import { setupWebSocket } from './ws.js'
@@ -114,12 +119,17 @@ try {
 }
 // 音源元数据刷新 / 沙箱加载放到 listen 之后后台跑，避免拖慢「应用可打开」
 
+// Audiobookshelf 兼容（有声书入口 → 柠檬播客）：须在柠檬 /api 之前认领 ABS 路径
+app.use(express.urlencoded({ extended: true }))
+app.use(absRootRouter)
+app.use('/api', absApiRouter)
+app.use('/abs/stream', absStreamRouter)
+
 // 兼容 Web：/api；开放客户端优先：/api/v1（同一路由器）
 app.use('/api/v1', apiRouter)
 app.use('/api', apiRouter)
 
 // Subsonic / OpenSubsonic：第三方播放器连接（须在 SPA 回退之前）
-app.use(express.urlencoded({ extended: true }))
 app.use('/rest', subsonicRouter)
 
 const publicDir = path.join(__dirname, '..', 'dist', 'public')
@@ -137,7 +147,7 @@ if (fs.existsSync(publicIndex)) {
     next()
   })
   app.use(express.static(publicDir))
-  app.get(/^\/(?!api|ws|rest).*/, (_req, res) => {
+  app.get(/^\/(?!api|ws|rest|abs|login|logout|status|ping).*/, (_req, res) => {
     res.sendFile(publicIndex)
   })
 }

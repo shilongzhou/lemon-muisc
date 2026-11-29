@@ -3,10 +3,10 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/jia070310/lemon-muisc)](https://github.com/jia070310/lemon-muisc/releases)
 
-面向飞牛 NAS、Docker 与自托管的 **Web 音乐工具**：本地音乐库、标签整理、试听播放，并兼容落雪（LX Music）、澜音、MusicFree、BakaMusic 音源插件。浏览器内完成「找歌 → 试听 → 下载 → 整理」。
+面向飞牛 NAS、Docker 与自托管的 **Web 音乐工具**：本地音乐库、标签整理、试听播放、播客订阅，并兼容落雪（LX Music）、澜音、MusicFree、BakaMusic 音源插件。浏览器内完成「找歌 → 试听 → 下载 → 整理」；亦可作为 **Subsonic / OpenSubsonic** 服务端，供箭头音乐、Symfonium、Amperfy、Ultrasonic、Flacbox 等客户端连接曲库与播客。
 
 > **空壳软件，不内置任何在线音源与版权曲库。**  
-> 搜歌 / 试听 / 下载依赖你自行导入的兼容音源脚本；未导入时仍可使用本地曲库、标签、播放等本地能力。基于落雪音乐修改，与落雪桌面版无官方从属关系。
+> 搜歌 / 试听 / 下载依赖你自行导入的兼容音源脚本；未导入时仍可使用本地曲库、标签、播放、播客等本地能力。基于落雪音乐修改，与落雪桌面版无官方从属关系。
 
 当前版本见 [Releases](https://github.com/jia070310/lemon-muisc/releases) · 开源协议：**[MIT](LICENSE)**  
 飞牛应用中心显示名：**柠檬音乐**（浏览器标题可为「柠檬音乐下载」）  
@@ -18,7 +18,8 @@
 | **FnDepot 外部源** | 添加仓库地址即可安装/自动更新：`https://github.com/jia070310/lemon-muisc`（需 FnDepot ≥ 0.0.7） |
 | **Docker / 服务器** | 拉镜像即可，见 [docs/docker.md](docs/docker.md) |
 | **开放 API** | [docs/open-api.md](docs/open-api.md) · 本机 `http://<主机>:7983/api/docs` · [OpenAPI](docs/openapi.yaml) |
-| **Subsonic** | [docs/subsonic.md](docs/subsonic.md) · `http://<主机>:7983/rest` |
+| **Subsonic / OpenSubsonic** | [docs/subsonic.md](docs/subsonic.md) · `http://<主机>:7983/rest`（曲库 + 播客 + 情绪地图 + 箭头自定义媒体接口） |
+| **网络电台** | [docs/radio.md](docs/radio.md) · 自建 Icecast/Shoutcast 流 + Radio Browser 公共目录 |
 | **上架介绍文案** | [docs/store-app-intro.md](docs/store-app-intro.md) |
 
 ### 配套客户端（社区）
@@ -33,15 +34,26 @@
 | **iOS** | [liangddyy/lemon-music-ios](https://github.com/liangddyy/lemon-music-ios) | `lemon-music-ios` | 原生 iPhone 客户端：音乐库、搜索与发现、收藏/歌单、后台播放与歌词；支持 **CarPlay** |
 | **Android** | [zyhub/LMplayer](https://github.com/zyhub/LMplayer) | `lmplayer` | 高保真无损播放器：手机 / 平板大屏，并面向车机、TV 等 Android 设备；对接柠檬云端曲库与在线检索 |
 
-### Subsonic / OpenSubsonic
+### Subsonic / OpenSubsonic 协议
 
-柠檬可作为 **Subsonic 兼容服务端**，供 Symfonium、Amperfy、Ultrasonic、Flacbox 等第三方播放器连接本机音乐库（与柠檬 `/api/v1` 并存）：
+柠檬可作为 **Subsonic / OpenSubsonic 兼容服务端**（与开放 API `/api/v1` 并存），供第三方播放器连接本机曲库、网络曲与播客：
 
-- 接口根路径：`http://<主机>:7983/rest` · 说明见 [docs/subsonic.md](docs/subsonic.md)
-- 设置 → 账号管理 → **Subsonic 协议**：复制服务地址 / API Key，或设置 Token 鉴权用的连接密码
-- 鉴权三选一：密码（`u`+`p`）/ Token（`u`+`t`+`s`，须先设连接密码）/ API Key（OpenSubsonic）；详见 [docs/subsonic.md](docs/subsonic.md)
-- 覆盖：浏览 / 搜索 / 流媒体 / 封面 / 歌词 / 歌单 / 收藏 / scrobble（仅本地库）
-- 统计：走 `/rest` 即计入 Subsonic 用户数，无需 `X-Lemon-Client`、不做客户端名细分
+| 能力 | 说明 |
+|------|------|
+| **接入** | 根路径 `http://<主机>:7983/rest` · 设置 → 账号管理 → **Subsonic 协议** 复制地址 / API Key / 连接密码 |
+| **鉴权** | 密码（`u`+`p`）/ Token（`u`+`t`+`s`，须先设连接密码）/ API Key；另支持**访客凭证**（独立 Key / 连接密码，可随时停用） |
+| **曲库** | 浏览、搜索、流媒体、封面、歌词、歌单、收藏、评分、scrobble、扫库；歌单可含本地曲与网络曲（`ol-…` 等，stream 走音源取链） |
+| **搜索** | `search2` / `search3`：有关键词时本地优先，再用已启用音源的网络结果填满名额 |
+| **播客** | 对齐 **OpenSubsonic 官方播客协议**（`getPodcasts` / `getPodcastEpisode` / 续听等），数据来自 Web 播客订阅 |
+| **情绪地图** | 柠檬扩展 `moodMap`：`getMoodMap`（分类/标签+歌曲数）、`getMoodSongs`（按分类或标签分页取曲） |
+| **转码** | APE / DSD 等难播格式尽量转 MP3；客户端可传 `maxBitRate` / `format=mp3`（需主机 ffmpeg） |
+| **统计** | 走 `/rest` 即计入 Subsonic 用户数，无需 `X-Lemon-Client` |
+
+完整说明：[docs/subsonic.md](docs/subsonic.md) · [播客接口](docs/subsonic.md#podcast-api) · [情绪地图接口](docs/subsonic.md#mood-map-api) · [箭头自定义歌词/封面/艺人](docs/subsonic.md#media-apis)
+
+### 适配箭头音乐
+
+[箭头音乐（Amcfy）](https://github.com/amcfy-music/amcfy-music) 可按 Subsonic 连接柠檬听曲库与播客；播客请走 **OpenSubsonic 播客协议**（见上）。歌词 / 封面 / 艺人头像 / 简介还可在箭头里用 `amcfy://app/api` 深链挂自定义来源，柠檬侧填法见 [docs/subsonic.md#media-apis](docs/subsonic.md#media-apis)。
 
 QQ 互动群「飞牛柠檬🍋muisc」（2群号 **1104393408**）  
 ![2群](docs/screenshots/QQ2.PNG)
@@ -114,7 +126,20 @@ QQ 互动群「飞牛柠檬🍋muisc」（2群号 **1104393408**）
 - **情绪地图 / 心情试听**：本地曲情绪坐标；独立心情队列；心形喜欢 / 碎心跳过
 - 试听短片段时可跨音源 / 平台补源；睡眠定时；桌面 / 手机自适应
 - 本地 WAV 可直播；APE 等需主机 **ffmpeg** 转码后再播
-- 弱网 / 车机可选本地转码流畅播放；局域网访问时可对本地曲直出原文件
+- 弱网 / 车机可选本地转码流畅播放；局域网访问时可对本地曲直出原文件（减少误判弱网）
+
+### 播客
+
+- Web **播客**页：订阅 RSS、浏览频道与单集、独立播客试听队列（与歌曲 / 心情队列互不混用）
+- 播放进度服务端保存，Web 与 Subsonic 客户端可**跨端续听**
+- 第三方客户端通过 **OpenSubsonic 播客协议**读取同一套订阅（`getPodcasts` / `getPodcastEpisode` 等），说明见 [docs/subsonic.md#podcast-api](docs/subsonic.md#podcast-api)
+- 与 [箭头音乐](https://github.com/amcfy-music/amcfy-music) 已按官方播客协议对接；实验性 Audiobookshelf 兼容层一般不必再开
+
+### 网络电台
+
+- Web **电台**页：添加 Icecast / Shoutcast 等直播流（直链或 `.m3u` / `.pls`），并搜索 [Radio Browser](https://www.radio-browser.info/) 公共目录一键收藏
+- 独立电台队列与歌曲 / 播客 / 心情互不混用；底栏显示 **直播中**，不可拖进度
+- 说明见 [docs/radio.md](docs/radio.md)
 
 ### 下载
 
@@ -141,9 +166,15 @@ QQ 互动群「飞牛柠檬🍋muisc」（2群号 **1104393408**）
 - **整理**：按歌手 / 专辑迁移到目标目录；伪 FLAC 检测；整理后刷新音乐库
 - **音质升级**：按库内格式筛选并循序升到目标无损档（覆盖原文件，需音源）
 
-### Subsonic 协议
+### Subsonic / OpenSubsonic 协议
 
-第三方 Subsonic / OpenSubsonic 客户端可连接柠檬本地库（`/rest`）；账号页可查看地址、API Key 与连接密码。飞牛应用介绍与开放 API 文档均已说明该能力。
+- 第三方客户端连接 `/rest`：浏览 / 搜索 / 流媒体 / 封面 / 歌词 / 歌单 / 收藏 / 评分 / scrobble / 扫库
+- **播客**：OpenSubsonic 官方接口；订阅与进度与 Web 播客共用
+- **情绪地图**：扩展 `moodMap` — `getMoodMap` / `getMoodSongs`（见 [docs/subsonic.md#mood-map-api](docs/subsonic.md#mood-map-api)）
+- **网络曲**：搜索可合并音源结果；歌单可混排本地与 `ol-…` 网络曲
+- **鉴权**：登录密码 / 连接密码（Token）/ API Key；**访客凭证**可单独发放与停用
+- **箭头等**：曲库 + 播客直连；自定义歌词 / 封面 / 艺人接口见 [docs/subsonic.md#media-apis](docs/subsonic.md#media-apis)
+- 账号页可复制服务地址、API Key、连接密码；开放 API 与飞牛介绍文案亦已说明该能力
 
 ### 设置
 
@@ -153,7 +184,7 @@ QQ 互动群「飞牛柠檬🍋muisc」（2群号 **1104393408**）
 | **音源管理** | 导入脚本、启用开关、健康度、标签匹配并发、平台解析开关 |
 | **风格样式** | 主题、配色、封面样式、可视化、歌词颜色、音乐库列数 |
 | **试听下载** | 试听音质、跨平台补源、流畅播放 / 本地转码；下载与内嵌选项 |
-| **账号管理** | 资料、改密、备份导入导出；Subsonic 连接地址 / API Key / 连接密码；管理员管用户与路径权限 |
+| **账号管理** | 资料、改密、备份导入导出；Subsonic 地址 / API Key / 连接密码 / 访客凭证；管理员管用户与路径权限 |
 | **关于** | 版本检测、Release / FPK 更新说明、互动群 |
 
 ### 飞牛 NAS
@@ -345,7 +376,7 @@ https://github.com/jia070310/lemon-muisc
 
 - 版本发布与变更说明：[Releases](https://github.com/jia070310/lemon-muisc/releases) · [docs/RELEASE-NOTES.md](docs/RELEASE-NOTES.md)
 - 截图清单：[docs/screenshots/README-SCREENSHOTS.md](docs/screenshots/README-SCREENSHOTS.md)
-- Docker：[docs/docker.md](docs/docker.md) · 开放 API：[docs/open-api.md](docs/open-api.md) · Subsonic：[docs/subsonic.md](docs/subsonic.md)
+- Docker：[docs/docker.md](docs/docker.md) · 开放 API：[docs/open-api.md](docs/open-api.md) · Subsonic / 播客 / 箭头接口：[docs/subsonic.md](docs/subsonic.md) · 网络电台：[docs/radio.md](docs/radio.md)
 - 应用内 **关于** 页可检测 GitHub 最新 Release
 
 ---
@@ -354,7 +385,10 @@ https://github.com/jia070310/lemon-muisc
 
 - 音源脚本需自行准备，**本仓库不内置任何第三方平台音源**。
 - 项目定位为 NAS / 自托管上的个人音乐整理与播放工具；基于落雪音乐修改，无官方从属关系。
-- 社区贡献致谢：[@theroad](https://github.com/theroad)（[#18](https://github.com/jia070310/lemon-muisc/pull/18)）等。
+- 感谢 **[箭头音乐](https://github.com/amcfy-music/amcfy-music) 作者** 完成对柠檬的 **OpenSubsonic 播客适配**，让箭头端可直接听柠檬订阅的播客并续听进度。
+- 感谢老朋友 **狗哥**（QQ `390517840`）作为群管的热心肠，促成了柠檬与箭头之间的播客适配落地。
+- 感谢所有提交建议、反馈 Bug、以及提交 PR 的朋友——篇幅所限，这里就不一一列举了；你们的反馈与贡献让柠檬越来越好。
+- 社区客户端：iOS [@liangddyy/lemon-music-ios](https://github.com/liangddyy/lemon-music-ios)、Android [@zyhub/LMplayer](https://github.com/zyhub/LMplayer)；代码贡献致谢 [@theroad](https://github.com/theroad)（[#18](https://github.com/jia070310/lemon-muisc/pull/18)）等。
 - 仅供个人合法使用。请确保你对所管理的音乐拥有相应权利，并遵守当地法律与各平台条款。
 
 ## License

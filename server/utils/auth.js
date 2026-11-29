@@ -1,5 +1,6 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'crypto'
 import { getDB } from '../db.js'
+import { publicAvatarFields, removeAvatarFilesForUser } from './userAvatar.js'
 
 export const DEFAULT_ADMIN_USERNAME = 'admin123'
 export const DEFAULT_ADMIN_PASSWORD = 'admin123'
@@ -62,6 +63,7 @@ export function toPublicUser(user) {
     fnosUid: user.fnos_uid ?? null,
     createdAt: user.created_at,
     mustChangePassword: Boolean(Number(user.must_change_password)),
+    ...publicAvatarFields(user),
   }
 }
 
@@ -173,7 +175,9 @@ export function getSession(token) {
   if (!token) return null
   const row = db.prepare(`
     SELECT s.id, s.user_id, s.expires_at, s.created_at, s.remember,
-           u.username, u.display_name, u.role, u.email, u.email_verified, u.fnos_uid, u.created_at AS user_created_at, u.must_change_password
+           u.username, u.display_name, u.role, u.email, u.email_verified, u.fnos_uid,
+           u.avatar, u.updated_at AS user_updated_at,
+           u.created_at AS user_created_at, u.must_change_password
     FROM sessions s
     JOIN users u ON u.id = s.user_id
     WHERE s.id = ?
@@ -197,6 +201,8 @@ export function getSession(token) {
       email: row.email,
       email_verified: row.email_verified,
       fnos_uid: row.fnos_uid,
+      avatar: row.avatar,
+      updated_at: row.user_updated_at,
       created_at: row.user_created_at,
       must_change_password: row.must_change_password,
     }),
@@ -218,7 +224,7 @@ export function deleteUserSessions(userId) {
 export function listUsers() {
   const db = getDB()
   if (!db) return []
-  return db.prepare('SELECT id, username, display_name, role, email, email_verified, fnos_uid, created_at, updated_at FROM users ORDER BY created_at ASC')
+  return db.prepare('SELECT id, username, display_name, role, email, email_verified, fnos_uid, avatar, created_at, updated_at FROM users ORDER BY created_at ASC')
     .all()
     .map(toPublicUser)
 }
@@ -336,6 +342,7 @@ export function deleteUser(userId) {
     if (adminCount <= 1) throw new Error('不能删除最后一个管理员')
   }
   deleteUserSessions(userId)
+  removeAvatarFilesForUser(userId)
   db.prepare('DELETE FROM user_settings WHERE user_id = ?').run(userId)
   db.prepare("UPDATE download_tasks SET user_id = '' WHERE user_id = ?").run(userId)
   db.prepare('DELETE FROM users WHERE id = ?').run(userId)

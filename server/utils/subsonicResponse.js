@@ -7,6 +7,10 @@ export const SUBSONIC_OPEN_EXTENSIONS = [
   { name: 'transcodeOffset', versions: [1] },
   // 结构化歌词：箭头等客户端用 getLyricsBySongId 读内嵌/.lrc，不会改原文件
   { name: 'songLyrics', versions: [1] },
+  // 官方播客扩展：按单集 id 取元数据（见 OpenSubsonic getPodcastEpisode）
+  { name: 'getPodcastEpisode', versions: [1] },
+  // 柠檬情绪地图：getMoodMap / getMoodSongs
+  { name: 'moodMap', versions: [1] },
 ]
 
 function escapeXml(value) {

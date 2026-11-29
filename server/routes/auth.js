@@ -1,4 +1,5 @@
 import { Router } from 'express'
+import multer from 'multer'
 import {
   createSession,
   createUser,
@@ -23,6 +24,13 @@ import {
   ensureDefaultAdmin,
   hasPendingDefaultAdmin,
 } from '../utils/auth.js'
+import {
+  applyAvatarPreset,
+  deleteUserAvatar,
+  listAvatarPresets,
+  readUserAvatarById,
+  saveUserAvatar,
+} from '../utils/userAvatar.js'
 import {
   getDownloadPathPolicy,
   setPathsAccessPolicy,
@@ -280,6 +288,64 @@ authRouter.patch('/profile', requireAuth, (req, res) => {
     res.json({ ok: true, user: toPublicUser(user) })
   } catch (e) {
     res.status(400).json({ error: e.message })
+  }
+})
+
+const avatarUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024, files: 1 },
+})
+
+authRouter.get('/avatar-presets', requireAuth, (_req, res) => {
+  res.json({ presets: listAvatarPresets() })
+})
+
+authRouter.get('/avatar/:userId', requireAuth, (req, res) => {
+  const userId = String(req.params.userId || '').trim()
+  const targetId = userId === 'me' ? req.user.id : userId
+  const data = readUserAvatarById(targetId)
+  if (!data?.buffer?.length) {
+    return res.status(404).json({ error: '未设置头像' })
+  }
+  res.set('Cache-Control', 'private, max-age=120, must-revalidate')
+  res.type(data.mime || 'image/jpeg')
+  return res.send(data.buffer)
+})
+
+authRouter.post('/avatar', requireAuth, (req, res) => {
+  avatarUpload.single('avatar')(req, res, (err) => {
+    if (err) {
+      const tooLarge = err?.code === 'LIMIT_FILE_SIZE'
+      return res.status(400).json({ error: tooLarge ? '头像不能超过 2MB' : (err.message || '上传失败') })
+    }
+    try {
+      const file = req.file
+      if (!file?.buffer?.length) {
+        return res.status(400).json({ error: '请选择图片' })
+      }
+      const user = saveUserAvatar(req.user.id, file.buffer)
+      res.json({ ok: true, user: toPublicUser(user) })
+    } catch (e) {
+      res.status(400).json({ error: e.message || '上传失败' })
+    }
+  })
+})
+
+authRouter.post('/avatar/preset', requireAuth, (req, res) => {
+  try {
+    const user = applyAvatarPreset(req.user.id, req.body?.id || req.body?.presetId)
+    res.json({ ok: true, user: toPublicUser(user) })
+  } catch (e) {
+    res.status(400).json({ error: e.message || '应用预设失败' })
+  }
+})
+
+authRouter.delete('/avatar', requireAuth, (req, res) => {
+  try {
+    const user = deleteUserAvatar(req.user.id)
+    res.json({ ok: true, user: toPublicUser(user) })
+  } catch (e) {
+    res.status(400).json({ error: e.message || '删除失败' })
   }
 })
 

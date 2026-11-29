@@ -69,6 +69,10 @@ const RULES = [
     message: '音源响应超时，请稍后重试',
   },
   {
+    test: /电台直播流|电台流解析失败|电台流暂时|电台网络中断|电台地址未返回|HLS|RADIO_RESOLVE|RADIO_NOT_FOUND/i,
+    message: '电台直播流暂时无法播放，请换台或检查流地址',
+  },
+  {
     test: /获取.*音质.*失败|未获取到URL|获取URL失败|获取播放链接失败/i,
     message: '无法获取该音质链接，请尝试其他音质或歌曲',
   },

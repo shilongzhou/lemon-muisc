@@ -217,6 +217,14 @@
             {{ importingPlaylist ? '导入中...' : '导入到音乐库' }}
           </button>
           <button class="btn-ghost btn-sm" @click="addAllToQueue">全部加入列表</button>
+          <button
+            v-if="hasDlnaCastActivity"
+            class="btn-ghost btn-sm"
+            :disabled="!castBatchCount"
+            @click="addBatchToCast"
+          >
+            {{ selectedCount ? `加入投屏 (${selectedCount})` : '全部加入投屏' }}
+          </button>
           <button class="btn-primary btn-sm" @click="playAll">播放全部</button>
         </div>
       </div>
@@ -376,7 +384,10 @@ import {
   defaultSongRegion,
   defaultAlbumRegion,
 } from '../stores/discover.js'
-import { loadingPlay, isPaused, isPlayingItem, playItem, addToQueue, isInQueue } from '../stores/player.js'
+import {
+  loadingPlay, isPaused, isPlayingItem, playItem, addToQueue, isInQueue,
+  hasDlnaCastActivity, requestAddManyToCastQueue,
+} from '../stores/player.js'
 import { getQualityLabel } from '../utils/quality.js'
 import { platformLabel } from '../utils/platforms.js'
 import { cleanText, cleanTrackItem } from '../utils/text.js'
@@ -1269,6 +1280,36 @@ function addOneToQueue(item) {
   }
   addToQueue(item, activeSource.value)
   showToast(`已加入列表: ${item.name}`, 'success')
+}
+
+const castBatchCount = computed(() => (
+  selectedCount.value || Math.min(discoverState.results.length, MAX_PLAYLIST_QUEUE)
+))
+
+async function addBatchToCast() {
+  const items = selectedCount.value
+    ? selectedItems.value
+    : discoverState.results.slice(0, MAX_PLAYLIST_QUEUE)
+  if (!items.length) return
+  try {
+    const res = await requestAddManyToCastQueue(
+      items.map((item) => ({ item, source: item.source || activeSource.value })),
+    )
+    if (res?.reason === 'cancelled') return
+    if (!res?.ok && !res?.added) {
+      showToast(
+        res?.already ? '所选歌曲已在投屏列表' : (res?.reason === 'inactive' ? '当前没有投屏' : '加入投屏失败'),
+        res?.already ? 'info' : 'error',
+      )
+      return
+    }
+    const tip = res.skipped
+      ? `已加入投屏 ${res.added} 首（跳过 ${res.skipped} 首）`
+      : `已加入投屏 ${res.added} 首`
+    showToast(tip, 'success')
+  } catch (e) {
+    showToast(e.message || '加入投屏失败', 'error')
+  }
 }
 
 function addAllToQueue() {

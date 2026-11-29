@@ -1,7 +1,7 @@
 <template>
   <div
     class="result-row"
-    :class="{ playing, selected }"
+    :class="{ playing, selected, 'show-cast': showCast }"
   >
     <span class="col-check" @click.stop>
       <input type="checkbox" :checked="selected" @change="$emit('toggle-select')" />
@@ -39,6 +39,17 @@
         <svg v-else viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
       </button>
     </span>
+    <span v-if="showCast" class="col-cast">
+      <button
+        class="queue-add-btn cast-add-btn"
+        :class="{ added: inCastQueue }"
+        @click="$emit('add-cast')"
+        :title="inCastQueue ? '已在投屏列表' : '添加到投屏播放'"
+      >
+        <svg v-if="inCastQueue" viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><polyline points="20 6 9 17 4 12" stroke="currentColor" stroke-width="2" fill="none"/></svg>
+        <CastIcon v-else :size="14" />
+      </button>
+    </span>
     <span class="col-action">
       <button
         v-if="showPlaylistPick"
@@ -69,6 +80,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import CastIcon from './CastIcon.vue'
 import { cleanText, formatArtists } from '../utils/text.js'
 import { getQualityDisplay } from '../utils/quality.js'
 import { getItemQualities } from '../utils/musicPayload.js'
@@ -81,6 +93,8 @@ const props = defineProps({
   paused: Boolean,
   loading: Boolean,
   inQueue: Boolean,
+  showCast: Boolean,
+  inCastQueue: Boolean,
   showPlaylistPick: Boolean,
   qualityMenuOpen: Boolean,
   menuStyle: { type: Object, default: () => ({}) },
@@ -90,6 +104,7 @@ defineEmits([
   'toggle-select',
   'toggle-play',
   'add-queue',
+  'add-cast',
   'add-playlist',
   'toggle-quality-menu',
   'download',
@@ -125,6 +140,9 @@ const libraryPathTitle = computed(() => {
   font-size: 13px;
   border-bottom: 1px solid var(--border-light);
   transition: background 0.15s;
+}
+.result-row.show-cast {
+  grid-template-columns: 36px 48px minmax(180px, 2.2fr) minmax(120px, 1fr) minmax(120px, 1fr) 64px 44px 44px 44px 44px;
 }
 .result-row:last-child { border-bottom: none; }
 .result-row:hover { background: var(--bg-hover); }
@@ -192,6 +210,7 @@ const libraryPathTitle = computed(() => {
 .col-index { color: var(--text-muted); text-align: center; }
 .col-play { text-align: center; }
 .col-queue { text-align: center; }
+.col-cast { text-align: center; }
 .col-action { text-align: center; position: relative; overflow: visible; }
 
 .playlist-add-btn {
@@ -291,6 +310,12 @@ const libraryPathTitle = computed(() => {
     align-items: center;
     min-width: 0;
   }
+  .result-row.show-cast {
+    grid-template-columns: 28px minmax(0, 1fr) 36px 36px 36px 36px;
+    grid-template-areas:
+      "check name play queue cast action"
+      "check meta play queue cast action";
+  }
   .col-index,
   .col-album,
   .col-duration {
@@ -325,6 +350,10 @@ const libraryPathTitle = computed(() => {
   }
   .col-queue {
     grid-area: queue;
+    align-self: center;
+  }
+  .col-cast {
+    grid-area: cast;
     align-self: center;
   }
   .col-action {

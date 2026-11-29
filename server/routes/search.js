@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { AVAILABLE_SOURCES, searchMusic, searchAlbums, searchPlaylists, fetchAlbum } from '../musicSdk.js'
+import { AVAILABLE_SOURCES, searchMusic, searchAlbums, searchArtists, searchPlaylists, fetchAlbum, fetchArtist } from '../musicSdk.js'
 import { fetchPluginAlbum, hasPluginSource, searchPluginMedia } from '../sourceManager.js'
 import { getStoredActiveSourceIds } from '../utils/activeSources.js'
 import { getDisplaySources } from '../utils/displaySources.js'
@@ -60,6 +60,52 @@ searchRouter.get('/album', async (req, res) => {
     res.json({ ok: true, data: result })
   } catch (e) {
     res.status(500).json({ error: formatUserError(e, '专辑搜索失败，请稍后重试') })
+  }
+})
+
+searchRouter.get('/artist', async (req, res) => {
+  try {
+    const keyword = queryText(req, 'keyword')
+    const source = queryText(req, 'source', 'kw')
+    const page = queryText(req, 'page', '1')
+    const limit = queryText(req, 'limit', '30')
+    if (!keyword) return res.status(400).json({ error: '缺少搜索关键词' })
+    if (!canUseSource(req, source)) {
+      return res.status(400).json({ error: `不支持的搜索源: ${source}` })
+    }
+    const run = AVAILABLE_SOURCES[source]
+      ? () => searchArtists(keyword, source, Number(page), Number(limit))
+      : () => searchPluginMedia(source, keyword, Number(page), Number(limit), 'artist', pluginAllowIds(req))
+    const result = await searchLimiter(() => withTimeout(
+      run(),
+      SEARCH_TIMEOUT_MS,
+      '歌手搜索超时，请稍后重试',
+    ))
+    res.json({ ok: true, data: result })
+  } catch (e) {
+    res.status(500).json({ error: formatUserError(e, '歌手搜索失败，请稍后重试') })
+  }
+})
+
+searchRouter.get('/artist/detail', async (req, res) => {
+  try {
+    const source = queryText(req, 'source', 'kw')
+    const id = queryText(req, 'id')
+    if (!id) return res.status(400).json({ error: '缺少歌手 ID' })
+    if (!canUseSource(req, source)) {
+      return res.status(400).json({ error: `不支持的平台: ${source}` })
+    }
+    if (!AVAILABLE_SOURCES[source]) {
+      return res.status(400).json({ error: '当前音源暂不支持歌手详情，请换官方平台源' })
+    }
+    const data = await searchLimiter(() => withTimeout(
+      fetchArtist(source, id),
+      ALBUM_TIMEOUT_MS,
+      '获取歌手超时，请稍后重试',
+    ))
+    res.json({ ok: true, data })
+  } catch (e) {
+    res.status(500).json({ error: formatUserError(e, '获取歌手失败，请稍后重试') })
   }
 })
 

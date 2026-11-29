@@ -93,21 +93,31 @@
       </div>
       <div class="queue-panel-title">
         当前列表 <em>{{ castQueueEntries.length }}</em>
-        <span class="queue-mode">{{ castQueueModeLabel }}</span>
+        <button
+          type="button"
+          class="queue-mode"
+          :disabled="modeBusy"
+          :title="'点击切换：列表循环 → 顺序播放 → 随机播放 → 单曲循环'"
+          @click="onCycleCastPlayMode"
+        >{{ castQueueModeLabel }}</button>
       </div>
       <div v-if="castQueueEntries.length" class="cast-queue-list">
-        <div
+        <button
           v-for="(entry, i) in castQueueEntries"
           :key="entry.key || i"
+          type="button"
           class="cast-queue-item"
-          :class="{ active: i === castQueueIndex }"
+          :class="{ active: i === castQueueIndex, busy: queueJumpBusy === i }"
+          :disabled="queueJumpBusy !== -1"
+          :title="i === castQueueIndex ? '正在播放' : '点击投送到此曲'"
+          @click="onCastQueueItemClick(i)"
         >
-          <span class="cast-queue-idx">{{ i === castQueueIndex ? '▶' : i + 1 }}</span>
+          <span class="cast-queue-idx">{{ queueJumpBusy === i ? '…' : (i === castQueueIndex ? '▶' : i + 1) }}</span>
           <div class="cast-queue-info">
             <div class="queue-name">{{ cleanText(entry.item?.name) }}</div>
             <div class="dev-sub">{{ formatArtists(entry.item?.singer) }}</div>
           </div>
-        </div>
+        </button>
       </div>
       <div v-else class="cast-empty soft">列表为空</div>
     </div>
@@ -265,8 +275,12 @@ import {
   stopDlnaCastOnDevice,
   playQueue,
   currentQueueIndex,
-  playModeLabel,
+  playMode,
+  castPlayModeLabelOf,
+  cycleCastPlayMode,
+  playCastQueueAt,
 } from '../stores/player.js'
+import { showToast } from '../stores/toast.js'
 import { cleanText, formatArtists } from '../utils/text.js'
 import CastIcon from './CastIcon.vue'
 
@@ -412,15 +426,46 @@ const castQueueIndex = computed(() => {
   return currentQueueIndex.value
 })
 
+const modeBusy = ref(false)
+const queueJumpBusy = ref(-1)
+
 const castQueueModeLabel = computed(() => {
-  const labels = { list: '列表播放', loop: '列表循环', single: '单曲循环', random: '随机播放' }
   const udn = activeCastUdn.value
   const card = castSessionCards.value.find((s) => s.udn === udn) || spotlightCard.value
-  const mode = card?.playMode || dlnaServerCast.value?.playMode
-  if (mode && labels[mode]) return labels[mode]
-  if (dlnaCastingUdn.value) return playModeLabel.value
-  return '列表播放'
+  const mode = card?.playMode || dlnaServerCast.value?.playMode || (dlnaCastingUdn.value ? playMode.value : '')
+  return castPlayModeLabelOf(mode || 'list')
 })
+
+async function onCycleCastPlayMode() {
+  if (modeBusy.value) return
+  modeBusy.value = true
+  try {
+    const next = await cycleCastPlayMode(activeCastUdn.value)
+    showToast(`投屏：${castPlayModeLabelOf(next)}`, 'success')
+  } catch (e) {
+    showToast(e?.message || '切换播放模式失败', 'error')
+  } finally {
+    modeBusy.value = false
+  }
+}
+
+async function onCastQueueItemClick(index) {
+  if (queueJumpBusy.value !== -1) return
+  if (index === castQueueIndex.value) {
+    showToast('正在播放此曲', 'info')
+    return
+  }
+  queueJumpBusy.value = index
+  try {
+    await playCastQueueAt(index, activeCastUdn.value)
+    const name = cleanText(castQueueEntries.value[index]?.item?.name) || '已选曲目'
+    showToast(`投屏播放：${name}`, 'success')
+  } catch (e) {
+    showToast(e?.message || '切换曲目失败', 'error')
+  } finally {
+    queueJumpBusy.value = -1
+  }
+}
 
 function stopSpotlightRotation() {
   if (spotlightTimer) {
@@ -1188,8 +1233,22 @@ onUnmounted(() => {
 }
 .queue-mode {
   margin-left: auto;
+  margin-right: 0;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
+  font: inherit;
   font-weight: 500;
+  cursor: pointer;
+}
+.queue-mode:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.queue-mode:disabled {
+  opacity: 0.55;
+  cursor: wait;
 }
 .cast-queue-list {
   overflow-y: auto;
@@ -1200,10 +1259,21 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
+  margin: 0;
   padding: 9px 14px;
+  border: 0;
   border-bottom: 1px solid var(--border-light);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
 }
+.cast-queue-item:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .cast-queue-item.active { background: var(--accent-muted); }
+.cast-queue-item:disabled { cursor: wait; opacity: 0.72; }
+.cast-queue-item.busy { opacity: 1; }
 .cast-queue-idx {
   width: 22px;
   text-align: center;

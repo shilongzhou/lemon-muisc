@@ -8,6 +8,8 @@ const KEYS = {
   favoriteArtists: 'library.favoriteArtists',
   recentPlays: 'library.recentPlays',
   playStats: 'library.playStats',
+  /** Subsonic setRating：[{ id, rating, ratedAt }]，rating 1–5；0 表示清除 */
+  ratings: 'library.ratings',
   revision: 'library.userDataRevision',
 }
 
@@ -53,6 +55,24 @@ function writeArray(userId, key, list) {
   `).run(userId, key, json)
 }
 
+function normalizeRatings(list = []) {
+  if (!Array.isArray(list)) return []
+  const out = []
+  const seen = new Set()
+  for (const row of list) {
+    const id = String(row?.id || '').trim()
+    const rating = Math.max(0, Math.min(5, Math.round(Number(row?.rating) || 0)))
+    if (!id || rating <= 0 || seen.has(id)) continue
+    seen.add(id)
+    out.push({
+      id,
+      rating,
+      ratedAt: Number(row?.ratedAt) || Date.now(),
+    })
+  }
+  return out
+}
+
 export function getLibraryUserData(userId) {
   return {
     playlists: readArray(userId, KEYS.playlists),
@@ -61,6 +81,7 @@ export function getLibraryUserData(userId) {
     favoriteArtists: readArray(userId, KEYS.favoriteArtists),
     recentPlays: readArray(userId, KEYS.recentPlays),
     playStats: readArray(userId, KEYS.playStats),
+    ratings: normalizeRatings(readArray(userId, KEYS.ratings)),
     revision: readNumber(userId, KEYS.revision),
   }
 }
@@ -72,6 +93,7 @@ export function setLibraryUserData(userId, {
   favoriteArtists,
   recentPlays,
   playStats,
+  ratings,
   revision,
 } = {}) {
   if (playlists !== undefined) writeArray(userId, KEYS.playlists, playlists)
@@ -81,7 +103,32 @@ export function setLibraryUserData(userId, {
   if (favoriteArtists !== undefined) writeArray(userId, KEYS.favoriteArtists, favoriteArtists)
   if (recentPlays !== undefined) writeArray(userId, KEYS.recentPlays, dedupeSameSongs(recentPlays))
   if (playStats !== undefined) writeArray(userId, KEYS.playStats, dedupeSameSongs(playStats))
+  if (ratings !== undefined) writeArray(userId, KEYS.ratings, normalizeRatings(ratings))
   if (revision !== undefined) writeNumber(userId, KEYS.revision, revision)
+}
+
+/** id → 1–5，未评分不在 map 中 */
+export function getRatingsMap(userId) {
+  const map = Object.create(null)
+  for (const row of getLibraryUserData(userId).ratings || []) {
+    const id = String(row?.id || '').trim()
+    const rating = Math.round(Number(row?.rating) || 0)
+    if (id && rating >= 1 && rating <= 5) map[id] = rating
+  }
+  return map
+}
+
+export function setItemRating(userId, id, rating) {
+  const tid = String(id || '').trim()
+  if (!tid) return
+  const data = getLibraryUserData(userId)
+  const next = (data.ratings || []).filter((r) => String(r.id) !== tid)
+  const value = Math.max(0, Math.min(5, Math.round(Number(rating) || 0)))
+  if (value >= 1) next.unshift({ id: tid, rating: value, ratedAt: Date.now() })
+  setLibraryUserData(userId, {
+    ratings: next.slice(0, 5000),
+    revision: (data.revision || 0) + 1,
+  })
 }
 
 /** @deprecated 使用 getLibraryUserData */
