@@ -455,6 +455,8 @@ export const api = {
       if (params.country) q.set('country', String(params.country))
       if (params.countrycode) q.set('countrycode', String(params.countrycode))
       if (params.limit) q.set('limit', String(params.limit))
+      if (params.offset != null && params.offset !== '') q.set('offset', String(params.offset))
+      if (params.order) q.set('order', String(params.order))
       const qs = q.toString()
       return request(`/radio/search${qs ? `?${qs}` : ''}`, { timeout: 30000 })
     },

@@ -71,13 +71,13 @@ const props = defineProps({
 })
 const emit = defineEmits(['open', 'more', 'update:sort', 'need-more', 'retry'])
 
-/** 按网格列数 × 2 行：一屏两行，超出翻页 */
+/** 宽屏 7 列 × 2 行；窄屏按列数 × 2 行翻页 */
 function calcPageSize() {
-  const w = typeof window !== 'undefined' ? window.innerWidth : 1200
-  if (w <= 480) return 6 // 2×3
-  if (w <= 720) return 6 // 3×2
-  if (w <= 960) return 8 // 4×2
-  return 10 // 5×2
+  const w = typeof window !== 'undefined' ? window.innerWidth : 1400
+  if (w <= 480) return 4
+  if (w <= 720) return 6
+  if (w <= 1100) return 8
+  return 14
 }
 
 const pageSize = ref(calcPageSize())
@@ -189,7 +189,7 @@ onUnmounted(() => {
 .section-retry { margin-top: 2px; }
 .playlist-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 14px 12px;
 }
 .playlist-card {
@@ -219,7 +219,7 @@ onUnmounted(() => {
 .name { font-size: 13px; font-weight: 500; color: var(--text-primary); }
 .author { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
 
-@media (max-width: 960px) {
+@media (max-width: 1100px) {
   .playlist-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 720px) {

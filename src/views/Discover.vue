@@ -405,8 +405,8 @@ import {
 } from '../utils/screenDataCache.js'
 
 const DISCOVER_HOME_CACHE_BASE = 'lemon-discover-home-v1'
-/** 首屏静置预取约 3 屏歌单（桌面约 10/屏） */
-const RECOMMEND_IDLE_LIMIT = 30
+/** 首屏静置预取约 3 屏歌单（宽屏每屏 14 张：7×2） */
+const RECOMMEND_IDLE_LIMIT = 42
 
 const router = useRouter()
 const route = useRoute()
@@ -767,14 +767,14 @@ function persistDiscoverHomeCache() {
     recommendSort: discoverState.recommendSort,
     songRegion: discoverState.songRegion,
     albumRegion: discoverState.albumRegion,
-    recommendList: (discoverState.recommendList || []).slice(0, 40).map(slimDiscoverPlaylist).filter(Boolean),
+    recommendList: (discoverState.recommendList || []).slice(0, 42).map(slimDiscoverPlaylist).filter(Boolean),
     recommendHasMore: Boolean(discoverState.recommendHasMore),
     recommendTotal: discoverState.recommendTotal || 0,
     recommendPage: discoverState.recommendPage || 1,
-    newSongs: (discoverState.newSongs || []).slice(0, 27).map(slimDiscoverSong).filter(Boolean),
+    newSongs: (discoverState.newSongs || []).slice(0, 42).map(slimDiscoverSong).filter(Boolean),
     newSongsRegions: discoverState.newSongsRegions || [],
     newSongsUnsupported: Boolean(discoverState.newSongsUnsupported),
-    newAlbums: (discoverState.newAlbums || []).slice(0, 20).map(slimDiscoverPlaylist).filter(Boolean),
+    newAlbums: (discoverState.newAlbums || []).slice(0, 42).map(slimDiscoverPlaylist).filter(Boolean),
     newAlbumsRegions: discoverState.newAlbumsRegions || [],
     newAlbumsUnsupported: Boolean(discoverState.newAlbumsUnsupported),
     ranks: (discoverState.ranks || []).slice(0, 12).map((item) => ({
@@ -921,7 +921,7 @@ async function loadNewSongs(opts = {}) {
   discoverState.newSongsError = ''
   discoverState.newSongsUnsupported = false
   try {
-    const res = await api.discover.newSongs(source, region, 1, 27, { signal: opts.signal })
+    const res = await api.discover.newSongs(source, region, 1, 42, { signal: opts.signal })
     if (source !== discoverState.activeSource) return
     const data = res.data || {}
     discoverState.newSongs = data.list || []
@@ -947,7 +947,7 @@ async function loadNewAlbums(opts = {}) {
   discoverState.newAlbumsError = ''
   discoverState.newAlbumsUnsupported = false
   try {
-    const res = await api.discover.newAlbums(source, region, 1, 20, { signal: opts.signal })
+    const res = await api.discover.newAlbums(source, region, 1, 42, { signal: opts.signal })
     if (source !== discoverState.activeSource) return
     const data = res.data || {}
     discoverState.newAlbums = data.list || []

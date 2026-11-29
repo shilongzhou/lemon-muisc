@@ -452,13 +452,18 @@ export async function searchRadioBrowser({
   country = '',
   countrycode = '',
   limit = 40,
+  offset = 0,
+  order = 'votes',
 } = {}) {
   const base = await pickRadioBrowserBase()
   const params = new URLSearchParams()
   params.set('hidebroken', 'true')
-  params.set('order', 'votes')
-  params.set('reverse', 'true')
+  const orderKey = String(order || 'votes').toLowerCase() === 'random' ? 'random' : 'votes'
+  params.set('order', orderKey)
+  if (orderKey === 'votes') params.set('reverse', 'true')
   params.set('limit', String(Math.min(100, Math.max(1, Number(limit) || 40))))
+  const off = Math.max(0, Math.min(5000, Number(offset) || 0))
+  if (off > 0) params.set('offset', String(off))
   const name = String(q || '').trim()
   const tagQ = String(tag || '').trim()
   const countryQ = String(country || '').trim()

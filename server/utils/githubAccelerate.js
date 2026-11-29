@@ -1,20 +1,28 @@
 /**
- * GitHub 资源加速：把 raw/api/release 直链包一层国内常用代理。
- * 与关于页 FPK 加速同源思路，但这里做轻量顺序尝试（适合小文件/文本）。
+ * GitHub 资源加速：把 raw/api/release 直链包一层代理。
+ * 与关于页 FPK 加速同源；此处做轻量顺序尝试（适合小文件/文本）。
+ * 下载大文件前请用 about 路由的 Range 测速排序。
  */
 
-/** 常用 ghproxy 类节点（完整 URL 拼在 host 后）；顺序按近期可用性大致排列 */
+/**
+ * 优先节点（2026-03 实测可用）+ 备用。
+ * @see https://gh-proxy.org/
+ * @see https://v4.gh-proxy.org/
+ */
 export const GITHUB_PROXY_HOSTS = [
-  'ghfast.top',
-  'ghproxy.net',
-  'gh.llkk.cc',
-  'gh.ddlc.top',
+  'gh-proxy.org',
+  'v4.gh-proxy.org',
+  'gh.qfmc0721.cc.cd',
   'cdn.gh-proxy.com',
+  'ghfast.top',
   'gh.monlor.com',
+  'gh.dpik.top',
+  'ghp.keleyaa.com',
+  'gh.sixyin.com',
+  'gh.ddlc.top',
   'gh.tryxd.cn',
   'git.669966.xyz',
   'ghproxy.icu',
-  'mirror.ghproxy.com',
 ]
 
 export function isGithubOriginUrl(url) {

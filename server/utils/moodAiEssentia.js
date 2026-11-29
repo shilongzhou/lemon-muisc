@@ -4,6 +4,7 @@ import os from 'os'
 import { spawn } from 'child_process'
 import { fileURLToPath } from 'url'
 import { assertFfmpegFeatureReady } from './apePlay.js'
+import { buildGithubAccelerateUrls } from './githubAccelerate.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const SCRIPT_PATH = path.join(__dirname, '../scripts/mood_essentia_predict.py')
@@ -31,8 +32,7 @@ const MODEL_FILES = [
     // MusiCNN 特征提取器
     urls: [
       `https://cdn.jsdelivr.net/gh/jia070310/lemon-muisc@main/server/assets/mood-models/msd-musicnn-1.pb`,
-      `https://ghfast.top/${GH_RAW_BASE}/msd-musicnn-1.pb`,
-      `${GH_RAW_BASE}/msd-musicnn-1.pb`,
+      ...buildGithubAccelerateUrls(`${GH_RAW_BASE}/msd-musicnn-1.pb`),
       'https://essentia.upf.edu/models/feature-extractors/musicnn/msd-musicnn-1.pb',
     ],
   },
@@ -41,8 +41,7 @@ const MODEL_FILES = [
     // emoMusic 分类头：embedding → arousal / valence
     urls: [
       `https://cdn.jsdelivr.net/gh/jia070310/lemon-muisc@main/server/assets/mood-models/emomusic-msd-musicnn-2.pb`,
-      `https://ghfast.top/${GH_RAW_BASE}/emomusic-msd-musicnn-2.pb`,
-      `${GH_RAW_BASE}/emomusic-msd-musicnn-2.pb`,
+      ...buildGithubAccelerateUrls(`${GH_RAW_BASE}/emomusic-msd-musicnn-2.pb`),
       'https://essentia.upf.edu/models/classification-heads/emomusic/emomusic-msd-musicnn-2.pb',
     ],
   },

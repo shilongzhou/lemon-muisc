@@ -8,6 +8,7 @@ import path from 'path'
 import zlib from 'zlib'
 import { pipeline } from 'stream/promises'
 import { Readable } from 'stream'
+import { buildGithubAccelerateUrls } from './githubAccelerate.js'
 import {
   getFfmpegRuntimeStatus,
   resetFfmpegBinCache,
@@ -70,8 +71,7 @@ function downloadUrls(asset) {
   return [
     `https://cdn.npmmirror.com/binaries/ffmpeg-static/${FFMPEG_STATIC_TAG}/${asset}`,
     `https://registry.npmmirror.com/-/binary/ffmpeg-static/${FFMPEG_STATIC_TAG}/${asset}`,
-    `https://ghfast.top/${github}`,
-    github,
+    ...buildGithubAccelerateUrls(github),
   ]
 }
 

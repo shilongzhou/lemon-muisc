@@ -9,6 +9,7 @@ import { promisify } from 'util'
 import { pipeline } from 'stream/promises'
 import { Readable } from 'stream'
 import { ensureMoodModels, getMoodModelsStatus, probeEssentiaAi } from './moodAiEssentia.js'
+import { buildGithubAccelerateUrls } from './githubAccelerate.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -202,11 +203,7 @@ function pythonAsset() {
 
 function pythonDownloadUrls(asset) {
   const base = `https://github.com/astral-sh/python-build-standalone/releases/download/${PYTHON_STANDALONE_TAG}/${asset}`
-  return [
-    `https://ghfast.top/${base}`,
-    `https://mirror.ghproxy.com/${base}`,
-    base,
-  ]
+  return buildGithubAccelerateUrls(base)
 }
 
 function runSpawn(command, args, {

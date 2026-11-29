@@ -132,6 +132,8 @@ radioRouter.get('/search', async (req, res) => {
       country: req.query.country || '',
       countrycode: req.query.countrycode || req.query.cc || '',
       limit: req.query.limit,
+      offset: req.query.offset,
+      order: req.query.order,
     })
     res.json({ ok: true, data })
   } catch (e) {

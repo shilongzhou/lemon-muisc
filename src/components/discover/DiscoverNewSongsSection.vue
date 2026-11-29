@@ -49,6 +49,7 @@
             :playing="trackKey(item) === playingKey"
             :paused="isPaused"
             :loading="loadingKey !== '' && loadingKey === trackKey(item)"
+            :show-time="false"
             @play="$emit('play', item)"
           />
         </div>
@@ -59,7 +60,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import DiscoverSectionPager from './DiscoverSectionPager.vue'
 import DiscoverSectionSkeleton from './DiscoverSectionSkeleton.vue'
 import DiscoverSongItem from './DiscoverSongItem.vue'
@@ -73,12 +74,23 @@ const props = defineProps({
   unsupported: Boolean,
   region: { type: String, default: '' },
   regions: { type: Array, default: () => [] },
-  pageSize: { type: Number, default: 9 },
+  pageSize: { type: Number, default: 0 },
 })
 defineEmits(['play', 'play-all', 'more', 'update:region', 'retry'])
 
+/** 与歌单一致：宽屏 7 列 × 2 行 */
+function calcPageSize() {
+  if (props.pageSize > 0) return props.pageSize
+  const w = typeof window !== 'undefined' ? window.innerWidth : 1400
+  if (w <= 560) return 4
+  if (w <= 900) return 8
+  if (w <= 1100) return 8
+  return 14
+}
+
+const resolvedPageSize = ref(calcPageSize())
 const pageIndex = ref(0)
-const pageCount = computed(() => Math.max(1, Math.ceil(props.list.length / props.pageSize)))
+const pageCount = computed(() => Math.max(1, Math.ceil(props.list.length / resolvedPageSize.value)))
 const pageItems = computed(() => itemsForPage(pageIndex.value))
 const playingKey = computed(() => {
   const cur = currentPlaying.value
@@ -92,8 +104,17 @@ const loadingKey = computed(() => {
 })
 
 function itemsForPage(page) {
-  const start = page * props.pageSize
-  return props.list.slice(start, start + props.pageSize)
+  const start = page * resolvedPageSize.value
+  return props.list.slice(start, start + resolvedPageSize.value)
+}
+
+function onResize() {
+  const next = calcPageSize()
+  if (next === resolvedPageSize.value) return
+  resolvedPageSize.value = next
+  if (pageIndex.value >= pageCount.value) {
+    pageIndex.value = Math.max(0, pageCount.value - 1)
+  }
 }
 
 function trackKey(item) {
@@ -107,6 +128,13 @@ function itemKey(item, page, i) {
 watch(() => [props.list, props.region], () => { pageIndex.value = 0 })
 watch(pageCount, (n) => {
   if (pageIndex.value >= n) pageIndex.value = Math.max(0, n - 1)
+})
+onMounted(() => {
+  window.addEventListener('resize', onResize)
+  onResize()
+})
+onUnmounted(() => {
+  window.removeEventListener('resize', onResize)
 })
 </script>
 
@@ -171,15 +199,27 @@ watch(pageCount, (n) => {
 .section-retry { margin-top: 2px; }
 .song-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px 14px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px 10px;
+}
+.song-grid :deep(.discover-song-item) {
+  padding: 6px 4px;
+  gap: 8px;
+}
+.song-grid :deep(.song-cover-btn) {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
 }
 
+@media (max-width: 1100px) {
+  .song-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 @media (max-width: 900px) {
-  .song-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .song-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
-  .song-grid { grid-template-columns: 1fr; }
+  .song-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .section-title { font-size: 18px; }
 }
 </style>

@@ -184,6 +184,20 @@
         </div>
       </section>
 
+      <section class="about-card card tip-card">
+        <h2 class="section-title">支持开发</h2>
+        <div class="tip-body">
+          <div class="tip-info">
+            <p class="tip-lead">用爱发电顶不住了，打赏多少都是一份心意。</p>
+            <p class="tip-desc">微信扫一扫即可赞赏，金额随意。</p>
+          </div>
+          <figure class="tip-qr">
+            <img :src="tipQrUrl" alt="微信赞赏码" class="tip-qr-img" width="180" height="225" />
+            <figcaption>微信赞赏</figcaption>
+          </figure>
+        </div>
+      </section>
+
       <section class="about-card card pwa-card">
         <h2 class="section-title">安装到桌面</h2>
         <p class="pwa-desc">
@@ -546,6 +560,7 @@ import { isAdmin as isAdminUser } from '../utils/auth.js'
 import { copyToClipboard } from '../utils/clipboard.js'
 import { getPwaInstallState, onPwaInstallState, promptPwaInstall } from '../utils/pwa.js'
 import { APP_ICON_URL } from '../utils/appIcon.js'
+import { theme } from '../utils/theme.js'
 import { onWS } from '../ws.js'
 import { formatRuntimeLogText, downloadTextFile, logRuntime } from '../utils/runtimeLog.js'
 
@@ -560,6 +575,8 @@ const openApiSpecUrl = '/api/openapi.json'
 const FALLBACK_QQ_GROUP_ID = '1104393408'
 const FALLBACK_QQ_GROUP_NAME = '飞牛柠檬🍋muisc'
 const FALLBACK_QQ_GROUP_QR = '/qq-group-qr.png'
+const TIP_QR_LIGHT = '/tip-qr-light.png'
+const TIP_QR_DARK = '/tip-qr-dark.png'
 
 const qqGroupId = computed(() => String(info.value?.community?.groupId || FALLBACK_QQ_GROUP_ID))
 const communityName = computed(() => String(info.value?.community?.groupName || FALLBACK_QQ_GROUP_NAME))
@@ -567,6 +584,7 @@ const qqGroupQrUrl = computed(() => String(info.value?.community?.qrUrl || FALLB
 const qqGroupJoinUrl = computed(() => (
   `https://qm.qq.com/cgi-bin/qm/qr?_wv=1027&jump_from=webapi&noverify=0&group_code=${qqGroupId.value}`
 ))
+const tipQrUrl = computed(() => (theme.value === 'light' ? TIP_QR_LIGHT : TIP_QR_DARK))
 
 const info = ref(null)
 const loading = ref(false)
@@ -1211,7 +1229,7 @@ function formatDate(iso) {
 
 .about-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr) minmax(0, 1.2fr);
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.25fr) minmax(0, 0.9fr) minmax(0, 1.05fr);
   gap: 14px;
   align-items: stretch;
 }
@@ -1879,7 +1897,8 @@ function formatDate(iso) {
 
 .about-row .ops-card,
 .about-row .pwa-card,
-.about-row .community-card {
+.about-row .community-card,
+.about-row .tip-card {
   min-width: 0;
   height: 100%;
 }
@@ -1900,6 +1919,72 @@ function formatDate(iso) {
 }
 
 .community-qr figcaption {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.tip-card {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+}
+
+.tip-body {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.tip-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tip-lead {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.tip-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.tip-qr {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.tip-qr-img {
+  width: 168px;
+  max-width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  border-radius: 12px;
+  border: 1px solid var(--border-light);
+  box-sizing: border-box;
+  background: var(--bg-elevated, var(--bg-card));
+  image-rendering: auto;
+}
+
+.tip-qr figcaption {
   font-size: 12px;
   color: var(--text-muted);
 }
@@ -2376,13 +2461,9 @@ function formatDate(iso) {
   color: var(--text-muted);
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1280px) {
   .about-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .about-row .ops-card {
-    grid-column: 1 / -1;
   }
 }
 
@@ -2429,6 +2510,19 @@ function formatDate(iso) {
   .community-join {
     align-self: stretch;
     text-align: center;
+  }
+
+  .tip-body {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+
+  .tip-qr {
+    align-self: center;
+  }
+
+  .tip-qr-img {
+    width: 200px;
   }
 
   .about-hero {

@@ -144,6 +144,14 @@ if (Test-Path $qqQr) {
   New-Item -ItemType Directory -Force -Path $pubDir | Out-Null
   Copy-Item -Force $qqQr (Join-Path $pubDir "qq-group-qr.png")
 }
+foreach ($tipName in @("tip-qr-light.png", "tip-qr-dark.png")) {
+  $tipQr = Join-Path $Root "public\$tipName"
+  if (Test-Path $tipQr) {
+    $pubDir = Join-Path $FpkDir "app\public"
+    New-Item -ItemType Directory -Force -Path $pubDir | Out-Null
+    Copy-Item -Force $tipQr (Join-Path $pubDir $tipName)
+  }
+}
 Remove-Item -Recurse -Force $AppBundle -ErrorAction SilentlyContinue
 
 # Local pack: inject DAU config from root .env (same as CI dau.release.env)

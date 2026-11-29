@@ -116,7 +116,7 @@ App（Subsonic `/rest`）与柠檬 Web 共用**同一用户账号下的服务端
 | 评分 | `setRating` | 列表字段 `userRating` | `library.ratings` | 曲目评分 |
 | 歌单 | `createPlaylist` / `updatePlaylist` / `deletePlaylist` | `getPlaylists` / `getPlaylist` | `library.customPlaylists` | 自建歌单 |
 | 我的电台 | `create` / `update` / `deleteInternetRadioStation` | `getInternetRadioStations` | 表 `radio_stations` | 电台 → 我的电台 |
-| 公共目录 | （只读）`getPublicRadioStations` / `searchPublicRadio` | 同上 | Radio Browser 代理，**不入库** | 电台 → 公共目录 |
+| 公共目录 | （只读）`getPublicRadioStations` / `searchPublicRadio` | 同上 | Radio Browser 代理，**不入库** | 电台 → 公共目录（页内亦称全球公共频道） |
 
 虚拟歌单 `pl-favorites`（「收藏」）为 `getStarred` 歌曲视图的只读入口；改收藏请用 `star` / `unstar`，不要用 `updatePlaylist` 改它。
 
@@ -204,7 +204,7 @@ App（Subsonic `/rest`）与柠檬 Web 共用**同一用户账号下的服务端
 
 <a id="public-radio-api"></a>
 
-代理 [Radio Browser](https://www.radio-browser.info/) 公共电台目录（与 Web「电台 → 公共目录」同源）。`getOpenSubsonicExtensions` 声明扩展名：`radioBrowser`。
+代理 [Radio Browser](https://www.radio-browser.info/) 公共电台目录（与 Web「电台 → 公共目录 / 全球公共频道」同源）。`getOpenSubsonicExtensions` 声明扩展名：`radioBrowser`。
 
 ### 探测
 

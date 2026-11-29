@@ -24,7 +24,7 @@
           class="pill"
           :class="{ active: viewTab === 'radio' }"
           @click="viewTab = 'radio'"
-        >收音机</button>
+        >柠檬电台</button>
         <button
           type="button"
           class="pill"
@@ -40,8 +40,11 @@
       </nav>
 
       <div class="header-meta">
-        <div class="signal-pill desktop-only">
-          <span class="dot green" />
+        <div
+          class="signal-pill desktop-only"
+          :class="{ live: liveOnAir, buffering: radioBuffering }"
+        >
+          <span class="dot" :class="liveOnAir ? 'green' : (radioBuffering ? 'buf' : '')" />
           {{ liveOnAir ? '信号良好' : (radioBuffering ? '调谐中' : '待机') }}
         </div>
         <div class="clock-block">
@@ -85,8 +88,8 @@
               <p class="stat-label">{{ statusLabel }}</p>
             </div>
             <div class="desktop-only">
-              <p class="stat-num">{{ String(results.length || 0).padStart(2, '0') }}</p>
-              <p class="stat-label">个公共频道</p>
+              <p class="stat-num">全球</p>
+              <p class="stat-label">公共频道</p>
             </div>
           </div>
         </section>
@@ -129,7 +132,7 @@
                     </div>
                     <div class="stay-chip">
                       <span class="dot" />
-                      留频 · CH {{ tuneLabel }}
+                      柠檬电台 · CH {{ tuneLabel }}
                     </div>
                   </div>
 
@@ -145,12 +148,20 @@
                       <div class="lcd-scan" aria-hidden="true" />
                       <div class="lcd-top">
                         <span class="lcd-ch">CH {{ tuneLabel }}</span>
-                        <span v-if="radioBuffering" class="lcd-mode buf">BUF</span>
+                        <span v-if="radioBuffering" class="lcd-mode buf">调谐</span>
                         <span v-else-if="liveOnAir" class="lcd-mode live">LIVE</span>
                         <span v-else class="lcd-mode">{{ isPaused && isLiveRadioPlaying() ? 'PAUSED' : 'READY' }}</span>
                       </div>
-                      <p class="lcd-title">{{ lcdTitle }}</p>
-                      <p class="lcd-sub">{{ lcdSub }}</p>
+                      <div class="lcd-mid">
+                        <p class="lcd-title">{{ lcdTitle }}</p>
+                        <p
+                          v-if="radioBuffering"
+                          class="lcd-tune"
+                          aria-live="polite"
+                        >
+                          调谐中<span class="lcd-tune-dots" aria-hidden="true"><i /><i /><i /></span>
+                        </p>
+                      </div>
                       <div class="lcd-bottom">
                         <span class="lcd-freq">{{ sourceLabel }}</span>
                         <div class="signal-bars lcd-bars" aria-hidden="true">
@@ -204,29 +215,26 @@
                     </div>
 
                     <div class="phys-keys">
-                      <button type="button" class="phys-key" title="上一台" :disabled="!stations.length" @click="onPrev">
-                        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M7 5.5v13H5v-13h2zm2.2 6.5 9.3 5.7V6.3L9.2 12z"/></svg>
-                        <span>上一台</span>
+                      <button type="button" class="phys-key" title="上一台" aria-label="上一台" :disabled="!stations.length" @click="onPrev">
+                        <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true"><path d="M7 5.5v13H5v-13h2zm2.2 6.5 9.3 5.7V6.3L9.2 12z"/></svg>
                       </button>
                       <button
                         type="button"
                         class="phys-key primary"
                         :class="{ active: liveOnAir, buffering: radioBuffering }"
                         :title="radioBuffering ? '缓冲中…' : (isPaused || !activeStation ? '播放' : '暂停')"
+                        :aria-label="radioBuffering ? '缓冲中' : (isPaused || !activeStation ? '播放' : '暂停')"
                         @click="onTogglePlay"
                       >
                         <span v-if="radioBuffering" class="phys-spin" aria-hidden="true" />
-                        <svg v-else-if="isPaused || !liveOnAir" class="icon-play" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M9 5.8v12.4L18.5 12 9 5.8z"/></svg>
-                        <svg v-else viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="6.5" y="5" width="3.8" height="14" rx="1"/><rect x="13.7" y="5" width="3.8" height="14" rx="1"/></svg>
-                        <span>{{ radioBuffering ? '缓冲' : (isPaused || !liveOnAir ? '播放' : '暂停') }}</span>
+                        <svg v-else-if="isPaused || !liveOnAir" class="icon-play" viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true"><path d="M9 5.8v12.4L18.5 12 9 5.8z"/></svg>
+                        <svg v-else viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true"><rect x="6.5" y="5" width="3.8" height="14" rx="1"/><rect x="13.7" y="5" width="3.8" height="14" rx="1"/></svg>
                       </button>
-                      <button type="button" class="phys-key" title="下一台" :disabled="!stations.length" @click="onNext">
-                        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M5.5 17.7 14.8 12 5.5 6.3v11.4zM16.5 5.5v13H18.5v-13h-2z"/></svg>
-                        <span>下一台</span>
+                      <button type="button" class="phys-key" title="下一台" aria-label="下一台" :disabled="!stations.length" @click="onNext">
+                        <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor" aria-hidden="true"><path d="M5.5 17.7 14.8 12 5.5 6.3v11.4zM16.5 5.5v13H18.5v-13h-2z"/></svg>
                       </button>
-                      <button type="button" class="phys-key" title="我的列表" @click="viewTab = 'mine'">
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></svg>
-                        <span>我的列表</span>
+                      <button type="button" class="phys-key" title="我的列表" aria-label="我的列表" @click="viewTab = 'mine'">
+                        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></svg>
                       </button>
                     </div>
                   </div>
@@ -408,7 +416,7 @@
             <div class="dir-cta-rings" aria-hidden="true" />
             <div class="dir-cta-top">
               <p>Public directory</p>
-              <span>{{ results.length || '—' }} 个公开频道</span>
+              <span>全球公共频道</span>
             </div>
             <h2>去公共目录，<br />遇见一个陌生的声音。</h2>
             <p class="dir-cta-lead">从城市夜晚到自然声景，按心情找到今晚还没听过的频道。</p>
@@ -439,7 +447,7 @@
             </p>
           </div>
           <div class="tab-actions">
-            <button type="button" class="btn-ghost" @click="viewTab = 'radio'">← 回到收音机</button>
+            <button type="button" class="btn-ghost" @click="viewTab = 'radio'">← 回到柠檬电台</button>
             <button type="button" class="btn-accent" @click="openAddModal">+ 添加电台</button>
           </div>
         </section>
@@ -490,37 +498,21 @@
                       <span v-if="isBufferingStation(st)" class="live-badge buf">缓冲</span>
                       <span v-else-if="isPlayingStation(st) && !isPaused" class="live-badge">LIVE</span>
                     </div>
-                    <p class="card-art-title">{{ (st.name || 'FM').slice(0, 8) }}</p>
                   </div>
                   <div class="card-body">
-                    <div class="card-title-row">
-                      <div>
-                        <h3>{{ st.name }}</h3>
-                        <p>{{ tagChips(st.tags, 1)[0] || (st.source === 'radio-browser' ? '公共目录' : '自定义') }}</p>
-                      </div>
-                      <span class="pulse-dot" :class="{ on: isPlayingStation(st) && !isPaused }" />
-                    </div>
-                    <div v-if="tagChips(st.tags, 3).length" class="tag-row compact">
-                      <span v-for="t in tagChips(st.tags, 3)" :key="t" class="tag-chip">{{ t }}</span>
+                    <h3 class="card-name" :title="st.name">{{ st.name || '未命名电台' }}</h3>
+                    <p class="card-category">{{ stationCategory(st) }}</p>
+                    <div class="tag-row one-line" :title="tagChips(st.tags, 12).join(' · ')">
+                      <template v-if="tagChips(st.tags, 8).length">
+                        <span v-for="t in tagChips(st.tags, 8)" :key="t" class="tag-chip">{{ t }}</span>
+                      </template>
+                      <span v-else class="tag-chip muted">暂无标签</span>
                     </div>
                     <div class="card-actions">
+                      <button type="button" class="btn-ghost sm" @click="openEdit(st)">编辑</button>
                       <button type="button" class="btn-play" @click="onPlay(st)">
                         <svg class="icon-play" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M9 5.8v12.4L18.5 12 9 5.8z"/></svg>
-                        收听
-                      </button>
-                      <button type="button" class="icon-btn" title="编辑" @click="openEdit(st)">
-                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <path d="M12.5 5.5 18 11l-9.2 9.2H3.3v-5.5L12.5 5.5z"/>
-                          <path d="m15.2 7.2 1.6 1.6"/>
-                        </svg>
-                      </button>
-                      <button type="button" class="icon-btn danger" title="移除" @click="onRemove(st)">
-                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <path d="M5 8h14"/>
-                          <path d="M9 8V6.5A1.5 1.5 0 0 1 10.5 5h3A1.5 1.5 0 0 1 15 6.5V8"/>
-                          <path d="M7.5 8v10.5A1.5 1.5 0 0 0 9 20h6a1.5 1.5 0 0 0 1.5-1.5V8"/>
-                          <path d="M10 11.5v5M14 11.5v5"/>
-                        </svg>
+                        播放
                       </button>
                     </div>
                   </div>
@@ -582,9 +574,19 @@
                 @click="loadCatalog('cn')"
               >国内</button>
             </div>
-            <p class="result-count">
-              找到 <strong>{{ results.length }}</strong> 个频道
-            </p>
+            <div class="dir-toolbar-right">
+              <p class="result-count">
+                找到 <strong>{{ results.length }}</strong> 个频道
+              </p>
+              <button
+                v-if="catalogScope === 'hot' || catalogScope === 'cn'"
+                type="button"
+                class="filter-chip refresh"
+                :disabled="searching"
+                title="换一批电台"
+                @click="refreshCatalog"
+              >换一批</button>
+            </div>
           </div>
 
           <div v-if="searching" class="empty-hint">正在查询 Radio Browser…</div>
@@ -604,25 +606,15 @@
                   <span class="ch-badge">{{ item.country || '公共台' }}</span>
                   <span class="live-badge">LIVE</span>
                 </div>
-                <p class="card-art-title">{{ (item.name || 'FM').slice(0, 10) }}</p>
               </div>
               <div class="card-body">
-                <div class="card-title-row">
-                  <div>
-                    <h3>{{ item.name }}</h3>
-                    <p>
-                      {{
-                        [item.country, tagChips(item.tags, 1)[0], item.bitrate ? `${item.bitrate}k` : '']
-                          .filter(Boolean)
-                          .slice(0, 2)
-                          .join(' · ') || '公共台'
-                      }}
-                    </p>
-                  </div>
-                  <span class="pulse-dot" />
-                </div>
-                <div v-if="tagChips(item.tags, 2).length" class="tag-row compact">
-                  <span v-for="t in tagChips(item.tags, 2)" :key="t" class="tag-chip">{{ t }}</span>
+                <h3 class="card-name" :title="item.name">{{ item.name || '未命名电台' }}</h3>
+                <p class="card-category">{{ publicCategory(item) }}</p>
+                <div class="tag-row one-line" :title="tagChips(item.tags, 12).join(' · ')">
+                  <template v-if="tagChips(item.tags, 8).length">
+                    <span v-for="t in tagChips(item.tags, 8)" :key="t" class="tag-chip">{{ t }}</span>
+                  </template>
+                  <span v-else class="tag-chip muted">暂无标签</span>
                 </div>
                 <div class="card-actions">
                   <button
@@ -864,6 +856,8 @@
             <p v-if="editError" class="form-error">{{ editError }}</p>
           </div>
           <div class="edit-foot">
+            <button type="button" class="btn-ghost" @click="removeEditing">移除</button>
+            <span class="edit-foot-spacer" />
             <button type="button" class="btn-ghost" @click="closeEdit">取消</button>
             <button type="button" class="btn-accent" :disabled="editSaving" @click="saveEdit">
               {{ editSaving ? '保存中…' : '保存' }}
@@ -880,6 +874,13 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api.js'
 import { toPlayableCoverUrl } from '../utils/coverDisplay.js'
+import {
+  buildCacheKey,
+  isCacheFresh,
+  readScreenCache,
+  runIdle,
+  writeScreenCache,
+} from '../utils/screenDataCache.js'
 import {
   coverUrl,
   currentPlaying,
@@ -926,8 +927,13 @@ const searched = ref(false)
 const results = ref([])
 /** 'hot' | 'cn' | 'search' */
 const catalogScope = ref('hot')
+const catalogPage = ref(0)
 const savingUuid = ref('')
 const tuneIndex = ref(0)
+
+const CATALOG_CACHE_BASE = 'lemon-radio-catalog-v1'
+const CATALOG_CACHE_MAX_AGE_MS = 3 * 60 * 60 * 1000
+const catalogPrefetching = { hot: false, cn: false }
 
 const clockText = ref('--:--')
 let toastTimer = 0
@@ -1018,6 +1024,16 @@ function tagChips(raw, limit = 3) {
     .filter(Boolean)
     .slice(0, limit)
     .map((t) => truncate(t, 16))
+}
+
+function stationCategory(st) {
+  return tagChips(st?.tags, 1)[0] || (st?.source === 'radio-browser' ? '公共目录' : '自定义')
+}
+
+function publicCategory(item) {
+  const bits = [item?.country, tagChips(item?.tags, 1)[0], item?.bitrate ? `${item.bitrate}k` : '']
+    .filter(Boolean)
+  return bits[0] || '公共台'
 }
 
 function coverSrc(url) {
@@ -1248,12 +1264,6 @@ const channelCode = computed(() => {
 })
 
 const lcdTitle = computed(() => activeStation.value?.name || '待机')
-const lcdSub = computed(() => {
-  if (radioBuffering.value) return 'BUFFERING · PLEASE WAIT'
-  if (liveOnAir.value) return 'ON AIR · STREAM'
-  if (activeStation.value) return isPaused.value && isLiveRadioPlaying() ? 'PAUSED' : 'READY'
-  return 'NO SIGNAL'
-})
 
 const sourceLabel = computed(() => {
   const s = activeStation.value
@@ -1397,15 +1407,21 @@ async function onAddCustom() {
 }
 
 async function onRemove(st) {
-  if (!st?.id) return
-  if (!window.confirm(`移除电台「${st.name}」？`)) return
+  if (!st?.id) return false
+  if (!window.confirm(`移除电台「${st.name}」？`)) return false
   try {
     await api.radio.removeStation(st.id)
     showToast('已移除')
     await loadStations()
+    return true
   } catch (e) {
     error.value = e?.message || '移除失败'
+    return false
   }
+}
+
+async function removeEditing() {
+  if (await onRemove(editDraft.value)) closeEdit()
 }
 
 async function onPlay(st) {
@@ -1420,23 +1436,177 @@ async function onPlay(st) {
   }
 }
 
-async function loadCatalog(scope = 'hot') {
-  const next = scope === 'cn' ? 'cn' : 'hot'
-  catalogScope.value = next
-  searching.value = true
+function catalogCacheKey(scope) {
+  return buildCacheKey(CATALOG_CACHE_BASE, [scope === 'cn' ? 'cn' : 'hot'])
+}
+
+function readCatalogCache(scope) {
+  const data = readScreenCache(catalogCacheKey(scope))
+  if (!Array.isArray(data?.list) || !data.list.length) return null
+  if (!isCacheFresh(data.savedAt, CATALOG_CACHE_MAX_AGE_MS)) return null
+  return data
+}
+
+function writeCatalogCache(scope, list, page = 0) {
+  writeScreenCache(catalogCacheKey(scope), {
+    scope: scope === 'cn' ? 'cn' : 'hot',
+    page: Math.max(0, Number(page) || 0),
+    list: (Array.isArray(list) ? list : []).slice(0, 60),
+  })
+}
+
+function applyCatalogCache(scope, cached) {
+  if (!cached?.list?.length) return false
+  catalogScope.value = scope === 'cn' ? 'cn' : 'hot'
+  catalogPage.value = Math.max(0, Number(cached.page) || 0)
+  results.value = cached.list
   searched.value = true
-  error.value = ''
-  try {
-    const res = next === 'cn'
-      ? await api.radio.search({ countrycode: 'CN', limit: 48 })
-      : await api.radio.search({ limit: 24 })
-    results.value = Array.isArray(res?.data) ? res.data : []
-  } catch (e) {
-    results.value = []
-    error.value = e?.message || (next === 'cn' ? '国内目录加载失败' : '热门目录加载失败')
-  } finally {
-    searching.value = false
+  searching.value = false
+  return true
+}
+
+function hydrateCatalogFromCache(scope = 'hot') {
+  return applyCatalogCache(scope, readCatalogCache(scope))
+}
+
+function pickCatalogPage(scope, { refresh = false, current = 0 } = {}) {
+  // 在热门票选池里随机起点，避免每次打开都是同一批
+  const maxPage = scope === 'cn' ? 5 : 8
+  if (maxPage <= 0) return 0
+  if (!refresh) return Math.floor(Math.random() * (maxPage + 1))
+  let next = current
+  for (let i = 0; i < 8 && next === current; i++) {
+    next = Math.floor(Math.random() * (maxPage + 1))
   }
+  if (next === current) next = (current + 1) % (maxPage + 1)
+  return next
+}
+
+function shuffleCatalogList(list) {
+  const arr = Array.isArray(list) ? [...list] : []
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    const tmp = arr[i]
+    arr[i] = arr[j]
+    arr[j] = tmp
+  }
+  return arr
+}
+
+async function fetchCatalogPage(scope, page, pageSize) {
+  const offset = Math.max(0, page) * pageSize
+  const res = scope === 'cn'
+    ? await api.radio.search({ countrycode: 'CN', limit: pageSize, offset })
+    : await api.radio.search({ limit: pageSize, offset })
+  return Array.isArray(res?.data) ? res.data : []
+}
+
+async function loadCatalog(scope = 'hot', { refresh = false, silent = false } = {}) {
+  const next = scope === 'cn' ? 'cn' : 'hot'
+  const pageSize = next === 'cn' ? 48 : 24
+
+  // 有缓存时先秒开；换一批 / 强制刷新才走网络
+  if (!refresh) {
+    const cached = readCatalogCache(next)
+    if (cached?.list?.length) {
+      applyCatalogCache(next, cached)
+      return
+    }
+    // 后台预载进行中：挂上等待态，等预载回填，避免重复请求
+    if (catalogPrefetching[next]) {
+      catalogScope.value = next
+      searched.value = true
+      searching.value = true
+      error.value = ''
+      return
+    }
+  }
+
+  catalogPage.value = pickCatalogPage(next, {
+    refresh,
+    current: catalogScope.value === next ? catalogPage.value : -1,
+  })
+  catalogScope.value = next
+  searched.value = true
+  if (!silent) {
+    searching.value = true
+    error.value = ''
+  }
+  try {
+    let page = Math.max(0, catalogPage.value)
+    let list = []
+    for (let attempt = 0; attempt < 2; attempt++) {
+      list = await fetchCatalogPage(next, page, pageSize)
+      if (list.length || page === 0) break
+      page = 0
+      catalogPage.value = 0
+    }
+    const shuffled = shuffleCatalogList(list)
+    if (shuffled.length) {
+      results.value = shuffled
+      writeCatalogCache(next, shuffled, page)
+      if (refresh && !silent) showToast('已换一批')
+    } else if (!silent && !results.value.length) {
+      results.value = []
+    }
+  } catch (e) {
+    if (!silent && !results.value.length) {
+      results.value = []
+      error.value = e?.message || (next === 'cn' ? '国内目录加载失败' : '热门目录加载失败')
+    }
+  } finally {
+    if (!silent) searching.value = false
+  }
+}
+
+async function prefetchCatalog(scope = 'hot', { force = false } = {}) {
+  const next = scope === 'cn' ? 'cn' : 'hot'
+  if (catalogPrefetching[next]) return
+  if (!force && readCatalogCache(next)?.list?.length) return
+  catalogPrefetching[next] = true
+  try {
+    const pageSize = next === 'cn' ? 48 : 24
+    const page = pickCatalogPage(next, {
+      refresh: true,
+      current: catalogScope.value === next ? catalogPage.value : -1,
+    })
+    let list = await fetchCatalogPage(next, page, pageSize)
+    if (!list.length && page !== 0) list = await fetchCatalogPage(next, 0, pageSize)
+    if (!list.length) return
+    const shuffled = shuffleCatalogList(list)
+    writeCatalogCache(next, shuffled, list.length ? page : 0)
+    // 仅当当前正在看这一档、且还在等结果时，直接灌进页面
+    if (catalogScope.value === next && (searching.value || !results.value.length)) {
+      catalogPage.value = page
+      results.value = shuffled
+      searched.value = true
+      searching.value = false
+    } else if (next === 'hot' && !results.value.length && catalogScope.value !== 'cn') {
+      catalogScope.value = 'hot'
+      catalogPage.value = page
+      results.value = shuffled
+      searched.value = true
+      searching.value = false
+    }
+  } catch {
+    /* 预载失败静默 */
+  } finally {
+    catalogPrefetching[next] = false
+  }
+}
+
+function prefetchCatalogScopes(scopes = ['hot', 'cn'], { force = false } = {}) {
+  return Promise.all(
+    (Array.isArray(scopes) ? scopes : [scopes]).map((s) =>
+      prefetchCatalog(s, { force }).catch(() => {}),
+    ),
+  )
+}
+
+function refreshCatalog() {
+  if (searching.value) return
+  const scope = catalogScope.value === 'cn' ? 'cn' : 'hot'
+  return loadCatalog(scope, { refresh: true })
 }
 
 async function onSearch() {
@@ -1565,23 +1735,27 @@ watch(customCoverUrl, (v) => {
 })
 
 watch(viewTab, (tab) => {
-  if (tab === 'directory' && !searched.value && !searching.value) {
-    loadCatalog('hot').catch(() => {})
+  if (tab !== 'directory') return
+  // 进目录时顺带把国内也温热，点「国内」尽量秒开
+  prefetchCatalogScopes(['hot', 'cn'], { force: false }).catch(() => {})
+  if (results.value.length && searched.value) return
+  if (hydrateCatalogFromCache(catalogScope.value === 'cn' ? 'cn' : 'hot')) {
+    prefetchCatalogScopes([catalogScope.value === 'cn' ? 'cn' : 'hot'], { force: true }).catch(() => {})
+    return
   }
+  if (!searching.value) loadCatalog('hot').catch(() => {})
 })
 
 onMounted(async () => {
   updateClock()
   lcdMeterTimer = window.setInterval(tickLcdMeter, 160)
   clockTimer = window.setInterval(updateClock, 30000)
+  // 热门 / 国内都先读缓存；空闲时并行预载两档
+  hydrateCatalogFromCache('hot')
   await loadStations()
-  if (!searchQ.value) {
-    try {
-      await loadCatalog('hot')
-    } catch {
-      /* 公共目录不可用时静默 */
-    }
-  }
+  runIdle(() => {
+    prefetchCatalogScopes(['hot', 'cn'], { force: true }).catch(() => {})
+  }, 900)
 })
 
 onUnmounted(() => {
@@ -1612,6 +1786,7 @@ onUnmounted(() => {
   --rx-lcd-text: #e2ecca;
   --rx-dark: #30362d;
   --rx-serif: var(--serif);
+  --rx-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --rx-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
   --rx-dock-h: 90px;
   --rx-mobile-nav: var(--mobile-nav-height, 56px);
@@ -1675,9 +1850,10 @@ onUnmounted(() => {
 }
 .brand-cn {
   display: block;
-  font-family: var(--rx-serif);
+  font-family: var(--rx-sans);
   font-size: 19px;
-  letter-spacing: 0.16em;
+  font-weight: 700;
+  letter-spacing: 0.12em;
   color: var(--rx-ink);
 }
 .brand-en {
@@ -1705,9 +1881,10 @@ onUnmounted(() => {
   border: 0;
   border-radius: 999px;
   padding: 8px 16px;
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
+  font-family: var(--rx-sans);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
   color: var(--rx-muted);
   background: transparent;
   cursor: pointer;
@@ -1746,6 +1923,13 @@ html[data-theme="dark"] .pill.active:hover {
   background: linear-gradient(180deg, #c96f4c 0%, #b35a35 100%);
   color: #fff7e9;
 }
+html[data-theme="dark"] .signal-pill {
+  border-color: rgba(216, 201, 180, 0.28);
+  background: rgba(36, 30, 24, 0.92);
+  color: #f3ebdc;
+}
+html[data-theme="dark"] .signal-pill.live { color: #9dca9a; }
+html[data-theme="dark"] .signal-pill.buffering { color: #e0b35a; }
 
 .header-meta {
   display: flex;
@@ -1756,15 +1940,21 @@ html[data-theme="dark"] .pill.active:hover {
 .signal-pill {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   border-radius: 999px;
   border: 1px solid var(--rx-line);
-  background: color-mix(in srgb, var(--rx-cream) 70%, transparent);
-  padding: 8px 12px;
-  font-size: 9px;
-  letter-spacing: 0.14em;
-  color: var(--rx-muted);
+  background: color-mix(in srgb, var(--rx-cream) 88%, transparent);
+  padding: 8px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  color: var(--rx-ink);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
+.signal-pill.live { color: #3f6b45; }
+.signal-pill.buffering { color: #9a6a1e; }
 .clock-block { text-align: right; }
 .clock {
   margin: 0;
@@ -1844,9 +2034,9 @@ html[data-theme="dark"] .pill.active:hover {
 }
 .eyebrow p, .eyebrow-sm {
   margin: 0;
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.34em;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--rx-muted-soft);
 }
@@ -1871,11 +2061,11 @@ html[data-theme="dark"] .pill.active:hover {
 .hero-copy { max-width: 760px; }
 .hero-title, .tab-title {
   margin: 16px 0 0;
-  font-family: var(--rx-serif);
+  font-family: var(--rx-sans);
   font-size: clamp(32px, 5vw, 56px);
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  font-weight: 700;
   color: var(--rx-ink);
 }
 .hero-title em {
@@ -1886,9 +2076,9 @@ html[data-theme="dark"] .pill.active:hover {
 .hero-lead {
   margin: 18px 0 0;
   max-width: 570px;
-  font-size: 13px;
-  line-height: 1.95;
-  letter-spacing: 0.02em;
+  font-size: 15px;
+  line-height: 1.75;
+  letter-spacing: 0.01em;
   color: var(--rx-muted);
 }
 .hero-stats {
@@ -1899,16 +2089,17 @@ html[data-theme="dark"] .pill.active:hover {
 }
 .stat-num {
   margin: 0;
-  font-family: var(--rx-serif);
+  font-family: var(--rx-sans);
   font-size: 30px;
+  font-weight: 700;
   line-height: 1;
   color: var(--rx-ink);
 }
 .stat-num.accent { color: var(--rx-accent-deep); }
 .stat-label {
   margin: 8px 0 0;
-  font-size: 9px;
-  letter-spacing: 0.16em;
+  font-size: 13px;
+  letter-spacing: 0.06em;
   color: var(--rx-muted);
 }
 
@@ -1945,7 +2136,7 @@ html[data-theme="dark"] .pill.active:hover {
   border-radius: 32px;
   border: 1px solid rgba(255, 250, 240, 0.9);
   background: linear-gradient(150deg, #f6efe2 0%, #e5d7c1 56%, #d4c1a5 100%);
-  padding: 10px;
+  padding: 8px;
   box-shadow:
     0 44px 70px -38px rgba(74, 54, 34, 0.9),
     0 12px 24px -18px rgba(74, 54, 34, 0.45);
@@ -1971,7 +2162,7 @@ html[data-theme="dark"] .pill.active:hover {
   border-radius: 24px;
   border: 1px solid rgba(197, 176, 146, 0.75);
   background: linear-gradient(140deg, #f9f3e8, #ecdfca 58%, #e8dac4);
-  padding: 18px 20px 16px;
+  padding: 8px 12px 8px;
   box-shadow:
     inset 0 2px 2px rgba(255, 255, 255, 0.95),
     inset 0 -5px 18px rgba(117, 92, 62, 0.13);
@@ -1995,7 +2186,7 @@ html[data-theme="dark"] .pill.active:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 14px;
+  padding-bottom: 4px;
 }
 .device-brand { display: flex; align-items: center; gap: 12px; }
 .mini-knob {
@@ -2049,15 +2240,15 @@ html[data-theme="dark"] .pill.active:hover {
   flex: 1;
   display: grid;
   grid-template-columns: minmax(120px, 0.88fr) minmax(0, 1.12fr);
-  gap: 16px;
+  gap: 10px;
   min-height: 0;
 }
 
-.speaker { position: relative; min-height: 240px; height: 100%; }
+.speaker { position: relative; min-height: 124px; height: 100%; }
 .speaker-frame {
   position: relative;
   height: 100%;
-  min-height: 240px;
+  min-height: 124px;
   overflow: hidden;
   border-radius: 20px;
   border: 1px solid #b19674;
@@ -2067,7 +2258,7 @@ html[data-theme="dark"] .pill.active:hover {
 }
 .speaker-mesh {
   height: 100%;
-  min-height: 220px;
+  min-height: 108px;
   border-radius: 13px;
   border: 1px solid #6b5947;
   background:
@@ -2121,9 +2312,9 @@ html[data-theme="dark"] .pill.active:hover {
   border-radius: 999px;
   border: 1px solid #ccbba4;
   background: #f1e6d6;
-  padding: 4px 12px;
-  font-size: 7px;
-  letter-spacing: 0.2em;
+  padding: 5px 12px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
   color: #8c7358;
   box-shadow: 0 3px 7px rgba(90, 68, 45, 0.18);
   white-space: nowrap;
@@ -2133,7 +2324,7 @@ html[data-theme="dark"] .pill.active:hover {
 .controls {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 6px;
   min-width: 0;
   min-height: 0;
   height: 100%;
@@ -2145,7 +2336,7 @@ html[data-theme="dark"] .pill.active:hover {
   border-radius: 16px;
   border: 1px solid #202a22;
   background: linear-gradient(150deg, #4b5948, #2a342c 72%);
-  padding: 14px;
+  padding: 8px 10px;
   color: var(--rx-lcd-text);
   box-shadow:
     0 2px 0 rgba(255, 255, 255, 0.46),
@@ -2190,28 +2381,42 @@ html[data-theme="dark"] .pill.active:hover {
 .lcd-mode {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  min-width: 3.6em;
   border-radius: 999px;
   border: 1px solid rgba(216, 195, 143, 0.25);
   background: rgba(216, 195, 143, 0.1);
   padding: 2px 8px;
-  font-size: 7px;
+  font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.06em;
   color: #e4d5a8;
+  box-sizing: border-box;
 }
 .lcd-mode.live { animation: blink-live 1.2s step-end infinite; }
 .lcd-mode.buf {
   color: #ffe08a;
-  border-color: rgba(255, 224, 138, 0.3);
+  border-color: rgba(255, 224, 138, 0.45);
+  background: rgba(255, 224, 138, 0.12);
   animation: blink-buf 0.9s ease-in-out infinite;
 }
-.lcd-title {
+.lcd-mid {
   position: relative;
   z-index: 1;
-  margin: 10px 0 0;
+  margin: 2px 0 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.lcd-title {
+  margin: 0;
+  min-width: 0;
+  flex: 1 1 auto;
   font-family: var(--rx-serif);
-  font-size: 22px;
+  font-size: 18px;
   line-height: 1.2;
   letter-spacing: 0.03em;
   white-space: nowrap;
@@ -2219,22 +2424,47 @@ html[data-theme="dark"] .pill.active:hover {
   text-overflow: ellipsis;
   text-shadow: 0 0 10px rgba(226, 236, 202, 0.25);
 }
-.lcd-sub {
-  position: relative;
-  z-index: 1;
-  margin: 6px 0 0;
-  font-size: 9px;
-  letter-spacing: 0.12em;
-  color: #aebda4;
+.lcd-tune {
+  margin: 0;
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1.2;
+  color: #ffe08a;
+  text-shadow: 0 0 10px rgba(255, 224, 138, 0.35);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  animation: lcd-tune-pulse 1.1s ease-in-out infinite;
 }
-.lcd.buffering .lcd-sub { color: #ffe08a; }
+.lcd-tune-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.lcd-tune-dots i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.25;
+  animation: lcd-tune-dot 1.05s ease-in-out infinite;
+}
+.lcd-tune-dots i:nth-child(2) { animation-delay: 0.18s; }
+.lcd-tune-dots i:nth-child(3) { animation-delay: 0.36s; }
+@keyframes lcd-tune-pulse {
+  0%, 100% { opacity: 0.72; }
+  50% { opacity: 1; }
+}
+@keyframes lcd-tune-dot {
+  0%, 100% { opacity: 0.2; transform: translateY(0); }
+  40% { opacity: 1; transform: translateY(-1px); }
+}
 .lcd-bottom {
   position: relative;
   z-index: 1;
-  margin-top: 12px;
+  margin-top: 4px;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -2262,7 +2492,7 @@ html[data-theme="dark"] .pill.active:hover {
   transition: height 0.12s ease;
 }
 .signal-bars.tall {
-  height: 56px;
+  height: 26px;
   min-width: 0;
 }
 .signal-bars.tall i { background: rgba(163, 78, 49, 0.7); }
@@ -2355,7 +2585,7 @@ html[data-theme="dark"] .pill.active:hover {
   padding-top: 4px;
 }
 .phys-key {
-  height: 54px;
+  height: 44px;
   border: 1px solid #c4b092;
   border-radius: 14px;
   color: #5b4938;
@@ -2366,15 +2596,10 @@ html[data-theme="dark"] .pill.active:hover {
     inset 0 1px 0 #fff;
   cursor: pointer;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  padding: 0;
   transition: transform 0.08s ease, filter 0.08s ease;
-}
-.phys-key span {
-  font-size: 7px;
-  letter-spacing: 0.08em;
 }
 .phys-key:hover:not(:disabled) { filter: brightness(1.03); }
 .phys-key:active:not(:disabled) {
@@ -2399,8 +2624,8 @@ html[data-theme="dark"] .pill.active:hover {
 }
 .phys-key.primary.buffering { animation: phys-buf-pulse 1.2s ease-in-out infinite; }
 .phys-spin {
-  width: 16px;
-  height: 16px;
+  width: 22px;
+  height: 22px;
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.35);
   border-top-color: #fff;
@@ -2432,7 +2657,7 @@ html[data-theme="dark"] .pill.active:hover {
   border-radius: 32px;
   border: 1px solid #d5c5b0;
   background: linear-gradient(150deg, #f8f2e7 0%, #efe4d2 100%);
-  padding: 22px 24px;
+  padding: 12px 16px;
   box-shadow:
     0 44px 70px -38px rgba(74, 54, 34, 0.72),
     0 12px 24px -18px rgba(74, 54, 34, 0.35),
@@ -2443,8 +2668,8 @@ html[data-theme="dark"] .pill.active:hover {
 .info-head { margin-bottom: 4px; }
 .info-brand { display: flex; gap: 16px; align-items: flex-start; min-width: 0; }
 .info-avatar {
-  width: 82px;
-  height: 82px;
+  width: 52px;
+  height: 52px;
   border-radius: 21px;
   overflow: hidden;
   flex-shrink: 0;
@@ -2459,10 +2684,11 @@ html[data-theme="dark"] .pill.active:hover {
 .info-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .avatar-code {
   margin: 0;
-  font-family: var(--rx-serif);
+  font-family: var(--rx-sans);
   font-size: 32px;
+  font-weight: 700;
   line-height: 1;
-  letter-spacing: -0.04em;
+  letter-spacing: 0.04em;
 }
 .info-avatar > span {
   font-size: 6px;
@@ -2483,11 +2709,12 @@ html[data-theme="dark"] .pill.active:hover {
   color: #9a7f61;
 }
 .info-copy h2 {
-  margin: 8px 0 0;
-  font-family: var(--rx-serif);
-  font-size: clamp(22px, 2.4vw, 32px);
+  margin: 2px 0 0;
+  font-family: var(--rx-sans);
+  font-size: clamp(18px, 2vw, 26px);
   line-height: 1.2;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
+  font-weight: 700;
   color: #33281e;
   white-space: nowrap;
   overflow: hidden;
@@ -2507,8 +2734,8 @@ html[data-theme="dark"] .pill.active:hover {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 18px;
-  padding: 12px 0;
+  margin-top: 8px;
+  padding: 8px 0;
   border-top: 1px solid #ddcfba;
   border-bottom: 1px solid #ddcfba;
 }
@@ -2582,12 +2809,12 @@ html[data-theme="dark"] .pill.active:hover {
 .info-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px 24px;
-  padding-top: 14px;
+  gap: 4px 20px;
+  padding-top: 8px;
 }
 .info-cell {
   border-bottom: 1px solid #e4d9c9;
-  padding-bottom: 12px;
+  padding-bottom: 6px;
 }
 .info-cell .k {
   margin: 0;
@@ -2615,9 +2842,18 @@ html[data-theme="dark"] .pill.active:hover {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 14px;
+  margin-top: 8px;
 }
-.tag-row.compact { margin-top: 12px; }
+.tag-row.compact { margin-top: 6px; }
+.tag-row.one-line {
+  display: block;
+  margin-top: 8px;
+  min-height: 28px;
+  line-height: 28px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .tag-chip {
   border-radius: 6px;
   border: 1px solid #d6c8b5;
@@ -2627,9 +2863,23 @@ html[data-theme="dark"] .pill.active:hover {
   letter-spacing: 0.05em;
   color: #826d56;
 }
+.tag-row.one-line .tag-chip {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 6px;
+  max-width: 7.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tag-row.one-line .tag-chip:last-child { margin-right: 0; }
+.tag-chip.muted {
+  opacity: 0.7;
+  border-style: dashed;
+}
 .homepage-link {
   display: inline-block;
-  margin-top: 12px;
+  margin-top: 6px;
   font-size: 12px;
   color: var(--rx-accent-deep);
   text-decoration: none;
@@ -2638,11 +2888,10 @@ html[data-theme="dark"] .pill.active:hover {
 
 .signal-card {
   margin-top: auto;
-  padding-top: 18px;
   border-radius: 18px;
   border: 1px solid #cdbda7;
   background: #eee4d3;
-  padding: 16px;
+  padding: 8px 12px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
 }
 .signal-card-head,
@@ -2668,10 +2917,10 @@ html[data-theme="dark"] .pill.active:hover {
 }
 .signal-card-head .dot,
 .signal-card-foot .dot { background: var(--rx-accent); width: 6px; height: 6px; }
-.signal-card .signal-bars { margin: 14px 0; }
+.signal-card .signal-bars { margin: 4px 0; }
 .signal-card-foot {
   border-top: 1px solid #d7c7b2;
-  padding-top: 12px;
+  padding-top: 6px;
 }
 .signal-card-foot span { display: inline-flex; align-items: center; gap: 6px; }
 
@@ -2700,11 +2949,11 @@ html[data-theme="dark"] .pill.active:hover {
 }
 .section-title {
   margin: 6px 0 0;
-  font-family: var(--rx-serif);
+  font-family: var(--rx-sans);
   font-size: 23px;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.04em;
   color: var(--rx-ink);
-  font-weight: 500;
+  font-weight: 700;
 }
 .section-title span {
   margin-left: 8px;
@@ -2800,8 +3049,9 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
   display: grid;
   place-items: center;
   color: #fff3de;
-  font-family: var(--rx-serif);
+  font-family: var(--rx-sans);
   font-size: 14px;
+  font-weight: 700;
   position: relative;
 }
 .preview-cover img { width: 100%; height: 100%; object-fit: cover; }
@@ -2871,9 +3121,9 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
 }
 .dir-cta-top p {
   margin: 0;
-  font-size: 8px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.28em;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   color: #c7b99f;
 }
@@ -2881,30 +3131,30 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
   border-radius: 999px;
   border: 1px solid rgba(200, 185, 151, 0.2);
   background: rgba(200, 185, 151, 0.1);
-  padding: 4px 10px;
-  font-size: 8px;
-  letter-spacing: 0.1em;
+  padding: 6px 12px;
+  font-size: 13px;
+  letter-spacing: 0.04em;
   color: #e1d4b9;
 }
 .dir-cta h2 {
   position: relative;
   margin: 16px 0 0;
-  max-width: 330px;
-  font-family: var(--rx-serif);
-  font-size: 25px;
-  line-height: 1.4;
+  max-width: 360px;
+  font-family: var(--rx-sans);
+  font-size: 26px;
+  line-height: 1.35;
   letter-spacing: 0.02em;
-  font-weight: 500;
+  font-weight: 700;
   color: #f4ebdc;
 }
 .dir-cta-lead {
   position: relative;
   margin: 12px 0 0;
-  max-width: 340px;
-  font-size: 10px;
-  line-height: 1.8;
-  letter-spacing: 0.03em;
-  color: #b9ae9b;
+  max-width: 380px;
+  font-size: 14px;
+  line-height: 1.7;
+  letter-spacing: 0.01em;
+  color: #d4c8b4;
 }
 .dir-cta-tags {
   position: relative;
@@ -2917,9 +3167,9 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
   border-radius: 999px;
   border: 1px solid rgba(221, 208, 181, 0.15);
   background: rgba(241, 232, 215, 0.1);
-  padding: 4px 10px;
-  font-size: 8px;
-  letter-spacing: 0.1em;
+  padding: 6px 12px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
   color: #ded1b8;
 }
 .dir-cta-foot {
@@ -2931,9 +3181,9 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
-  font-size: 9px;
-  font-weight: 500;
-  letter-spacing: 0.12em;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
   color: #e6d9c1;
 }
 .mini-bars {
@@ -3045,10 +3295,11 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
 }
 .side-count .big {
   margin: 0;
-  font-family: var(--rx-serif);
+  font-family: var(--rx-sans);
   font-size: 72px;
+  font-weight: 700;
   line-height: 0.9;
-  letter-spacing: -0.05em;
+  letter-spacing: -0.04em;
   color: #3a2e24;
 }
 .side-count-copy {
@@ -3144,8 +3395,9 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
   bottom: 14px;
   z-index: 1;
   margin: 0;
-  font-family: var(--rx-serif);
+  font-family: var(--rx-sans);
   font-size: 22px;
+  font-weight: 700;
   line-height: 1;
   letter-spacing: 0.04em;
   max-width: calc(100% - 28px);
@@ -3158,29 +3410,26 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
   display: flex;
   flex-direction: column;
   flex: 1;
-  padding: 16px;
+  gap: 0;
+  padding: 12px 14px 14px;
 }
-.card-title-row {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-}
-.card-title-row h3 {
+.card-name {
   margin: 0;
-  font-family: var(--rx-serif);
-  font-size: 17px;
+  font-family: var(--rx-sans);
+  font-size: 15px;
+  line-height: 1.35;
   letter-spacing: 0.02em;
   color: #3b2f24;
-  font-weight: 500;
+  font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.card-title-row p {
-  margin: 4px 0 0;
-  font-size: 11px;
-  letter-spacing: 0.04em;
+.card-category {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
   color: #927b63;
   white-space: nowrap;
   overflow: hidden;
@@ -3200,10 +3449,15 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
 }
 .card-actions {
   margin-top: auto;
-  padding-top: 14px;
+  padding-top: 12px;
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.card-actions .btn-ghost,
+.card-actions .btn-play {
+  flex: 1;
+  min-width: 0;
 }
 .icon-btn {
   box-sizing: border-box;
@@ -3278,10 +3532,10 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
 .dir-hero-grid { position: relative; }
 .dir-hero-lead {
   margin: 16px 0 0;
-  max-width: 520px;
-  font-size: 11px;
-  line-height: 1.9;
-  color: #b9ae9b;
+  max-width: 560px;
+  font-size: 15px;
+  line-height: 1.7;
+  color: #d4c8b4;
 }
 .dir-search {
   margin-top: 22px;
@@ -3298,11 +3552,11 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
 .dir-search input {
   flex: 1;
   min-width: 0;
-  height: 36px;
+  height: 42px;
   border: 0;
   background: transparent;
-  padding: 0 10px;
-  font-size: 12px;
+  padding: 0 12px;
+  font-size: 15px;
   color: #44362a;
   outline: none;
 }
@@ -3311,10 +3565,10 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
   border-radius: 12px;
   background: var(--rx-accent-deep);
   color: #fff7e9;
-  padding: 10px 16px;
-  font-size: 9px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
+  padding: 10px 18px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
   cursor: pointer;
 }
 .dir-search button:disabled { opacity: 0.6; cursor: not-allowed; }
@@ -3323,9 +3577,9 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
   display: flex;
   flex-wrap: wrap;
   gap: 18px;
-  font-size: 8px;
-  letter-spacing: 0.1em;
-  color: #a89c87;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  color: #c9b89f;
 }
 .dir-meta span { display: inline-flex; align-items: center; gap: 8px; }
 
@@ -3338,30 +3592,89 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
   flex-wrap: wrap;
   margin-bottom: 18px;
 }
-.chip-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid var(--rx-line);
+  background: color-mix(in srgb, var(--rx-cream) 82%, transparent);
+}
 .filter-chip {
   border-radius: 999px;
-  border: 1px solid #d0c0aa;
-  background: rgba(247, 240, 228, 0.7);
-  color: #77624c;
-  padding: 8px 16px;
-  font-size: 9px;
-  font-weight: 500;
-  letter-spacing: 0.08em;
+  border: 0;
+  background: transparent;
+  color: var(--rx-muted);
+  padding: 8px 18px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
   cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
 }
-.filter-chip:hover:not(:disabled) { background: #f2e7d8; border-color: #bba68a; }
+.filter-chip:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--rx-cream-deep) 80%, transparent);
+  color: var(--rx-ink);
+}
 .filter-chip.active {
-  border-color: transparent;
   background: var(--rx-wood);
   color: #f8f0e3;
-  box-shadow: 0 4px 10px rgba(62, 52, 41, 0.2);
+  box-shadow: 0 4px 12px rgba(62, 52, 41, 0.24);
 }
 .filter-chip:disabled { opacity: 0.55; cursor: default; }
+
+html[data-theme="dark"] .chip-row {
+  border-color: rgba(216, 201, 180, 0.16);
+  background: rgba(22, 18, 14, 0.72);
+}
+html[data-theme="dark"] .filter-chip {
+  color: rgba(201, 191, 173, 0.55);
+}
+html[data-theme="dark"] .filter-chip:hover:not(:disabled) {
+  background: rgba(74, 63, 50, 0.55);
+  color: #f3ebdc;
+}
+html[data-theme="dark"] .filter-chip.active {
+  background: linear-gradient(180deg, #c46742 0%, #a94e31 100%);
+  color: #fff7e9;
+  box-shadow:
+    0 4px 14px -4px rgba(169, 78, 49, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+html[data-theme="dark"] .filter-chip.active:hover:not(:disabled) {
+  background: linear-gradient(180deg, #c96f4c 0%, #b35a35 100%);
+  color: #fff7e9;
+}
+.dir-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+.filter-chip.refresh {
+  border: 1px solid var(--rx-line);
+  background: color-mix(in srgb, var(--rx-cream-deep) 70%, transparent);
+  color: var(--rx-ink);
+}
+.filter-chip.refresh:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--rx-accent) 45%, var(--rx-line));
+  color: var(--rx-accent-deep);
+}
+html[data-theme="dark"] .filter-chip.refresh {
+  border-color: rgba(216, 201, 180, 0.22);
+  background: rgba(58, 49, 40, 0.75);
+  color: #e8dcc8;
+}
+html[data-theme="dark"] .filter-chip.refresh:hover:not(:disabled) {
+  background: rgba(74, 63, 50, 0.9);
+  color: #fff7e9;
+}
 .result-count {
   margin: 0;
-  font-size: 9px;
-  letter-spacing: 0.08em;
+  font-size: 13px;
+  letter-spacing: 0.02em;
   color: var(--rx-muted);
 }
 .result-count strong {
@@ -3385,8 +3698,8 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  font-size: 8px;
-  letter-spacing: 0.1em;
+  font-size: 13px;
+  letter-spacing: 0.02em;
   color: var(--rx-muted);
 }
 .rx-footer p { margin: 0; }
@@ -3666,6 +3979,7 @@ html[data-theme="dark"] .edit-foot { border-top-color: var(--rx-line); }
   padding: 14px 22px 20px;
   border-top: 1px solid #e2d6c6;
 }
+.edit-foot-spacer { flex: 1; }
 .cover-picker {
   width: 64px;
   height: 64px;
@@ -3721,51 +4035,134 @@ html[data-theme="dark"] .edit-foot { border-top-color: var(--rx-line); }
   .device-body { grid-template-columns: 1fr; }
   .speaker,
   .speaker-frame,
-  .speaker-mesh { min-height: 200px; }
+  .speaker-mesh { min-height: 108px; }
   .dock-meta { display: none; }
 }
 
 @media (max-width: 768px) {
   .radio-page {
-    padding-bottom: calc(var(--rx-dock-h) + var(--rx-mobile-nav) + env(safe-area-inset-bottom, 0px) + 16px);
+    --rx-dock-h: 72px;
+    padding-bottom: calc(var(--rx-dock-h) + var(--rx-mobile-nav) + env(safe-area-inset-bottom, 0px) + 8px);
   }
+  .clock-block,
+  .brand-en,
+  .hero .eyebrow,
+  .hero-lead { display: none; }
   .rx-dock {
     bottom: calc(var(--rx-mobile-nav) + env(safe-area-inset-bottom, 0px));
-    padding-bottom: 8px;
+    padding: 0 10px 8px;
   }
   .desktop-only { display: none !important; }
   .rx-header {
-    padding: 12px 14px 6px;
-    gap: 10px;
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 8px 12px 6px;
+    gap: 8px;
+    background: color-mix(in srgb, var(--rx-bg) 92%, transparent);
+    backdrop-filter: blur(12px);
+  }
+  .header-meta { margin-left: 0; }
+  .brand { min-width: 0; }
+  .brand-mark { width: 36px; height: 36px; border-radius: 12px; }
+  .brand-cn {
+    font-size: 16px;
+    letter-spacing: 0.06em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .pill-nav {
     order: 3;
+    grid-column: 1 / -1;
     width: 100%;
     justify-content: stretch;
+    padding: 4px;
   }
-  .pill { flex: 1; text-align: center; padding: 8px 8px; }
-  .brand-cn { font-size: 16px; letter-spacing: 0.1em; }
-  .rx-main { padding: 4px 14px 28px; }
-  .hero { padding-top: 8px; }
+  .pill {
+    flex: 1;
+    text-align: center;
+    min-height: 40px;
+    padding: 8px 4px;
+    font-size: 14px;
+    letter-spacing: 0;
+  }
+  .back-chip { height: 36px; padding: 0 12px; font-size: 13px; }
+  .rx-main { padding: 0 12px 16px; }
+  .hero { padding: 6px 0 12px; gap: 12px; }
+  .hero-title, .tab-title { margin-top: 0; font-size: 26px; }
   .hero-stats {
     width: 100%;
-    border-left: 0;
-    padding-left: 0;
-    border-top: 1px solid #cbbba5;
-    padding-top: 16px;
+    gap: 18px;
+    border: 0;
+    padding: 0;
   }
-  .preview-scroll { max-height: min(360px, 48vh); }
-  .preview-list { grid-template-columns: 1fr; }
-  .phys-keys { grid-template-columns: repeat(4, 1fr); }
-  .phys-key span { display: none; }
-  .device-chassis { border-radius: 28px; padding: 8px; }
-  .device-face { border-radius: 22px; padding: 14px; }
+  .stat-num { font-size: 22px; }
+  .stat-label { font-size: 12px; letter-spacing: 0.02em; }
+  .speaker,
+  .speaker-frame,
+  .speaker-mesh { min-height: 72px; }
+  .stay-chip {
+    max-width: calc(100% - 12px);
+    font-size: 11px;
+    letter-spacing: 0;
+    padding: 4px 10px;
+  }
+  .lcd { padding: 10px 12px; }
+  .lcd-title { font-size: 16px; }
+  .phys-slider { height: 18px; }
+  .phys-slider::-webkit-slider-thumb { width: 28px; height: 40px; }
+  .phys-slider::-moz-range-thumb { width: 28px; height: 40px; }
+  .phys-keys { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .phys-key { height: 48px; border-radius: 12px; }
+  .device-chassis { border-radius: 22px; padding: 6px; }
+  .device-face { border-radius: 18px; padding: 12px; }
   .device-foot { display: none; }
-  .info-panel { padding: 16px; border-radius: 22px; }
-  .info-avatar { width: 64px; height: 64px; border-radius: 16px; }
-  .dir-hero { padding: 22px 18px; border-radius: 24px; }
-  .station-grid { grid-template-columns: 1fr; }
-  .dock-inner { padding: 10px 12px; }
+  .device-bottom { display: none; }
+  .info-panel { padding: 14px; border-radius: 20px; }
+  .info-avatar { width: 56px; height: 56px; border-radius: 16px; }
+  .info-divider { flex-wrap: wrap; }
+  .preview-scroll { max-height: min(320px, 42vh); }
+  .preview-list { grid-template-columns: 1fr; }
+  .dir-hero { padding: 18px 14px; border-radius: 20px; }
+  .dir-hero-lead { font-size: 14px; }
+  .dir-search { max-width: none; }
+  .dir-cta { padding: 16px; border-radius: 20px; }
+  .dir-cta h2 { font-size: 22px; }
+  .dir-cta-tags span { font-size: 12px; }
+  .tab-actions { width: 100%; }
+  .tab-actions .btn-ghost,
+  .tab-actions .btn-accent { flex: 1; min-height: 40px; }
+  .mine-side { display: none; }
+  .mine-layout { display: block; }
+  .station-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .card-art { height: 112px; }
+  .card-actions { gap: 6px; padding-top: 8px; }
+  .card-actions .btn-ghost.sm,
+  .card-actions .btn-play { padding: 8px 6px; font-size: 12px; }
+  .rx-footer {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    margin-top: 20px;
+    padding: 16px 0;
+    font-size: 12px;
+  }
+  .dock-inner { gap: 8px; padding: 8px 10px; border-radius: 16px; }
+  .dock-cover { width: 36px; height: 36px; }
+  .dock-status { font-size: 11px; letter-spacing: 0.02em; text-transform: none; }
+  .dock-name { font-size: 13px; margin-top: 2px; }
+  .dock-btn { width: 40px; height: 40px; }
+  .dock-btn.play { width: 46px; height: 46px; }
+  .edit-mask { align-items: flex-end; padding: 0; }
+  .edit-sheet {
+    width: 100%;
+    max-height: min(92dvh, 760px);
+    border-radius: 20px 20px 0 0;
+  }
 }
 
 @media (min-width: 769px) {
@@ -3968,10 +4365,10 @@ html[data-theme="dark"] .station-card {
 html[data-theme="dark"] .station-card:hover {
   border-color: rgba(216, 201, 180, 0.32);
 }
-html[data-theme="dark"] .card-title-row h3 {
+html[data-theme="dark"] .card-name {
   color: #f3ebdc;
 }
-html[data-theme="dark"] .card-title-row p {
+html[data-theme="dark"] .card-category {
   color: #c9b89f;
 }
 html[data-theme="dark"] .pulse-dot {

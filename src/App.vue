@@ -1662,9 +1662,9 @@ onUnmounted(() => {
 }
 .logo h1 {
   font-size: 15px;
-  font-weight: 650;
-  letter-spacing: 0.12em;
-  font-family: var(--serif);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  font-family: inherit;
 }
 .logo-sub {
   font-size: 10px;
@@ -2145,9 +2145,9 @@ html:not([data-theme="light"]) .nav-item.pending svg:not(.mood-map-icon) { color
     gap: 8px;
     min-width: 0;
     font-size: 15px;
-    font-weight: 650;
-    letter-spacing: 0.08em;
-    font-family: var(--serif);
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    font-family: inherit;
     color: var(--text);
   }
   .mobile-brand span {

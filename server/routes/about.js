@@ -31,17 +31,26 @@ export const aboutRouter = Router()
 const REPO = 'jia070310/lemon-muisc'
 const REPO_URL = `https://github.com/${REPO}`
 /**
- * GitHub Release 加速节点（来自公共加速站聚合的贡献/测绘节点）。
- * 每次加速下载前对节点做 Range 短测速，按实测吞吐排序后再拉取。
+ * GitHub Release 加速节点。
+ * 每次加速下载前对节点做 Range 短测速，按实测吞吐排序后再拉取（稳定快的优先）。
+ * 2026-03 实测：gh-proxy.org / v4.gh-proxy.org / gh.qfmc0721.cc.cd 可用；
+ * ghproxy.net、mirror.ghproxy.com、gh.llkk.cc、ghpr.cc 等超时或 5xx，已剔除。
+ * @see https://gh-proxy.org/ @see https://v4.gh-proxy.org/
  */
 const GITHUB_ASSET_MIRROR_HOSTS = [
-  // 贡献节点
+  // 优先候选（近期实测可用，仍会再测速排序）
+  'gh-proxy.org',
+  'v4.gh-proxy.org',
+  'gh.qfmc0721.cc.cd',
+  'cdn.gh-proxy.com',
+  'ghfast.top',
+  'gh.monlor.com',
   'gh.dpik.top',
+  'ghp.keleyaa.com',
+  'gh.sixyin.com',
+  // 其它贡献节点（测速失败的会自动排后，最终回落 GitHub 直连）
   'github.tbap.top',
   'ghfile.geekertao.top',
-  'ghproxy.net',
-  'cdn.gh-proxy.com',
-  'github.dpik.top',
   'j.1lin.dpdns.org',
   'github.starrlzy.cn',
   'github-proxy.memory-echoes.cn',
@@ -77,19 +86,11 @@ const GITHUB_ASSET_MIRROR_HOSTS = [
   'github.gohj99.site',
   'githubproxy.gohj99.site',
   'ghproxy.icu',
-  // 测绘/常用
-  'ghfast.top',
-  'gh.llkk.cc',
-  'mirror.ghproxy.com',
   'gh.ddlc.top',
-  'gh.sixyin.com',
-  'gh.monlor.com',
   'git.669966.xyz',
-  'ghpr.cc',
   'gh.tryxd.cn',
   'github.geekery.cn',
   'gh.idayer.com',
-  'ghp.keleyaa.com',
 ]
 /** @deprecated 仅用于前端展示示例加速链 */
 const GITHUB_ASSET_MIRROR_PREFIXES = GITHUB_ASSET_MIRROR_HOSTS.map((h) => `https://${h}/`)

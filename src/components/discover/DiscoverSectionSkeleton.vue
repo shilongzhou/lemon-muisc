@@ -12,7 +12,7 @@
 
     <template v-else-if="variant === 'songs'">
       <div class="sk-song-grid">
-        <div v-for="i in 6" :key="i" class="sk-song-row">
+        <div v-for="i in songCount" :key="i" class="sk-song-row">
           <div class="sk-cover sm" />
           <div class="sk-song-meta">
             <div class="sk-line" />
@@ -71,14 +71,21 @@ onUnmounted(() => window.removeEventListener('resize', onResize))
 const playlistCount = computed(() => {
   if (width.value <= 480) return 4
   if (width.value <= 720) return 6
-  if (width.value <= 960) return 8
-  return 10
+  if (width.value <= 1100) return 8
+  return 14
+})
+
+const songCount = computed(() => {
+  if (width.value <= 560) return 4
+  if (width.value <= 1100) return 8
+  return 14
 })
 
 const albumCount = computed(() => {
   if (width.value <= 480) return 4
   if (width.value <= 720) return 6
-  return 10
+  if (width.value <= 1100) return 8
+  return 14
 })
 </script>
 
@@ -116,10 +123,10 @@ const albumCount = computed(() => {
   gap: 14px 12px;
 }
 .sk-grid.playlists {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 .sk-grid.albums {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 .sk-cell { min-width: 0; }
 .sk-cover {
@@ -149,8 +156,8 @@ const albumCount = computed(() => {
 
 .sk-song-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px 12px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px 10px;
 }
 .sk-song-row {
   display: flex;
@@ -209,17 +216,17 @@ const albumCount = computed(() => {
   }
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1100px) {
   .sk-grid.playlists,
   .sk-grid.albums { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .sk-song-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sk-song-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 720px) {
   .sk-grid.playlists,
   .sk-grid.albums { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-@media (max-width: 640px) {
-  .sk-song-grid { grid-template-columns: 1fr; }
+@media (max-width: 560px) {
+  .sk-song-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 480px) {
   .sk-grid.playlists,

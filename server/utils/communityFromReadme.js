@@ -263,7 +263,7 @@ function isSaneQrOrigin(origin) {
 function describeFetchSource(url) {
   if (/jsdelivr\.net/i.test(url)) return 'jsDelivr'
   if (/api\.github\.com/i.test(url)) return 'GitHub API'
-  if (/ghproxy|ghfast|gh\.|mirror\.|cdn\.gh-proxy|git\.669966/i.test(url)) return '加速节点'
+  if (/ghproxy|ghfast|gh-proxy|qfmc0721|gh\.|mirror\.|cdn\.gh-proxy|git\.669966/i.test(url)) return '加速节点'
   return '直连'
 }
 

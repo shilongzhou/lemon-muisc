@@ -1,4 +1,5 @@
 import needle from 'needle'
+import { buildGithubAccelerateUrls, rawToJsdelivrUrls } from './githubAccelerate.js'
 
 const MAX_SCRIPT_BYTES = 5 * 1024 * 1024
 const FETCH_HEADERS = {
@@ -61,7 +62,9 @@ export function unwrapSourceProxyUrl(input) {
     host === 'cors.isteed.cc'
     || host === 'corsproxy.io'
     || host === 'cors-anywhere.herokuapp.com'
-    || /(?:^|\.)(?:ghproxy\.(?:com|net)|ghfast\.top|gitmirror\.com|kkgithub\.com)$/i.test(host)
+    || /(?:^|\.)(?:ghproxy\.(?:com|net|icu)|ghfast\.top|gitmirror\.com|kkgithub\.com|gh-proxy\.(?:org|com)|gh\.qfmc0721\.cc\.cd)$/i.test(host)
+    || host === 'v4.gh-proxy.org'
+    || host === 'cdn.gh-proxy.com'
     || /^cors[.-]/i.test(host)
   )
   if (!isProxyHost) return raw
@@ -111,7 +114,7 @@ function isGithubHost(url) {
 }
 
 function alreadyProxied(url) {
-  return /ghproxy|ghfast|gitmirror|jsdelivr\.net|kkgithub|gitdl\.cn|cors\.isteed\.cc/i.test(url)
+  return /ghproxy|ghfast|gh-proxy|gitmirror|jsdelivr\.net|kkgithub|gitdl\.cn|cors\.isteed\.cc|qfmc0721/i.test(url)
 }
 
 function toJsdelivr(rawUrl) {
@@ -150,15 +153,14 @@ function jsdelivrGhToRawList(url) {
 function githubMirrorCandidates(rawUrl) {
   const normalized = normalizeSourceScriptUrl(rawUrl)
   if (!normalized || !isGithubHost(normalized)) return normalized ? [normalized] : []
-  const mirrors = [
-    normalized,
-    `https://ghfast.top/${normalized}`,
-    `https://ghproxy.net/${normalized}`,
-    `https://mirror.ghproxy.com/${normalized}`,
-  ]
-  const cdn = toJsdelivr(normalized)
-  if (cdn) mirrors.splice(1, 0, ...expandJsdelivrHosts(cdn))
-  return [...new Set(mirrors)]
+  // 代理节点（已测可用优先）→ jsDelivr → 直连，见 githubAccelerate.js
+  const mirrors = buildGithubAccelerateUrls(normalized, {
+    jsdelivr: [
+      ...(toJsdelivr(normalized) ? expandJsdelivrHosts(toJsdelivr(normalized)) : []),
+      ...rawToJsdelivrUrls(normalized),
+    ],
+  })
+  return mirrors
 }
 
 export function sourceScriptFetchCandidates(url) {
