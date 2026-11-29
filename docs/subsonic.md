@@ -218,8 +218,8 @@ App（Subsonic `/rest`）与柠檬 Web 共用**同一用户账号下的服务端
 
 | 能力 | 链接 | 主要参数 |
 | --- | --- | --- |
-| 公共目录 | [`getPublicRadioStations`](http://127.0.0.1:7983/rest/getPublicRadioStations.view) | `scope=hot\|cn`（默认 `hot`）；`size` / `limit`（默认 40，最大 100） |
-| 搜索 | [`searchPublicRadio`](http://127.0.0.1:7983/rest/searchPublicRadio.view) | `query` / `q`；可选 `tag`、`countrycode` / `cc`、`country`；`size` / `limit` |
+| 公共目录 | [`getPublicRadioStations`](http://127.0.0.1:7983/rest/getPublicRadioStations.view) | `scope=hot\|cn`（默认 `hot`）；`size` / `limit`（默认 40，最大 100）；`offset`（换页） |
+| 搜索 | [`searchPublicRadio`](http://127.0.0.1:7983/rest/searchPublicRadio.view) | `query` / `q`；可选 `tag`、`countrycode` / `cc`、`country`；`size` / `limit`；`offset` |
 | 封面 | [`getCoverArt`](http://127.0.0.1:7983/rest/getCoverArt.view) | `id` = `rb-…`（有 favicon 时） |
 | 播放（可选） | [`stream`](http://127.0.0.1:7983/rest/stream.view) | `id` = `rb-…`；**优先**直连结果里的 `streamUrl` |
 | 收藏到我的电台 | [`createInternetRadioStation`](http://127.0.0.1:7983/rest/createInternetRadioStation.view) | `streamUrl`+`name`，或直接传 `id=rb-…` / `stationUuid`（服务端补全并标 `radio-browser`，与 Web 同源） |

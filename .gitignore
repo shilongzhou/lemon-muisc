@@ -69,6 +69,7 @@ config/download-staging/
 config/ADMIN_CREDENTIALS.txt
 config/desktop-protocol
 config/https.json
+config/dlna-cast-sessions.json
 config/ssl/
 certs/
 data/

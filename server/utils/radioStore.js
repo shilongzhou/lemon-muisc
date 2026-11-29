@@ -520,10 +520,11 @@ export async function getRadioBrowserStationByUuid(stationuuid) {
 /**
  * 公共目录快捷入口：hot=全球热门，cn=国内（countrycode=CN）
  */
-export async function listPublicRadioCatalog({ scope = 'hot', limit = 40 } = {}) {
+export async function listPublicRadioCatalog({ scope = 'hot', limit = 40, offset = 0 } = {}) {
   const next = String(scope || 'hot').toLowerCase() === 'cn' ? 'cn' : 'hot'
   return searchRadioBrowser({
     countrycode: next === 'cn' ? 'CN' : '',
     limit: next === 'cn' ? (limit || 48) : (limit || 24),
+    offset,
   })
 }

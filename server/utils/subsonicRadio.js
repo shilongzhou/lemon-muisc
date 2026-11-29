@@ -67,8 +67,8 @@ export function toPublicRadioStation(rb) {
 }
 
 /** 公共目录：hot / cn */
-export async function getPublicRadioStations({ scope = 'hot', size = 40 } = {}) {
-  const list = await listPublicRadioCatalog({ scope, limit: size })
+export async function getPublicRadioStations({ scope = 'hot', size = 40, offset = 0 } = {}) {
+  const list = await listPublicRadioCatalog({ scope, limit: size, offset })
   return list.map(toPublicRadioStation).filter(Boolean)
 }
 
@@ -79,6 +79,7 @@ export async function searchPublicRadioStations({
   countrycode = '',
   country = '',
   size = 40,
+  offset = 0,
 } = {}) {
   const list = await searchRadioBrowser({
     q: query,
@@ -86,6 +87,7 @@ export async function searchPublicRadioStations({
     countrycode,
     country,
     limit: size,
+    offset,
   })
   return list.map(toPublicRadioStation).filter(Boolean)
 }

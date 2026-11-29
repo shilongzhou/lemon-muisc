@@ -18,10 +18,10 @@
 
 内置 [Radio Browser](https://www.radio-browser.info/) 公共电台目录（用户贡献、非版权曲库）：
 
-1. 快捷筛选：**热门**（全球票选）/ **国内**（`countrycode=CN`）
+1. 快捷筛选：**热门**（全球票选）/ **国内**（`countrycode=CN`）；**换一批** 会随机换页并打乱列表
 2. 也可搜索电台名或风格（如 `jazz`、`古典`、`交通`）
 3. **播放** 直接开播，不自动写入收藏；卡片上的 **收藏**，或柠檬电台页「电台信息」右上角心形按钮，才会写入「我的电台」。我的电台空态会引导去 **全球公共频道**（即公共目录）。
-4. 仅代理检索元数据与解析播放列表，**不缓存**音频内容
+4. 进入电台页时会后台预载热门 / 国内目录到本机缓存，点开公共目录尽量秒开；仅代理检索元数据与解析播放列表，**不缓存**音频内容
 
 国内台同样来自社区贡献，覆盖不全且可能失效；央广等官方流若搜不到，可用自建直链添加。部分台可能有地区限制、证书问题或临时下线。
 
@@ -36,7 +36,7 @@
 | `PATCH` | `/radio/stations/:id` | 更新：`{ name?, url?, homepage?, tags?, favicon?, clearCover? }` |
 | `GET` | `/radio/stations/:id/cover` | 本地上传封面图片 |
 | `DELETE` | `/radio/stations/:id` | 移除 |
-| `GET` | `/radio/search?q=&countrycode=&tag=` | 代理 Radio Browser 搜索（`countrycode=CN` 为国内） |
+| `GET` | `/radio/search?q=&countrycode=&tag=&limit=&offset=&order=` | 代理 Radio Browser 搜索（`countrycode=CN` 为国内；`offset`/`order` 用于换页与排序） |
 | `POST` | `/radio/resolve` | 解析 m3u/pls → 可播直链 |
 
 播放取链与播客类似：`POST /play/url`，`source: "radio"`；已收藏台带 `radioStationId`，未收藏公共台可直接传 `streamUrl` / `url`。
@@ -57,8 +57,8 @@
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| `GET` | `/rest/getPublicRadioStations` | 热门 / 国内：`scope=hot\|cn`；`size` |
-| `GET` | `/rest/searchPublicRadio` | 搜索：`query` / `q`；可选 `tag`、`countrycode` |
+| `GET` | `/rest/getPublicRadioStations` | 热门 / 国内：`scope=hot\|cn`；`size`；`offset` |
+| `GET` | `/rest/searchPublicRadio` | 搜索：`query` / `q`；可选 `tag`、`countrycode`；`offset` |
 | `GET` | `/rest/getCoverArt?id=rb-…` / `stream?id=rb-…` | 封面 / 可选代理流 |
 | `GET/POST` | `/rest/createInternetRadioStation` | 收藏：`streamUrl`+`name`，或 `id=rb-…` / `stationUuid` |
 

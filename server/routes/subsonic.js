@@ -2005,16 +2005,17 @@ handlers.deleteInternetRadioStation = (req, res) => {
 /**
  * 柠檬扩展 getPublicRadioStations：公共目录快捷列表（Radio Browser）
  * OpenSubsonic 扩展名 radioBrowser
- * 参数：scope=hot|cn（默认 hot）；size（默认 40，最大 100）
+ * 参数：scope=hot|cn（默认 hot）；size（默认 40，最大 100）；offset（换页）
  */
 handlers.getPublicRadioStations = async (req, res) => {
   const params = mergeParams(req)
   const scope = String(params.scope || 'hot').toLowerCase() === 'cn' ? 'cn' : 'hot'
   const size = Math.min(100, Math.max(1, Number(params.size || params.limit) || 40))
+  const offset = Math.max(0, Math.min(5000, Number(params.offset) || 0))
   try {
-    const station = await getPublicRadioStations({ scope, size })
+    const station = await getPublicRadioStations({ scope, size, offset })
     return sendSubsonicOk(res, req, {
-      publicRadioStations: { station, scope, count: station.length },
+      publicRadioStations: { station, scope, offset, count: station.length },
     })
   } catch (e) {
     return sendSubsonicError(res, req, 0, e?.message || '公共目录加载失败')
@@ -2023,7 +2024,7 @@ handlers.getPublicRadioStations = async (req, res) => {
 
 /**
  * 柠檬扩展 searchPublicRadio：公共目录搜索
- * 参数：query / q、tag、countrycode / country、size / limit
+ * 参数：query / q、tag、countrycode / country、size / limit、offset
  */
 handlers.searchPublicRadio = async (req, res) => {
   const params = mergeParams(req)
@@ -2032,6 +2033,7 @@ handlers.searchPublicRadio = async (req, res) => {
   const countrycode = String(params.countrycode || params.cc || '').trim()
   const country = String(params.country || '').trim()
   const size = Math.min(100, Math.max(1, Number(params.size || params.limit) || 40))
+  const offset = Math.max(0, Math.min(5000, Number(params.offset) || 0))
   try {
     const station = await searchPublicRadioStations({
       query,
@@ -2039,6 +2041,7 @@ handlers.searchPublicRadio = async (req, res) => {
       countrycode,
       country,
       size,
+      offset,
     })
     return sendSubsonicOk(res, req, {
       publicRadioStations: {
@@ -2046,6 +2049,7 @@ handlers.searchPublicRadio = async (req, res) => {
         query,
         tag: tag || undefined,
         countryCode: countrycode || undefined,
+        offset,
         count: station.length,
       },
     })
