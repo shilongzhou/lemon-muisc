@@ -70,23 +70,6 @@
             }
           }
         },
-        "1.2.17.17": {
-          "changelog": "MusicFree 合集、听书与简介等能力完善。",
-          "updated_at": "2026-10-24T16:23:19+08:00",
-          "os_min_version": "1.1.8",
-          "packages": {
-            "x86": {
-              "download_url": "https://github.com/jia070310/lemon-muisc/releases/download/v1.2.17.17/lemon-music-1.2.17.17-x86.fpk",
-              "sha256": "6cab42e9424cfa14d5b6f4189934b58dbea4b6df71c52d48ff43aca941b3aa28",
-              "size": 5603380
-            },
-            "arm": {
-              "download_url": "https://github.com/jia070310/lemon-muisc/releases/download/v1.2.17.17/lemon-music-1.2.17.17-arm.fpk",
-              "sha256": "615e5b4a4d5e7f2a10c139af882a7435e9027683c55faeac6cca6c1b2160be9c",
-              "size": 5603210
-            }
-          }
-        },
         "1.2.17.20": {
           "changelog": "音乐库 · 减少 NAS 空闲盘唤醒（参考 Navidrome）；**打开网页不再触发全盘扫库**：列表仍读 SQLite 索引；软同步只问版本，不扫盘；**封面缓存命中只读配置盘**：不再每次 `stat`/打开音乐文件解内嵌图；未命中时限制并发解图；**后台热更新更省 IO**：先比对目录/文件名列表签名，无变化跳过全量 `stat`；约每小时兜底深比对一次；默认监测间隔改为 **5 分钟**；冷启动先建签名，避免一开机就狂转硬盘；路径统计默认读索引并短缓存，打开音乐库不再反复探测音乐根目录",
           "updated_at": "2026-11-04T09:56:37+08:00",
@@ -237,6 +220,23 @@
               "download_url": "https://github.com/jia070310/lemon-muisc/releases/download/v1.2.17.28/lemon-music-1.2.17.28-arm.fpk",
               "sha256": "ed316be80c6916435ad23b7cb8e7615dac041b1670c16abf26814b13700b474e",
               "size": 6480357
+            }
+          }
+        },
+        "1.2.17.29": {
+          "changelog": "相对 **v1.2.17.28** 以来的更新与修复。；网络电台；新增拟物收音机、我的电台、公共目录（热门 / 国内 / 换一批）；公共目录热门与国内后台预载 + 本地缓存秒开；LCD 调谐状态、信号徽章与暗黑对比度优化；Subsonic / OpenSubsonic：`radioBrowser` 公共目录与搜索；收藏 / 歌单 / 电台与 Web 同步；公共台支持 `offset` 换页",
+          "updated_at": "2026-11-30T00:42:59+08:00",
+          "os_min_version": "1.1.8",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/jia070310/lemon-muisc/releases/download/v1.2.17.29/lemon-music-1.2.17.29-x86.fpk",
+              "sha256": "9dc6c576e960dae0dfdfa831bb60279c6ea70316c8029e864d06f1baa9332c4b",
+              "size": 6803001
+            },
+            "arm": {
+              "download_url": "https://github.com/jia070310/lemon-muisc/releases/download/v1.2.17.29/lemon-music-1.2.17.29-arm.fpk",
+              "sha256": "b002be6761d1a062664b6145888628f4ab73137081c84cb5ee05a083e7aef376",
+              "size": 6803002
             }
           }
         }
