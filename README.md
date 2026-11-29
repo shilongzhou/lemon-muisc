@@ -18,7 +18,7 @@
 | **FnDepot 外部源** | 添加仓库地址即可安装/自动更新：`https://github.com/jia070310/lemon-muisc`（需 FnDepot ≥ 0.0.7） |
 | **Docker / 服务器** | 拉镜像即可，见 [docs/docker.md](docs/docker.md) |
 | **开放 API** | [docs/open-api.md](docs/open-api.md) · 本机 `http://<主机>:7983/api/docs` · [OpenAPI](docs/openapi.yaml) |
-| **Subsonic / OpenSubsonic** | [docs/subsonic.md](docs/subsonic.md) · `http://<主机>:7983/rest`（曲库 + 播客 + 情绪地图 + 箭头自定义媒体接口） |
+| **Subsonic / OpenSubsonic** | [docs/subsonic.md](docs/subsonic.md) · `http://<主机>:7983/rest`（曲库 + 播客 + 情绪地图 + 歌曲级最近添加/播放与每日推荐扩展 + 箭头自定义媒体接口） |
 | **网络电台** | [docs/radio.md](docs/radio.md) · 自建 Icecast/Shoutcast 流 + Radio Browser 公共目录 |
 | **上架介绍文案** | [docs/store-app-intro.md](docs/store-app-intro.md) |
 
@@ -46,10 +46,11 @@
 | **搜索** | `search2` / `search3`：有关键词时本地优先，再用已启用音源的网络结果填满名额 |
 | **播客** | 对齐 **OpenSubsonic 官方播客协议**（`getPodcasts` / `getPodcastEpisode` / 续听等），数据来自 Web 播客订阅 |
 | **情绪地图** | 柠檬扩展 `moodMap`：`getMoodMap`（分类/标签+歌曲数）、`getMoodSongs`（按分类或标签分页取曲） |
+| **歌曲发现（自定义）** | 扩展 `songLists` / `dailyMix`：`getNewestSongs`、`getRecentSongs`、`getDailyMix`（非 OpenSubsonic 标准，需客户端主动对接） |
 | **转码** | APE / DSD 等难播格式尽量转 MP3；客户端可传 `maxBitRate` / `format=mp3`（需主机 ffmpeg） |
 | **统计** | 走 `/rest` 即计入 Subsonic 用户数，无需 `X-Lemon-Client` |
 
-完整说明：[docs/subsonic.md](docs/subsonic.md) · [播客接口](docs/subsonic.md#podcast-api) · [情绪地图接口](docs/subsonic.md#mood-map-api) · [箭头自定义歌词/封面/艺人](docs/subsonic.md#media-apis)
+完整说明：[docs/subsonic.md](docs/subsonic.md) · [播客接口](docs/subsonic.md#podcast-api) · [情绪地图接口](docs/subsonic.md#mood-map-api) · [曲目列表/每日推荐](docs/subsonic.md#song-lists-api) · [箭头自定义歌词/封面/艺人](docs/subsonic.md#media-apis)
 
 ### 适配箭头音乐
 
@@ -390,6 +391,16 @@ https://github.com/jia070310/lemon-muisc
 - 感谢所有提交建议、反馈 Bug、以及提交 PR 的朋友——篇幅所限，这里就不一一列举了；你们的反馈与贡献让柠檬越来越好。
 - 社区客户端：iOS [@liangddyy/lemon-music-ios](https://github.com/liangddyy/lemon-music-ios)、Android [@zyhub/LMplayer](https://github.com/zyhub/LMplayer)；代码贡献致谢 [@theroad](https://github.com/theroad)（[#18](https://github.com/jia070310/lemon-muisc/pull/18)）等。
 - 仅供个人合法使用。请确保你对所管理的音乐拥有相应权利，并遵守当地法律与各平台条款。
+
+### 赞赏支持
+
+柠檬长期用爱发电。若它对你有帮助，欢迎微信扫码赞赏，金额随意，都是一份心意。应用内 **关于** 页也可查看同一赞赏码。
+
+<p align="center">
+  <img src="docs/screenshots/tip-qr-wechat.png" alt="微信赞赏码" width="220" />
+  <br />
+  <sub>微信扫一扫即可赞赏</sub>
+</p>
 
 ## License
 

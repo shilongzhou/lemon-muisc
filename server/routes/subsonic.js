@@ -20,12 +20,15 @@ import {
   listGenres,
   listMusicFolders,
   randomSongs,
+  recentSongs,
   resolveFolder,
   searchLibrary,
   similarSongs,
   toArtist,
   toChildSong,
   topSongs,
+  newestSongs,
+  dailyMixSongs,
   userMusicDirs,
   withUserRatings,
 } from '../utils/subsonicCatalog.js'
@@ -1514,13 +1517,16 @@ const handlers = {
     const track = getTrackById(id, dirs)
     if (!track) return sendSubsonicOk(res, req, {})
     const data = getLibraryUserData(req.user.id)
+    const tid = trackIdOf(track)
+    const filePath = String(track.filePath || '').trim()
     const entry = {
-      trackId: trackIdOf(track),
-      id: trackIdOf(track),
+      trackId: tid,
+      id: tid,
       name: track.title || '',
       artist: track.artist || '',
       album: track.album || '',
-      key: `local:${trackIdOf(track)}`,
+      localPath: filePath,
+      key: filePath ? `local:${filePath}` : `local:${tid}`,
       playedAt: Date.now(),
     }
     const recentPlays = [entry, ...(data.recentPlays || []).filter((x) => String(x.trackId || x.id) !== entry.trackId)].slice(0, 200)
@@ -1805,6 +1811,51 @@ handlers.getTopSongs = (req, res) => {
   const count = params.count != null ? Number(params.count) : 50
   const song = topSongs(req.user.id, artist, { count })
   return sendSubsonicOk(res, req, { topSongs: { song } })
+}
+
+/**
+ * 柠檬扩展 getNewestSongs：最近添加歌曲（文件 mtime）
+ * OpenSubsonic 扩展名 songLists
+ */
+handlers.getNewestSongs = (req, res) => {
+  const params = mergeParams(req)
+  const size = Math.min(500, Math.max(1, Number(params.size) || 50))
+  const offset = Math.max(0, Number(params.offset) || 0)
+  const song = newestSongs(req.user.id, { size, offset })
+  return sendSubsonicOk(res, req, {
+    newestSongs: { song, offset, count: song.length },
+  })
+}
+
+/**
+ * 柠檬扩展 getRecentSongs：最近播放歌曲（recentPlays，与 scrobble 同源）
+ * OpenSubsonic 扩展名 songLists
+ */
+handlers.getRecentSongs = (req, res) => {
+  const params = mergeParams(req)
+  const size = Math.min(500, Math.max(1, Number(params.size) || 50))
+  const offset = Math.max(0, Number(params.offset) || 0)
+  const song = recentSongs(req.user.id, { size, offset })
+  return sendSubsonicOk(res, req, {
+    recentSongs: { song, offset, count: song.length },
+  })
+}
+
+/**
+ * 柠檬扩展 getDailyMix：每日推荐（本地口味 + 新歌；同日同用户稳定）
+ * OpenSubsonic 扩展名 dailyMix
+ */
+handlers.getDailyMix = (req, res) => {
+  const params = mergeParams(req)
+  const size = Math.min(100, Math.max(10, Number(params.size) || 30))
+  const mix = dailyMixSongs(req.user.id, { size })
+  return sendSubsonicOk(res, req, {
+    dailyMix: {
+      date: mix.date,
+      song: mix.song,
+      count: mix.song.length,
+    },
+  })
 }
 
 handlers.getScanStatus = (req, res) => {

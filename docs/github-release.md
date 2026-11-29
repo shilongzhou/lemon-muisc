@@ -1,29 +1,20 @@
-# 柠檬音乐 v1.2.17.29
+# 柠檬音乐 v1.2.17.29.1
 
-相对 **v1.2.17.28** 以来的更新与修复。
+相对 **v1.2.17.29** 的小版本更新。
 
 ## 更新内容
 
-### 网络电台
-- 新增拟物收音机、我的电台、公共目录（热门 / 国内 / 换一批）
-- 公共目录热门与国内后台预载 + 本地缓存秒开
-- LCD 调谐状态、信号徽章与暗黑对比度优化
-- Subsonic / OpenSubsonic：`radioBrowser` 公共目录与搜索；收藏 / 歌单 / 电台与 Web 同步；公共台支持 `offset` 换页
+### Subsonic / OpenSubsonic
+- 修复 `getAlbumList2?type=recent`：按 `recentPlays` / `scrobble` 最近播放，不再误用文件 mtime
+- 柠檬自定义扩展 `songLists`：`getNewestSongs`（最近添加歌曲）、`getRecentSongs`（最近播放歌曲）
+- 柠檬自定义扩展 `dailyMix`：`getDailyMix`（本地每日推荐，同日同用户稳定）
+- `getRecentSongs` / 最近播放专辑支持 Web 侧 `local:路径` 解析；`scrobble` 写入路径 key 与 Web 对齐
+- 文档：[docs/subsonic.md#song-lists-api](https://github.com/jia070310/lemon-muisc/blob/main/docs/subsonic.md#song-lists-api)
 
-### 播放体验
-- 网络曲超前缓冲与进度缓冲展示（28.2 起）
-- 本地服务器文件（如 FLAC）同样启用后台超前预取，不再「播完一段再拉下一段」
-- 修复网络曲代理约 30 秒掐断导致中途反复卡顿
-- 双频谱样式；多设备 DLNA 投屏 UX，本机试听不被劫持
-
-### 搜索与其它
-- 修复 QQ 等内置音源搜索误显示「听书」区块
-- 发现页区块改为约 7×2 网格
-- 关于页赞赏二维码（浅色 / 深色）与四卡排版
-- 显示名统一为「柠檬音乐」；应用介绍补充电台能力
-- Subsonic 多访客凭证、曲目匹配与自动备份优化
+### 文档
+- README 增加赞赏说明与微信赞赏码
 
 ## 安装 / 更新
 
-- x86：`lemon-music-1.2.17.29-x86.fpk`
-- ARM：`lemon-music-1.2.17.29-arm.fpk`
+- x86：`lemon-music-1.2.17.29.1-x86.fpk`
+- ARM：`lemon-music-1.2.17.29.1-arm.fpk`

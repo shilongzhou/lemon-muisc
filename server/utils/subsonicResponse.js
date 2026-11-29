@@ -13,6 +13,10 @@ export const SUBSONIC_OPEN_EXTENSIONS = [
   { name: 'moodMap', versions: [1] },
   // 柠檬公共电台目录：getPublicRadioStations / searchPublicRadio
   { name: 'radioBrowser', versions: [1] },
+  // 柠檬曲目列表：getNewestSongs / getRecentSongs（专辑级仍用 getAlbumList2）
+  { name: 'songLists', versions: [1] },
+  // 柠檬每日推荐：getDailyMix（仅本地库，与 Web 口味同源思路）
+  { name: 'dailyMix', versions: [1] },
 ]
 
 function escapeXml(value) {

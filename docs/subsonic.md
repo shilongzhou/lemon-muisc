@@ -84,7 +84,7 @@ curl -s "http://127.0.0.1:7983/rest/ping.view?u=USER&p=PASS&v=1.16.1&c=curl&f=js
 ## 已实现接口（MVP）
 
 - 系统：`ping`、`getLicense`、`getOpenSubsonicExtensions`、`tokenInfo`、`getUser`、`getAvatar`（[文档](https://opensubsonic.github.io/docs/endpoints/getavatar/)：按 `username` 返回头像二进制；未设置头像/预设时回退平台 logo）
-- 浏览：`getMusicFolders`、`getIndexes`、`getArtists`、`getArtist`、`getAlbum`、`getSong`、`getAlbumList` / `getAlbumList2`（含 `recent` / `newest` / `frequent` / `starred` / `byGenre` / `byYear` / `random` / 字母序）、`getMusicDirectory`、`getGenres`
+- 浏览：`getMusicFolders`、`getIndexes`、`getArtists`、`getArtist`、`getAlbum`、`getSong`、`getAlbumList` / `getAlbumList2`（`newest`=最近添加按 mtime；`recent`=最近播放按 `recentPlays`/`scrobble`；另含 `frequent` / `starred` / `byGenre` / `byYear` / `random` / 字母序）、`getMusicDirectory`、`getGenres`
 - 检索：`search2` / `search3`（**一个搜索**：有关键词时本地 + 网络的歌曲 / 专辑 / 艺人合并；空 query / `*` 仅返回全库本地，供「全部歌曲」）、`getRandomSongs`、`getSimilarSongs` / `getSimilarSongs2`、`getTopSongs`
 - 媒体：`stream`、`download`、`getCoverArt`（APE/DSD 等难播格式会转 MP3；客户端传 `maxBitRate` / `format=mp3` 时也可转码）
 - 歌词：`getLyrics`、`getLyricsBySongId`（读文件内嵌标签 + 同名 `.lrc`；流媒体不会改原文件）
@@ -97,6 +97,7 @@ curl -s "http://127.0.0.1:7983/rest/ping.view?u=USER&p=PASS&v=1.16.1&c=curl&f=js
 - 网络电台（**Subsonic / OpenSubsonic**）：`getInternetRadioStations`、`createInternetRadioStation`、`updateInternetRadioStation`、`deleteInternetRadioStation`（见 [网络电台接口说明](#internet-radio-api)）
 - 公共电台目录 / 搜索（柠檬扩展 `radioBrowser`）：`getPublicRadioStations`（`scope=hot|cn`）、`searchPublicRadio`（`query` / `q`）（见 [公共目录接口](#public-radio-api)）
 - 情绪地图（柠檬扩展 `moodMap`）：见下方 [情绪地图接口](#mood-map-api)
+- 歌曲级最近添加 / 最近播放 / 每日推荐（**柠檬自定义**，非 OpenSubsonic 标准）：`songLists` → `getNewestSongs` / `getRecentSongs`；`dailyMix` → `getDailyMix`（见 [曲目列表 / 每日推荐](#song-lists-api)）
 
 未实现（非刚需）：Jukebox、外链分享等。  
 
@@ -114,6 +115,8 @@ App（Subsonic `/rest`）与柠檬 Web 共用**同一用户账号下的服务端
 | --- | --- | --- | --- | --- |
 | 歌曲 / 专辑 / 歌手收藏 | `star` / `unstar` | `getStarred2`（及 `getAlbumList2?type=starred`） | `library.favorites` / `favoriteAlbums` / `favoriteArtists` | 音乐库收藏 |
 | 评分 | `setRating` | 列表字段 `userRating` | `library.ratings` | 曲目评分 |
+| 最近播放 | `scrobble` | `getAlbumList2?type=recent`、`getRecentSongs` | `library.recentPlays` | 最近播放 |
+| 每日推荐 | （只读）`getDailyMix` | 同上 | 服务端按日种子即时生成，**不入库** | Web 另有客户端侧每日推荐（不同源） |
 | 歌单 | `createPlaylist` / `updatePlaylist` / `deletePlaylist` | `getPlaylists` / `getPlaylist` | `library.customPlaylists` | 自建歌单 |
 | 我的电台 | `create` / `update` / `deleteInternetRadioStation` | `getInternetRadioStations` | 表 `radio_stations` | 电台 → 我的电台 |
 | 公共目录 | （只读）`getPublicRadioStations` / `searchPublicRadio` | 同上 | Radio Browser 代理，**不入库** | 电台 → 公共目录（页内亦称全球公共频道） |
@@ -301,7 +304,7 @@ curl -s "http://127.0.0.1:7983/rest/searchPublicRadio.view?u=USER&p=PASS&v=1.16.
 - [getPodcastEpisode](https://opensubsonic.github.io/docs/endpoints/getpodcastepisode/)（扩展名 `getPodcastEpisode`）
 - [getNewestPodcasts](https://opensubsonic.github.io/docs/endpoints/getnewestpodcasts/) 等
 
-数据来自柠檬 Web **播客**订阅；节目为**在线流**，不必本地下载。`getOpenSubsonicExtensions` 已声明扩展：`getPodcastEpisode`（另有 `formPost` / `transcodeOffset` / `songLyrics` / `moodMap` / `radioBrowser`）。
+数据来自柠檬 Web **播客**订阅；节目为**在线流**，不必本地下载。`getOpenSubsonicExtensions` 已声明扩展：`getPodcastEpisode`（另有 `formPost` / `transcodeOffset` / `songLyrics` / `moodMap` / `radioBrowser` / `songLists` / `dailyMix`）。
 
 ### 权限与探测
 
@@ -553,6 +556,86 @@ curl -s "http://127.0.0.1:7983/rest/getMoodSongs.view?u=USER&p=PASS&v=1.16.1&c=c
 curl -s "http://127.0.0.1:7983/rest/getMoodSongs.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json&tag=commute&size=20"
 ```
 
+## 曲目列表 / 每日推荐（柠檬自定义接口）
+
+<a id="song-lists-api"></a>
+
+**OpenSubsonic / Subsonic 标准没有「歌曲级最近添加 / 最近播放 / 每日推荐」端点。**  
+标准仅有专辑级 `getAlbumList2`（`newest` / `recent` / `frequent` 等）。柠檬以 OpenSubsonic **扩展**形式提供下列自定义 REST 接口（路径仍在 `/rest`，鉴权与 `ping` 相同）；**不会**做成虚拟歌单塞进 `getPlaylists`。第三方客户端需自行探测并调用，通用播放器不会自动出现这些入口。
+
+### 探测
+
+| 项 | 约定 |
+| --- | --- |
+| 扩展列表 | [`getOpenSubsonicExtensions`](http://127.0.0.1:7983/rest/getOpenSubsonicExtensions.view) → 含 `songLists`、`dailyMix` |
+| 协议路径 | 标准 `/rest/*`（`.view` 可选）；`f=json` 推荐 |
+
+| 扩展名 | 接口 | 说明 |
+| --- | --- | --- |
+| `songLists` | `getNewestSongs` / `getRecentSongs` | 歌曲级最近添加 / 最近播放 |
+| `dailyMix` | `getDailyMix` | 当日稳定的本地推荐列表 |
+
+### 与标准 getAlbumList2 的分工
+
+| 需求 | 专辑级（**标准协议**） | 歌曲级（**柠檬自定义**） |
+| --- | --- | --- |
+| 最近添加 | `getAlbumList2?type=newest`（文件 mtime） | `getNewestSongs` |
+| 最近播放 | `getAlbumList2?type=recent`（`recentPlays` / `scrobble`） | `getRecentSongs` |
+| 常听 | `getAlbumList2?type=frequent` | —（可用 `getTopSongs?artist=`） |
+| 今日推荐 | — | `getDailyMix` |
+
+`type=recent` 按播放记录去重专辑，**不**用文件修改时间；Web 与 App 经 `scrobble` / Web 最近播放写入的 `library.recentPlays` 同源。
+
+### 接口一览
+
+| 能力 | 链接 | 主要参数 |
+| --- | --- | --- |
+| 最近添加歌曲 | [`getNewestSongs`](http://127.0.0.1:7983/rest/getNewestSongs.view) | `size`（默认 50，最大 500）、`offset` |
+| 最近播放歌曲 | [`getRecentSongs`](http://127.0.0.1:7983/rest/getRecentSongs.view) | `size`、`offset` |
+| 每日推荐 | [`getDailyMix`](http://127.0.0.1:7983/rest/getDailyMix.view) | `size`（默认 30，范围 10–100） |
+
+推荐接入顺序：`getOpenSubsonicExtensions` → 确认含 `songLists` / `dailyMix` → 调上表接口 → `stream?id=…` / `getCoverArt?id=…`。
+
+### getNewestSongs / getRecentSongs
+
+**响应**（`f=json`）：
+
+| 根键 | 字段 | 说明 |
+| --- | --- | --- |
+| `newestSongs` / `recentSongs` | `song[]` | 标准 Child 歌曲字段（可直接 `stream`） |
+| | `offset` / `count` | 分页回显 |
+
+`getNewestSongs`：本地库按文件 `mtime`。  
+`getRecentSongs`：读 `library.recentPlays`（支持 `trackId` / `local:路径` / 快照字段）；仅返回当前能解析到的曲目。
+
+### getDailyMix
+
+仅用**本地库**：约一半来自收藏 / 常听口味，一半来自较新文件探索；按「上海时区日期 + 用户」种子打乱，**同日同用户结果稳定**（不拉在线音源）。与 Web「每日推荐」思路相近，但**不共享** Web 客户端本地缓存的那一份歌单。
+
+**响应**（`subsonic-response.dailyMix`）：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `date` | string | `YYYY-MM-DD`（Asia/Shanghai） |
+| `song` | array | Child 歌曲列表 |
+| `count` | number | 条数 |
+
+### 自测示例
+
+```bash
+# 应含 songLists、dailyMix
+curl -s "http://127.0.0.1:7983/rest/getOpenSubsonicExtensions.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json"
+
+# 专辑（标准）：最近添加 / 最近播放
+curl -s "http://127.0.0.1:7983/rest/getAlbumList2.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json&type=newest&size=5"
+curl -s "http://127.0.0.1:7983/rest/getAlbumList2.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json&type=recent&size=5"
+
+# 歌曲（柠檬自定义）
+curl -s "http://127.0.0.1:7983/rest/getNewestSongs.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json&size=10"
+curl -s "http://127.0.0.1:7983/rest/getRecentSongs.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json&size=10"
+curl -s "http://127.0.0.1:7983/rest/getDailyMix.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json&size=30"
+```
+
 ## 快速自测
 
 ```bash
@@ -562,6 +645,10 @@ curl -s "http://127.0.0.1:7983/rest/ping.view?u=USER&p=PASS&v=1.16.1&c=curl&f=js
 curl -s "http://127.0.0.1:7983/rest/getMusicFolders.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json"
 
 curl -s "http://127.0.0.1:7983/rest/getAlbumList2.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json&type=newest&size=5"
+
+curl -s "http://127.0.0.1:7983/rest/getNewestSongs.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json&size=5"
+
+curl -s "http://127.0.0.1:7983/rest/getDailyMix.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json"
 ```
 
 ## 说明与限制

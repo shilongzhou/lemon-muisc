@@ -1,6 +1,7 @@
 import path from 'path'
 import {
   getTrackById,
+  lookupLibraryTrackByPath,
   queryAlbums,
   queryArtists,
   queryCachedTracks,
@@ -259,6 +260,51 @@ function frequentAlbumsFromPlays(userId, { size = 20, offset = 0 } = {}) {
   }))
 }
 
+/** 从 recentPlays / favorites 条目解析本地曲（支持 trackId、local:路径、localPath） */
+function resolvePlayRowTrack(row, dirs) {
+  if (!row) return null
+  const tid = String(row.trackId || row.id || '').trim()
+  if (tid && !tid.includes(':') && !tid.startsWith('local')) {
+    const byId = getTrackById(tid, dirs) || getTrackById(tid, null)
+    if (byId) return byId
+  }
+  const key = String(row.key || '').trim()
+  const pathHint = key.startsWith('local:')
+    ? key.slice(6)
+    : (row.localPath || row.filePath || (tid.startsWith('local:') ? tid.slice(6) : ''))
+  if (pathHint) {
+    const byPath = lookupLibraryTrackByPath(pathHint, dirs) || lookupLibraryTrackByPath(pathHint, null)
+    if (byPath) return byPath
+  }
+  return null
+}
+
+/** 最近播放专辑：按 recentPlays 时间序去重，对齐 Subsonic type=recent */
+function recentAlbumsFromPlays(userId, { size = 20, offset = 0 } = {}) {
+  const data = getLibraryUserData(userId)
+  const dirs = userMusicDirs(userId)
+  const seen = new Set()
+  const albums = []
+  for (const row of data.recentPlays || []) {
+    const track = resolvePlayRowTrack(row, dirs)
+    const artist = track?.albumArtist || track?.artist || row?.artist || row?.singer || '未知艺术家'
+    const album = track?.album || row?.album || '未知专辑'
+    if (!album || (album === '未知专辑' && !track)) continue
+    const id = albumIdOf(artist, album)
+    if (seen.has(id)) continue
+    seen.add(id)
+    albums.push(toAlbum({
+      name: album,
+      artist,
+      trackCount: 0,
+      latestMtime: Number(row?.playedAt || row?.lastPlayedAt || row?.updatedAt) || Date.now(),
+    }))
+  }
+  const start = Math.max(0, Number(offset) || 0)
+  const count = Math.min(500, Math.max(1, Number(size) || 20))
+  return albums.slice(start, start + count)
+}
+
 export function listAlbums(userId, { type = 'newest', size = 20, offset = 0, fromYear, toYear, genre } = {}) {
   const t = String(type || 'newest')
   if (t === 'starred') {
@@ -270,8 +316,12 @@ export function listAlbums(userId, { type = 'newest', size = 20, offset = 0, fro
   if (t === 'frequent') {
     return withUserRatings(userId, frequentAlbumsFromPlays(userId, { size, offset }))
   }
+  if (t === 'recent') {
+    return withUserRatings(userId, recentAlbumsFromPlays(userId, { size, offset }))
+  }
 
   const dirs = userMusicDirs(userId)
+  // newest / byYear / byGenre / random / 字母序：newest 用文件 mtime（最近添加）
   const sort =
     t === 'alphabeticalByName' ? 'name'
       : t === 'alphabeticalByArtist' ? 'artist'
@@ -633,6 +683,154 @@ export function topSongs(userId, artistName, { count = 50 } = {}) {
     .slice(0, limit)
     .map((x) => x.song)
   return withUserRatings(userId, songs)
+}
+
+/** 最近添加歌曲：按文件 mtime */
+export function newestSongs(userId, { size = 50, offset = 0 } = {}) {
+  const dirs = userMusicDirs(userId)
+  const count = Math.min(500, Math.max(1, Number(size) || 50))
+  const start = Math.max(0, Number(offset) || 0)
+  const chunk = queryCachedTracks({
+    dirs,
+    page: 1,
+    limit: count,
+    offset: start,
+    maxLimit: 500,
+    sort: 'mtime',
+  })
+  return withUserRatings(userId, (chunk.items || []).map((t) => toChildSong(t)))
+}
+
+/** 最近播放歌曲：按 recentPlays（与 Web / scrobble 同源） */
+export function recentSongs(userId, { size = 50, offset = 0 } = {}) {
+  const data = getLibraryUserData(userId)
+  const dirs = userMusicDirs(userId)
+  const count = Math.min(500, Math.max(1, Number(size) || 50))
+  const start = Math.max(0, Number(offset) || 0)
+  const out = []
+  const seen = new Set()
+  for (const row of data.recentPlays || []) {
+    const track = resolvePlayRowTrack(row, dirs)
+    if (!track) continue
+    const id = trackIdOf(track)
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push(toChildSong(track))
+  }
+  return withUserRatings(userId, out.slice(start, start + count))
+}
+
+function shanghaiDateKey(ts = Date.now()) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(ts))
+  } catch {
+    return new Date(ts).toISOString().slice(0, 10)
+  }
+}
+
+function hashSeed(text) {
+  let h = 2166136261
+  const s = String(text || '')
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return h >>> 0
+}
+
+function seededShuffle(list, seed) {
+  const arr = [...(list || [])]
+  let s = hashSeed(seed) || 1
+  for (let i = arr.length - 1; i > 0; i--) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0
+    const j = s % (i + 1)
+    ;[arr[i], arr[j]] = [arr[j], arr[i]]
+  }
+  return arr
+}
+
+/**
+ * 每日推荐（本地）：一半口味（收藏 / 常听），一半新歌探索；同日同用户结果稳定。
+ * 不拉在线音源，避免 Subsonic 客户端依赖外网发现页。
+ */
+export function dailyMixSongs(userId, { size = 30 } = {}) {
+  const dirs = userMusicDirs(userId)
+  const data = getLibraryUserData(userId)
+  const count = Math.min(100, Math.max(10, Number(size) || 30))
+  const dateKey = shanghaiDateKey()
+  const seed = `${userId || 'anon'}:${dateKey}`
+  const avoid = new Set(
+    (data.recentPlays || []).slice(0, 40).map((r) => String(r?.trackId || r?.id || '').trim()).filter(Boolean),
+  )
+
+  const tasteIds = []
+  const tasteSeen = new Set()
+  const pushTaste = (id) => {
+    const tid = String(id || '').trim()
+    if (!tid || tasteSeen.has(tid) || avoid.has(tid)) return
+    tasteSeen.add(tid)
+    tasteIds.push(tid)
+  }
+  for (const row of data.favorites || []) {
+    const t = resolvePlayRowTrack(row, dirs)
+    if (t) pushTaste(trackIdOf(t))
+    else pushTaste(row?.trackId || row?.id)
+  }
+  for (const row of [...(data.playStats || [])]
+    .sort((a, b) => (Number(b.playCount || b.count) || 0) - (Number(a.playCount || a.count) || 0))
+    .slice(0, 80)) {
+    const t = resolvePlayRowTrack(row, dirs)
+    if (t) pushTaste(trackIdOf(t))
+    else pushTaste(row?.trackId || row?.id)
+  }
+  const tasteShuffled = seededShuffle(tasteIds, `${seed}:taste`)
+  const tasteNeed = Math.ceil(count / 2)
+  const tasteTracks = []
+  for (const id of tasteShuffled) {
+    if (tasteTracks.length >= tasteNeed) break
+    const track = resolvePlayRowTrack({ trackId: id, id }, dirs)
+      || getTrackById(id, dirs)
+      || getTrackById(id, null)
+    if (track) tasteTracks.push(track)
+  }
+
+  const exploreNeed = Math.max(0, count - tasteTracks.length)
+  const exploreChunk = queryCachedTracks({
+    dirs,
+    page: 1,
+    limit: Math.min(200, Math.max(exploreNeed * 4, 40)),
+    maxLimit: 500,
+    sort: 'mtime',
+  })
+  const explorePool = seededShuffle(
+    (exploreChunk.items || []).filter((t) => {
+      const id = trackIdOf(t)
+      return id && !avoid.has(id) && !tasteSeen.has(id)
+    }),
+    `${seed}:explore`,
+  ).slice(0, exploreNeed)
+
+  const picked = [...tasteTracks, ...explorePool]
+  // 若口味不足，用更多新歌补齐
+  if (picked.length < count) {
+    for (const t of exploreChunk.items || []) {
+      if (picked.length >= count) break
+      const id = trackIdOf(t)
+      if (!id || avoid.has(id) || picked.some((x) => trackIdOf(x) === id)) continue
+      picked.push(t)
+    }
+  }
+
+  const mixed = seededShuffle(picked.slice(0, count), `${seed}:mix`)
+  return {
+    date: dateKey,
+    song: withUserRatings(userId, mixed.map((t) => toChildSong(t))),
+  }
 }
 
 function resolveArtistInfoName(artistIdOrName) {
