@@ -616,10 +616,11 @@ aboutRouter.get('/', async (_req, res) => {
 
   res.json({
     name: 'Lemon Music',
-    displayName: '柠檬音乐下载',
-    description: '音乐搜索、试听、下载与标签管理，适用于飞牛 NAS。',
+    displayName: '柠檬音乐',
+    description: '音乐搜索、试听、下载、网络电台与标签管理，适用于飞牛 NAS。',
     features: [
       '搜索 / 试听 / 下载与标签管理',
+      '网络电台：拟物收音机、我的收藏、公共目录搜索',
       '多音源同时激活，批量下载自动降档',
       '飞牛 NAS 原生应用（FPK）',
     ],

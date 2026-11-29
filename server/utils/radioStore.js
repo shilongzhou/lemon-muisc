@@ -491,3 +491,34 @@ export async function searchRadioBrowser({
     .map(mapRbStation)
     .filter((s) => s.url && s.name)
 }
+
+/** 按 stationuuid 取单台（封面 / stream 代理用） */
+export async function getRadioBrowserStationByUuid(stationuuid) {
+  const uuid = String(stationuuid || '').trim()
+  if (!uuid) return null
+  const base = await pickRadioBrowserBase()
+  const url = `${base}/json/stations/byuuid?uuids=${encodeURIComponent(uuid)}`
+  const res = await needle('get', url, null, {
+    open_timeout: RB_TIMEOUT_MS,
+    response_timeout: RB_TIMEOUT_MS,
+    compressed: true,
+    headers: { 'User-Agent': RB_USER_AGENT, Accept: 'application/json' },
+  })
+  if (res.statusCode >= 400) {
+    throw new Error(`Radio Browser 不可用（HTTP ${res.statusCode}）`)
+  }
+  const list = Array.isArray(res.body) ? res.body : []
+  const mapped = list.map(mapRbStation).filter((s) => s.url && s.name)
+  return mapped.find((s) => s.stationuuid === uuid) || mapped[0] || null
+}
+
+/**
+ * 公共目录快捷入口：hot=全球热门，cn=国内（countrycode=CN）
+ */
+export async function listPublicRadioCatalog({ scope = 'hot', limit = 40 } = {}) {
+  const next = String(scope || 'hot').toLowerCase() === 'cn' ? 'cn' : 'hot'
+  return searchRadioBrowser({
+    countrycode: next === 'cn' ? 'CN' : '',
+    limit: next === 'cn' ? (limit || 48) : (limit || 24),
+  })
+}

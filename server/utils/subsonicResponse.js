@@ -11,6 +11,8 @@ export const SUBSONIC_OPEN_EXTENSIONS = [
   { name: 'getPodcastEpisode', versions: [1] },
   // 柠檬情绪地图：getMoodMap / getMoodSongs
   { name: 'moodMap', versions: [1] },
+  // 柠檬公共电台目录：getPublicRadioStations / searchPublicRadio
+  { name: 'radioBrowser', versions: [1] },
 ]
 
 function escapeXml(value) {

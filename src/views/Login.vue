@@ -181,7 +181,7 @@ async function submitLogin() {
   width: 100%; flex: 1; min-height: 100vh; min-height: 100dvh;
   display: flex; align-items: center; justify-content: center; box-sizing: border-box;
   padding: max(24px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
-  background: radial-gradient(circle at 50% 0%, rgba(240, 112, 24, 0.14), transparent 52%), var(--bg);
+  background: var(--bg-atmosphere, none), var(--bg);
 }
 .login-card { width: 100%; max-width: 420px; margin: 0 auto; padding: 32px 28px; box-shadow: var(--shadow); }
 .login-brand { text-align: center; margin-bottom: 24px; }
@@ -213,7 +213,7 @@ async function submitLogin() {
   padding: 0;
   border: none;
   background: none;
-  color: var(--accent, #f07018);
+  color: var(--accent, #b35a35);
   font-size: 13px;
   font-weight: 500;
   line-height: 1.2;
@@ -241,7 +241,7 @@ async function submitLogin() {
   display: flex;
   flex-direction: column;
   border-radius: var(--radius-lg, 14px);
-  background: var(--bg-card, var(--bg-elevated, #1e1e1e));
+  background: var(--bg-card, var(--bg-elevated, #3e3429));
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
   overflow: hidden;

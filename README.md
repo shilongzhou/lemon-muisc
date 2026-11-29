@@ -9,7 +9,7 @@
 > 搜歌 / 试听 / 下载依赖你自行导入的兼容音源脚本；未导入时仍可使用本地曲库、标签、播放、播客等本地能力。基于落雪音乐修改，与落雪桌面版无官方从属关系。
 
 当前版本见 [Releases](https://github.com/jia070310/lemon-muisc/releases) · 开源协议：**[MIT](LICENSE)**  
-飞牛应用中心显示名：**柠檬音乐**（浏览器标题可为「柠檬音乐下载」）  
+飞牛应用中心显示名：**柠檬音乐**  
 仓库：[https://github.com/jia070310/lemon-muisc](https://github.com/jia070310/lemon-muisc)
 
 | 部署方式 | 说明 |

@@ -1232,8 +1232,10 @@ async function onQueuePlayClick(index) {
   right: 0;
   height: var(--player-height);
   background: var(--bg-player);
-  backdrop-filter: blur(12px);
-  border-top: 1px solid var(--border-light);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -10px 28px -18px rgba(50, 37, 25, 0.35), var(--panel-inset);
   display: flex;
   align-items: center;
   padding: 0 24px;
@@ -1313,7 +1315,6 @@ async function onQueuePlayClick(index) {
 
 .ring-buffered {
   fill: none;
-  stroke: rgba(240, 112, 24, 0.34);
   stroke: color-mix(in srgb, var(--accent, var(--lemon)) 36%, var(--border));
   stroke-width: 2;
   stroke-linecap: round;
@@ -1433,7 +1434,9 @@ async function onQueuePlayClick(index) {
 .ctrl-main {
   width: 40px;
   height: 40px;
-  color: #fff;
+  color: #fff7e9;
+  border: 1px solid color-mix(in srgb, var(--lemon-dark) 70%, #3e2018);
+  border-radius: 50%;
 }
 .ctrl-main svg {
   display: block;
@@ -1804,7 +1807,7 @@ async function onQueuePlayClick(index) {
 }
 .progress-seek-buffered {
   width: calc(var(--buffered, 0) * 100%);
-  background: rgba(240, 112, 24, 0.3);
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
   background: color-mix(in srgb, var(--lemon) 32%, var(--border));
 }
 .progress-seek-played {

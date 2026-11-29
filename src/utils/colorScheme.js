@@ -4,10 +4,10 @@ export const COLOR_SCHEME_KEY = 'ui.colorScheme'
 export const CUSTOM_COLOR_KEY = 'ui.customColor'
 export const COLOR_STORAGE = 'lemon-ui-color'
 export const CUSTOM_COLOR_STORAGE = 'lemon-ui-custom-color'
-const DEFAULT_CUSTOM_COLOR = '#f07018'
+const DEFAULT_CUSTOM_COLOR = '#b35a35'
 
 export const COLOR_SCHEME_OPTIONS = [
-  { id: 'lemon', label: '柠檬橙', preview: '#f07018' },
+  { id: 'lemon', label: '赤陶琥珀', preview: '#b35a35' },
   { id: 'blue', label: '经典蓝', preview: '#3c6ef7' },
   { id: 'green', label: '翡翠绿', preview: '#22c55e' },
   { id: 'teal', label: '青碧色', preview: '#14b8a6' },
@@ -20,8 +20,8 @@ export const COLOR_SCHEME_OPTIONS = [
 
 const SCHEME_TOKENS = {
   lemon: {
-    dark: ['#f07018', '#ff9533', '#e05a00', [255, 102, 0]],
-    light: ['#f07018', '#ff9533', '#e05a00', [240, 112, 24]],
+    dark: ['#b35a35', '#c46742', '#a94e31', [179, 90, 53]],
+    light: ['#b35a35', '#c46742', '#a94e31', [179, 90, 53]],
   },
   blue: {
     dark: ['#3c6ef7', '#5a84f8', '#2f62ef', [60, 110, 247]],
@@ -90,28 +90,29 @@ function darken(rgb, amount) {
 
 function buildBrandVars(main, light, dark, rgb, isLight) {
   const [r, g, b] = rgb
-  const mutedAlpha = isLight ? 0.16 : 0.18
-  const glowA = isLight ? 0.48 : 0.5
-  const glowB = isLight ? 0.26 : 0.28
-  const glowSmA = isLight ? 0.4 : 0.42
-  const glowSmB = isLight ? 0.18 : 0.2
-  const sliderHoverA = isLight ? 0.58 : 0.62
-  const sliderHoverB = isLight ? 0.32 : 0.36
-  const sliderActiveA = isLight ? 0.78 : 0.82
-  const sliderActiveB = isLight ? 0.48 : 0.52
-  const sliderActiveC = isLight ? 0.9 : 0.95
+  const mutedAlpha = isLight ? 0.16 : 0.2
+  // 拟物琥珀：减弱霓虹光晕，保留可辨识的暖色反馈
+  const glowA = isLight ? 0.32 : 0.38
+  const glowB = isLight ? 0.16 : 0.18
+  const glowSmA = isLight ? 0.26 : 0.32
+  const glowSmB = isLight ? 0.12 : 0.14
+  const sliderHoverA = isLight ? 0.42 : 0.48
+  const sliderHoverB = isLight ? 0.22 : 0.26
+  const sliderActiveA = isLight ? 0.62 : 0.7
+  const sliderActiveB = isLight ? 0.34 : 0.4
+  const sliderActiveC = isLight ? 0.8 : 0.85
   return {
     lemon: main,
     'lemon-light': light,
     'lemon-dark': dark,
     'lemon-gradient': `linear-gradient(180deg, ${light} 0%, ${dark} 100%)`,
     'lemon-gradient-hover': `linear-gradient(180deg, ${light} 0%, ${main} 100%)`,
-    'lemon-glow': `0 0 18px rgba(${r}, ${g}, ${b}, ${glowA}), 0 0 36px rgba(${r}, ${g}, ${b}, ${glowB})`,
-    'lemon-glow-sm': `0 0 10px rgba(${r}, ${g}, ${b}, ${glowSmA}), 0 0 20px rgba(${r}, ${g}, ${b}, ${glowSmB})`,
-    'play-breathe-glow-min': `0 0 4px rgba(${r}, ${g}, ${b}, ${isLight ? 0.2 : 0.22})`,
-    'play-breathe-glow-max': `0 0 14px rgba(${r}, ${g}, ${b}, ${isLight ? 0.88 : 0.95}), 0 0 28px rgba(${r}, ${g}, ${b}, ${isLight ? 0.58 : 0.65}), 0 0 44px rgba(${r}, ${g}, ${b}, ${isLight ? 0.32 : 0.38})`,
-    'slider-thumb-hover-glow': `0 0 14px rgba(${r}, ${g}, ${b}, ${sliderHoverA}), 0 0 28px rgba(${r}, ${g}, ${b}, ${sliderHoverB})`,
-    'slider-thumb-active-glow': `0 0 22px rgba(${r}, ${g}, ${b}, ${sliderActiveA}), 0 0 44px rgba(${r}, ${g}, ${b}, ${sliderActiveB}), 0 0 8px rgba(${r}, ${g}, ${b}, ${sliderActiveC})`,
+    'lemon-glow': `0 0 16px rgba(${r}, ${g}, ${b}, ${glowA}), 0 0 28px rgba(${r}, ${g}, ${b}, ${glowB})`,
+    'lemon-glow-sm': `0 0 8px rgba(${r}, ${g}, ${b}, ${glowSmA}), 0 0 16px rgba(${r}, ${g}, ${b}, ${glowSmB})`,
+    'play-breathe-glow-min': `0 0 4px rgba(${r}, ${g}, ${b}, ${isLight ? 0.18 : 0.2})`,
+    'play-breathe-glow-max': `0 0 12px rgba(${r}, ${g}, ${b}, ${isLight ? 0.65 : 0.72}), 0 0 24px rgba(${r}, ${g}, ${b}, ${isLight ? 0.36 : 0.42}), 0 0 36px rgba(${r}, ${g}, ${b}, ${isLight ? 0.2 : 0.22})`,
+    'slider-thumb-hover-glow': `0 0 12px rgba(${r}, ${g}, ${b}, ${sliderHoverA}), 0 0 22px rgba(${r}, ${g}, ${b}, ${sliderHoverB})`,
+    'slider-thumb-active-glow': `0 0 18px rgba(${r}, ${g}, ${b}, ${sliderActiveA}), 0 0 32px rgba(${r}, ${g}, ${b}, ${sliderActiveB}), 0 0 6px rgba(${r}, ${g}, ${b}, ${sliderActiveC})`,
     accent: main,
     'accent-hover': light,
     'accent-muted': `rgba(${r}, ${g}, ${b}, ${mutedAlpha})`,

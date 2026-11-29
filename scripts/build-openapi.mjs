@@ -542,6 +542,76 @@ add('/about/download-fpk/status', 'get', 'FPK 下载状态', { tag: 'about', adm
 add('/backup/export', 'get', '导出备份', { tag: 'backup' })
 add('/backup/import', 'post', '导入备份', { tag: 'backup', body: {} })
 
+// —— Radio（网络电台 / 公共目录）——
+add('/radio/stations', 'get', '我的电台列表', {
+  tag: 'radio',
+  description: '用户收藏 / 自建直播台。详见 docs/radio.md。',
+})
+add('/radio/stations', 'post', '添加电台', {
+  tag: 'radio',
+  description: '自建流或收藏公共台。公共台建议带 source=radio-browser、externalId=stationuuid。',
+  body: {
+    schema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        url: { type: 'string', description: '流地址（也可传 streamUrl）' },
+        streamUrl: { type: 'string' },
+        homepage: { type: 'string' },
+        favicon: { type: 'string', description: '封面 URL 或 data URL' },
+        tags: { type: 'string' },
+        source: { type: 'string', description: 'user | radio-browser' },
+        externalId: { type: 'string', description: 'Radio Browser stationuuid' },
+        stationuuid: { type: 'string' },
+      },
+      required: ['url'],
+    },
+  },
+})
+add('/radio/stations/{id}', 'get', '电台详情', { tag: 'radio', parameters: [p('id', '电台 ID')] })
+add('/radio/stations/{id}', 'patch', '更新电台', {
+  tag: 'radio',
+  parameters: [p('id', '电台 ID')],
+  body: {
+    schema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string' },
+        url: { type: 'string' },
+        streamUrl: { type: 'string' },
+        homepage: { type: 'string' },
+        tags: { type: 'string' },
+        favicon: { type: 'string' },
+        clearCover: { type: 'boolean' },
+      },
+    },
+  },
+})
+add('/radio/stations/{id}', 'delete', '移除电台', { tag: 'radio', parameters: [p('id', '电台 ID')] })
+add('/radio/stations/{id}/cover', 'get', '电台本地封面', {
+  tag: 'radio',
+  parameters: [p('id', '电台 ID')],
+  responses: { '200': { description: '图片二进制' }, '404': { description: '无自定义封面' } },
+})
+add('/radio/search', 'get', '公共目录搜索（Radio Browser）', {
+  tag: 'radio',
+  description:
+    '代理 Radio Browser。空关键词按票选返回热门；`countrycode=CN` 为国内台。与 Web「电台 → 公共目录」同源。Subsonic 对应扩展见 docs/subsonic.md#public-radio-api（getPublicRadioStations / searchPublicRadio）。',
+  parameters: [
+    q('q', '关键词（也可用 name）'),
+    q('name', '关键词（兼容）'),
+    q('tag', '风格标签，如 jazz'),
+    q('countrycode', '国家代码，如 CN'),
+    q('cc', 'countrycode 别名'),
+    q('country', '国家名'),
+    q('limit', '条数', { schema: { type: 'integer' } }),
+  ],
+})
+add('/radio/resolve', 'post', '解析 m3u/pls 为可播直链', {
+  tag: 'radio',
+  body: { schema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } },
+})
+
 // —— Podcasts / DLNA ——
 add('/podcasts', 'get', '播客订阅列表', { tag: 'podcasts' })
 add('/podcasts', 'post', '订阅 RSS', { tag: 'podcasts', body: { schema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } } })
@@ -579,6 +649,7 @@ const spec = {
       '本地转码：`smooth=true` 请求 AAC 流；关闭用户设置「本地转码」时客户端应直出 `/play/local`（APE / DSF / DFF 除外，始终转码）。',
       '',
       '另提供 Subsonic / OpenSubsonic：`/rest`（见 docs/subsonic.md）；与本开放 API 并存。Subsonic 访问即计入协议用户数，无需 X-Lemon-Client。',
+      '网络电台：本开放 API 见 `/radio/*`；App 侧 Subsonic 另有 Internet Radio + 柠檬扩展 `radioBrowser`（`getPublicRadioStations` / `searchPublicRadio`，见 docs/subsonic.md#public-radio-api、docs/radio.md）。',
       '',
       '稳定性：已公开路径与字段尽量固定；新功能新开路由或可选字段，避免破坏第三方客户端（详见 docs/open-api.md）。',
       '',
@@ -610,6 +681,7 @@ const spec = {
     { name: 'paths', description: '路径管理' },
     { name: 'about', description: '关于' },
     { name: 'backup', description: '备份' },
+    { name: 'radio', description: '网络电台 / 我的电台 / 公共目录搜索' },
     { name: 'podcasts', description: '播客 RSS 订阅' },
     { name: 'dlna', description: 'DLNA 投屏' },
   ],

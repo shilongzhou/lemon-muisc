@@ -1082,7 +1082,8 @@ function noteMidStallProgress(mediaTime) {
 
 /**
  * 听歌中途卡顿自愈：时间不前进或 audio 已 pause 但 UI 仍在播时，
- * 先 play() / 轻量 seek，再走 recoverSeekPlayback（与用户点进度条等效）。
+ * 歌曲：先 play() / 轻量 seek，再 recoverSeekPlayback。
+ * 直播电台：禁止 seek（会弄坏 Icecast/Shoutcast），超时后整链重连。
  * 已在跑时只保活，不重置卡住计时（避免 waiting 连发拖死恢复）。
  */
 function armMidStallWatch({ resetClock = false } = {}) {
@@ -1115,6 +1116,8 @@ function armMidStallWatch({ resetClock = false } = {}) {
       return
     }
 
+    const live = isLiveRadioPlaying() || isRadioItem(currentPlaying.value)
+
     // 弱网假暂停常把 isPaused 打成 true；缓冲中或仍像断流时继续自愈
     if (isPaused.value) {
       if (isBuffering.value || (audio.paused && isLikelyBufferUnderrunPause(audio))) {
@@ -1131,9 +1134,20 @@ function armMidStallWatch({ resetClock = false } = {}) {
     noteMidStallProgress(t)
     const stuckMs = now - midStallLastAdvanceAt
 
-    // 正常推进
+    // 正常推进；直播首包未到时 currentTime 常停在 0，多给缓冲时间
     if (stuckMs < 2800) {
-      if (isBuffering.value && !audio.paused && t > 0.05) endPlaybackBuffer()
+      if (isBuffering.value && !audio.paused && (t > 0.05 || (live && audio.readyState >= 3))) {
+        endPlaybackBuffer()
+      }
+      midStallTimer = setTimeout(tick, 900)
+      return
+    }
+    if (
+      live
+      && stuckMs < 12000
+      && (isBuffering.value || audio.readyState < 3 || audio.networkState === 2)
+    ) {
+      beginPlaybackBuffer()
       midStallTimer = setTimeout(tick, 900)
       return
     }
@@ -1159,8 +1173,8 @@ function armMidStallWatch({ resetClock = false } = {}) {
       return
     }
 
-    // 未 pause 但进度冻住：轻量 seek 解卡（等同用户点一下进度条）
-    if (!midStallSoftSeekTried) {
+    // 未 pause 但进度冻住：轻量 seek 解卡（直播禁止 seek，会断流）
+    if (!live && !midStallSoftSeekTried) {
       midStallSoftSeekTried = true
       try {
         seekInProgress = true
@@ -1183,18 +1197,31 @@ function armMidStallWatch({ resetClock = false } = {}) {
       return
     }
 
-    // 仍卡死：重建管线并续播当前位置
-    if (stuckMs >= 7000) {
+    // 仍卡死：歌曲续播当前位置；直播整链重连（resumeTime=0）
+    const recoverAfterMs = live ? 10000 : 7000
+    if (stuckMs >= recoverAfterMs) {
       midStallRecoverInFlight = true
-      const resumeAt = Math.max(0, Number(audio.currentTime) || Number(currentTime.value) || 0)
-      showPlayerNotice('播放卡顿，正在自动恢复…', 3200)
-      logPlayerIssue('warn', 'mid-playback stall recover', {
-        event: 'audio.midstall.recover',
+      const resumeAt = live
+        ? 0
+        : Math.max(0, Number(audio.currentTime) || Number(currentTime.value) || 0)
+      showPlayerNotice(live ? '电台卡顿，正在重新连接…' : '播放卡顿，正在自动恢复…', 3200)
+      logPlayerIssue('warn', live ? 'radio mid-stall reconnect' : 'mid-playback stall recover', {
+        event: live ? 'audio.midstall.radio' : 'audio.midstall.recover',
         resumeAt,
         stuckMs,
       })
       try {
-        await recoverSeekPlayback(resumeAt, ++seekRecoverToken)
+        if (live) {
+          const idx = resolveQueueIndexForCurrent()
+          const playing = currentPlaying.value
+          if (idx >= 0 && playing) {
+            const source = playing.source || 'radio'
+            recoverPlaybackPipeline(getTrackKey(playing, source), playing, source, 'live')
+            await playTrackAt(idx, { resumeTime: 0, fromHistory: true })
+          }
+        } else {
+          await recoverSeekPlayback(resumeAt, ++seekRecoverToken)
+        }
       } catch {} finally {
         midStallRecoverInFlight = false
         midStallSoftSeekTried = false
@@ -1215,10 +1242,12 @@ function armMidStallWatch({ resetClock = false } = {}) {
 function isLikelyBufferUnderrunPause(el = audio) {
   if (!el || el.ended) return false
   const t = Number(el.currentTime) || 0
-  if (t <= 0.05) return false
+  const live = isLiveRadioPlaying() || isRadioItem(currentPlaying.value)
+  // 直播开播初期 currentTime≈0 也常是缓冲假暂停；普通歌曲仍要求已走过一点进度
+  if (t <= 0.05 && !live && !isBuffering.value) return false
   // HAVE_FUTURE_DATA(3) / HAVE_ENOUGH_DATA(4) 且不在加载 → 更像焦点打断
   if (el.readyState >= 3 && el.networkState !== 2) return false
-  return el.readyState < 3 || el.networkState === 2
+  return el.readyState < 3 || el.networkState === 2 || (live && isBuffering.value)
 }
 
 /** 缓冲中被浏览器 pause：多次尝试自动 play，避免一次失败就停死 */
@@ -2784,6 +2813,7 @@ function pickItemFields(item, queueKey = '') {
     isLive: Boolean(cleaned.isLive || cleaned.source === 'radio' || cleaned.radioStationId),
     streamUrl: cleaned.streamUrl || '',
     homepage: cleaned.homepage || '',
+    radioOrigin: cleaned.radioOrigin || '',
   }
 }
 
@@ -5334,7 +5364,8 @@ async function startPlaybackFromUrl(url, { resumeTime = 0, item, source, isLocal
   })
 
   applyAudioOutput()
-  if (resumeTime > 0) {
+  // 直播流不可 seek；带 resumeTime 常导致开播即失败或假暂停
+  if (resumeTime > 0 && !isLive) {
     try {
       audio.currentTime = resumeTime
       currentTime.value = resumeTime
@@ -5389,7 +5420,13 @@ async function startPlaybackFromUrl(url, { resumeTime = 0, item, source, isLocal
   updateActiveLyric(audio?.currentTime || currentTime.value || 0)
 
   // 试听预缓存：仅写入网络/同源流（blob 命中不再重复存）；音质键与本次播放一致
-  if (audioCacheEnabled.value && item && !/^(blob:|data:)/i.test(String(url || ''))) {
+  // 直播电台无终点，二次拉取会占满代理并抢带宽，导致「播着播着停了」
+  if (
+    audioCacheEnabled.value
+    && item
+    && !isLive
+    && !/^(blob:|data:)/i.test(String(url || ''))
+  ) {
     const local = Boolean(isLocal || isLocalTrack(item, source))
     const smooth = local && /\/api\/play\/local-smooth(?:\?|$)/.test(String(url || ''))
     const storeQuality = smooth ? `${String(quality || '').replace(/:smooth$/, '')}:smooth` : quality
@@ -6309,10 +6346,15 @@ export async function cycleCastPlayMode(udn = '') {
 
 /** 播放网络电台（直播流） */
 export async function playRadioStation(stationOrTrack) {
-  const track = stationOrTrack?.radioStationId || stationOrTrack?.source === 'radio'
+  const radioOrigin = (stationOrTrack?.source === 'radio-browser' || stationOrTrack?.radioOrigin === 'radio-browser')
+    ? 'radio-browser'
+    : (stationOrTrack?.source === 'user' || stationOrTrack?.radioOrigin === 'user')
+      ? 'user'
+      : (stationOrTrack?.radioOrigin || '')
+  const track = stationOrTrack?.radioStationId || stationOrTrack?.source === 'radio' || stationOrTrack?.source === 'radio-browser'
     ? {
-        id: stationOrTrack.radioStationId || stationOrTrack.id,
-        radioStationId: stationOrTrack.radioStationId || stationOrTrack.id,
+        id: stationOrTrack.radioStationId || stationOrTrack.id || stationOrTrack.stationuuid || stationOrTrack.url,
+        radioStationId: stationOrTrack.radioStationId || stationOrTrack.id || '',
         name: stationOrTrack.name || '网络电台',
         singer: stationOrTrack.singer || '直播',
         album: stationOrTrack.tags || stationOrTrack.album || '网络电台',
@@ -6320,6 +6362,7 @@ export async function playRadioStation(stationOrTrack) {
         picUrl: stationOrTrack.favicon || stationOrTrack.picUrl || stationOrTrack.img || '',
         img: stationOrTrack.favicon || stationOrTrack.img || stationOrTrack.picUrl || '',
         source: 'radio',
+        radioOrigin,
         homepage: stationOrTrack.homepage || '',
         streamUrl: stationOrTrack.url || stationOrTrack.streamUrl || '',
         isLive: true,
@@ -6335,6 +6378,7 @@ export async function playRadioStation(stationOrTrack) {
         picUrl: stationOrTrack.favicon || '',
         img: stationOrTrack.favicon || '',
         source: 'radio',
+        radioOrigin,
         homepage: stationOrTrack.homepage || '',
         streamUrl: stationOrTrack.url || '',
         isLive: true,
@@ -6971,7 +7015,8 @@ function waitForAudioReady(expectedUrl = '', {
   // 手机流量/弱网拉长就绪等待，减少误判超时后连跳又绕回第一首
   let timeoutMs
   if (isLive) {
-    timeoutMs = slowNet ? 22000 : 16000
+    // 公共台首包慢较常见；过短会误判失败并停在「缓冲中」
+    timeoutMs = slowNet ? 28000 : 20000
   } else if (isLocal) {
     if (preferCanPlayThrough || repairing || (preferCanPlay && smoothStreamEnabled.value)) {
       timeoutMs = slowNet ? 60000 : 45000

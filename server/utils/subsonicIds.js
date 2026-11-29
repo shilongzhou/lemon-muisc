@@ -241,6 +241,40 @@ export function isPodcastEpisodeId(id) {
   return String(id || '').startsWith('pe-')
 }
 
+/** 网络电台：ir- + stationId（与 OpenSubsonic coverArt 惯例一致） */
+export function internetRadioIdOf(stationId) {
+  const id = String(stationId || '').trim()
+  if (!id) return ''
+  return id.startsWith('ir-') ? id : `ir-${id}`
+}
+
+export function parseInternetRadioId(id) {
+  const raw = String(id || '')
+  if (!raw.startsWith('ir-')) return ''
+  return raw.slice(3)
+}
+
+export function isInternetRadioId(id) {
+  return String(id || '').startsWith('ir-')
+}
+
+/** Radio Browser 公共台：rb- + stationuuid */
+export function publicRadioIdOf(stationuuid) {
+  const id = String(stationuuid || '').trim()
+  if (!id) return ''
+  return id.startsWith('rb-') ? id : `rb-${id}`
+}
+
+export function parsePublicRadioId(id) {
+  const raw = String(id || '')
+  if (!raw.startsWith('rb-')) return ''
+  return raw.slice(3)
+}
+
+export function isPublicRadioId(id) {
+  return String(id || '').startsWith('rb-')
+}
+
 /** 稳定短哈希，用于无 UUID 场景 */
 export function shortHash(text) {
   return createHash('sha1').update(String(text || '')).digest('hex').slice(0, 16)

@@ -5,9 +5,11 @@
     <header class="rx-header">
       <button type="button" class="brand" @click="viewTab = 'radio'">
         <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
-            <path d="M4.93 19.07a10 10 0 0 1 0-14.14M7.76 16.24a6 6 0 0 1 0-8.48m8.48 0a6 6 0 0 1 0 8.48m2.83 2.83a10 10 0 0 0 0-14.14"/>
-            <circle cx="12" cy="12" r="2.2"/>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 8.5 12.5 4l1.8 3.2"/>
+            <rect x="2.5" y="9" width="19" height="11.5" rx="2.2"/>
+            <circle cx="8.2" cy="14.8" r="2.4"/>
+            <path d="M13.5 12.5h5M13.5 15h5M13.5 17.5h3.5"/>
           </svg>
         </span>
         <span class="brand-copy">
@@ -203,7 +205,7 @@
 
                     <div class="phys-keys">
                       <button type="button" class="phys-key" title="上一台" :disabled="!stations.length" @click="onPrev">
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polygon points="19,20 9,12 19,4"/><rect x="5" y="4" width="2" height="16"/></svg>
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M7 5.5v13H5v-13h2zm2.2 6.5 9.3 5.7V6.3L9.2 12z"/></svg>
                         <span>上一台</span>
                       </button>
                       <button
@@ -214,12 +216,12 @@
                         @click="onTogglePlay"
                       >
                         <span v-if="radioBuffering" class="phys-spin" aria-hidden="true" />
-                        <svg v-else-if="isPaused || !liveOnAir" viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><polygon points="8,5 19,12 8,19"/></svg>
-                        <svg v-else viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                        <svg v-else-if="isPaused || !liveOnAir" class="icon-play" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M9 5.8v12.4L18.5 12 9 5.8z"/></svg>
+                        <svg v-else viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="6.5" y="5" width="3.8" height="14" rx="1"/><rect x="13.7" y="5" width="3.8" height="14" rx="1"/></svg>
                         <span>{{ radioBuffering ? '缓冲' : (isPaused || !liveOnAir ? '播放' : '暂停') }}</span>
                       </button>
                       <button type="button" class="phys-key" title="下一台" :disabled="!stations.length" @click="onNext">
-                        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polygon points="5,4 15,12 5,20"/><rect x="17" y="4" width="2" height="16"/></svg>
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M5.5 17.7 14.8 12 5.5 6.3v11.4zM16.5 5.5v13H18.5v-13h-2z"/></svg>
                         <span>下一台</span>
                       </button>
                       <button type="button" class="phys-key" title="我的列表" @click="viewTab = 'mine'">
@@ -266,10 +268,38 @@
 
             <div class="info-divider">
               <p>电台信息</p>
-              <span class="status-chip" :class="{ live: liveOnAir, buffering: radioBuffering }">
-                <span class="dot" />
-                {{ statusLabel }}
-              </span>
+              <div class="info-divider-actions">
+                <button
+                  v-if="canFavoriteActive"
+                  type="button"
+                  class="info-fav-btn"
+                  :class="{ on: activeIsSaved }"
+                  :title="activeIsSaved ? '取消收藏' : '收藏到我的电台'"
+                  :aria-label="activeIsSaved ? '取消收藏' : '收藏到我的电台'"
+                  :disabled="infoFavBusy"
+                  @click="onToggleInfoFavorite"
+                >
+                  <svg class="info-fav-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      v-if="activeIsSaved"
+                      fill="currentColor"
+                      d="M12 20.5C7 16.1 3.5 13.1 3.5 9.5 3.5 6.8 5.5 5 8 5c1.5 0 2.8.8 4 2.2C13.2 5.8 14.5 5 16 5c2.5 0 4.5 1.8 4.5 4.5 0 3.6-3.5 6.6-8.5 11z"
+                    />
+                    <path
+                      v-else
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.75"
+                      stroke-linejoin="round"
+                      d="M12 20.5C7 16.1 3.5 13.1 3.5 9.5 3.5 6.8 5.5 5 8 5c1.5 0 2.8.8 4 2.2C13.2 5.8 14.5 5 16 5c2.5 0 4.5 1.8 4.5 4.5 0 3.6-3.5 6.6-8.5 11z"
+                    />
+                  </svg>
+                </button>
+                <span class="status-chip" :class="{ live: liveOnAir, buffering: radioBuffering }">
+                  <span class="dot" />
+                  {{ statusLabel }}
+                </span>
+              </div>
             </div>
 
             <div class="info-grid">
@@ -345,37 +375,32 @@
             <div v-else-if="!stations.length" class="empty-inline">
               还没有收藏电台，去公共目录搜一台，或点下方添加。
             </div>
-            <div v-else class="preview-list">
-              <button
-                v-for="st in stations.slice(0, 3)"
-                :key="st.id"
-                type="button"
-                class="preview-row"
-                :class="{ playing: isPlayingStation(st) || isBufferingStation(st) }"
-                @click="onPlay(st)"
-              >
-                <span class="preview-cover" :style="coverGradient(st)">
-                  <img v-if="st.favicon" :src="coverSrc(st.favicon)" alt="" @error="onImgError" />
-                  <span v-else>CH</span>
-                </span>
-                <span class="preview-copy">
-                  <span class="preview-name">{{ st.name }}</span>
-                  <span class="preview-meta">
-                    <i class="dot" />
-                    {{ tagChips(st.tags, 1)[0] || (st.source === 'radio-browser' ? '公共目录' : '自定义') }}
-                    <template v-if="isBufferingStation(st)"> · 缓冲中</template>
-                    <template v-else-if="isPlayingStation(st) && !isPaused"> · 直播中</template>
+            <div v-else class="preview-scroll" role="region" aria-label="我的电台收藏列表">
+              <div class="preview-list">
+                <button
+                  v-for="st in stations"
+                  :key="st.id"
+                  type="button"
+                  class="preview-row"
+                  :class="{ playing: isPlayingStation(st) || isBufferingStation(st) }"
+                  @click="onPlay(st)"
+                >
+                  <span class="preview-cover" :style="coverGradient(st)">
+                    <img v-if="st.favicon" :src="coverSrc(st.favicon)" alt="" @error="onImgError" />
+                    <span v-else>CH</span>
                   </span>
-                </span>
-                <span class="preview-play" aria-hidden="true">▶</span>
-              </button>
-              <button type="button" class="preview-add" @click="openAddModal">
-                <span class="preview-cover hollow">+</span>
-                <span class="preview-copy">
-                  <span class="preview-name">继续整理收藏</span>
-                  <span class="preview-meta">{{ stations.length }} 个频道</span>
-                </span>
-              </button>
+                  <span class="preview-copy">
+                    <span class="preview-name">{{ st.name }}</span>
+                    <span class="preview-meta">
+                      <i class="dot" />
+                      {{ tagChips(st.tags, 1)[0] || (st.source === 'radio-browser' ? '公共目录' : '自定义') }}
+                      <template v-if="isBufferingStation(st)"> · 缓冲中</template>
+                      <template v-else-if="isPlayingStation(st) && !isPaused"> · 直播中</template>
+                    </span>
+                  </span>
+                  <span class="preview-play" aria-hidden="true">▶</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -422,16 +447,14 @@
         <section class="mine-layout">
           <aside class="mine-side">
             <div class="side-card">
-              <div class="side-card-top">
-                <p class="eyebrow-sm">Collection / 2026</p>
-              </div>
+              <p class="eyebrow-sm">Collection / 2026</p>
               <div class="side-count">
                 <p class="big">{{ String(stations.length).padStart(2, '0') }}</p>
-                <p>个收藏频道<br /><em>随时可调频</em></p>
+                <p class="side-count-copy">
+                  <span class="side-count-label">个收藏频道</span>
+                  <span class="side-count-hint">随时可调频</span>
+                </p>
               </div>
-              <button type="button" class="side-cta dark" @click="viewTab = 'directory'">
-                打开公共目录 →
-              </button>
             </div>
           </aside>
 
@@ -481,9 +504,24 @@
                       <span v-for="t in tagChips(st.tags, 3)" :key="t" class="tag-chip">{{ t }}</span>
                     </div>
                     <div class="card-actions">
-                      <button type="button" class="btn-play" @click="onPlay(st)">▶ 收听</button>
-                      <button type="button" class="icon-btn" title="编辑" @click="openEdit(st)">✎</button>
-                      <button type="button" class="icon-btn danger" title="移除" @click="onRemove(st)">⌫</button>
+                      <button type="button" class="btn-play" @click="onPlay(st)">
+                        <svg class="icon-play" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M9 5.8v12.4L18.5 12 9 5.8z"/></svg>
+                        收听
+                      </button>
+                      <button type="button" class="icon-btn" title="编辑" @click="openEdit(st)">
+                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M12.5 5.5 18 11l-9.2 9.2H3.3v-5.5L12.5 5.5z"/>
+                          <path d="m15.2 7.2 1.6 1.6"/>
+                        </svg>
+                      </button>
+                      <button type="button" class="icon-btn danger" title="移除" @click="onRemove(st)">
+                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M5 8h14"/>
+                          <path d="M9 8V6.5A1.5 1.5 0 0 1 10.5 5h3A1.5 1.5 0 0 1 15 6.5V8"/>
+                          <path d="M7.5 8v10.5A1.5 1.5 0 0 0 9 20h6a1.5 1.5 0 0 0 1.5-1.5V8"/>
+                          <path d="M10 11.5v5M14 11.5v5"/>
+                        </svg>
+                      </button>
                     </div>
                   </div>
                 </article>
@@ -595,7 +633,10 @@
                   >
                     {{ isSavedUrl(item.url) ? '已收藏' : (savingUuid === item.stationuuid ? '…' : '收藏') }}
                   </button>
-                  <button type="button" class="btn-play" @click="onPlayPublic(item)">▶ 播放</button>
+                  <button type="button" class="btn-play" @click="onPlayPublic(item)">
+                    <svg class="icon-play" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M9 5.8v12.4L18.5 12 9 5.8z"/></svg>
+                    播放
+                  </button>
                 </div>
               </div>
             </article>
@@ -632,8 +673,11 @@
               alt=""
               @error="onImgError"
             />
-            <svg v-else viewBox="0 0 24 24" width="17" height="17" fill="currentColor">
-              <circle cx="12" cy="12" r="2"/><path fill="none" stroke="currentColor" stroke-width="2" d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M19.1 4.9C23 8.8 23 15.1 19.1 19"/>
+            <svg v-else viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 8.5 12.5 4l1.8 3.2"/>
+              <rect x="2.5" y="9" width="19" height="11.5" rx="2.2"/>
+              <circle cx="8.2" cy="14.8" r="2.4"/>
+              <path d="M13.5 12.5h5M13.5 15h5M13.5 17.5h3.5"/>
             </svg>
           </div>
           <div class="dock-copy">
@@ -652,7 +696,7 @@
 
         <div class="dock-controls">
           <button type="button" class="dock-btn" title="上一台" :disabled="!stations.length" @click="onPrev">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polygon points="19,20 9,12 19,4"/><rect x="5" y="4" width="2" height="16"/></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M7 5.5v13H5v-13h2zm2.2 6.5 9.3 5.7V6.3L9.2 12z"/></svg>
           </button>
           <button
             type="button"
@@ -661,11 +705,11 @@
             @click="onTogglePlay"
           >
             <span v-if="radioBuffering" class="phys-spin light" aria-hidden="true" />
-            <svg v-else-if="isPaused || !liveOnAir" viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><polygon points="8,5 19,12 8,19"/></svg>
-            <svg v-else viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+            <svg v-else-if="isPaused || !liveOnAir" class="icon-play" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M9 5.8v12.4L18.5 12 9 5.8z"/></svg>
+            <svg v-else viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="6.5" y="5" width="3.8" height="14" rx="1"/><rect x="13.7" y="5" width="3.8" height="14" rx="1"/></svg>
           </button>
           <button type="button" class="dock-btn" title="下一台" :disabled="!stations.length" @click="onNext">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polygon points="5,4 15,12 5,20"/><rect x="17" y="4" width="2" height="16"/></svg>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M5.5 17.7 14.8 12 5.5 6.3v11.4zM16.5 5.5v13H18.5v-13h-2z"/></svg>
           </button>
         </div>
 
@@ -696,7 +740,11 @@
               <h3>添加电台</h3>
               <p class="edit-lead">填写流地址，之后它会出现在收藏抽屉里。</p>
             </div>
-            <button type="button" class="icon-btn" @click="closeAddModal">✕</button>
+            <button type="button" class="icon-btn" title="关闭" aria-label="关闭" @click="closeAddModal">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6 6 18"/>
+              </svg>
+            </button>
           </div>
           <div class="edit-body">
             <div class="edit-cover-block">
@@ -759,7 +807,11 @@
               <h3>编辑电台</h3>
               <p class="edit-lead">修改名称、流地址或封面后保存。</p>
             </div>
-            <button type="button" class="icon-btn" @click="closeEdit">✕</button>
+            <button type="button" class="icon-btn" title="关闭" aria-label="关闭" @click="closeEdit">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6 6 18"/>
+              </svg>
+            </button>
           </div>
           <div class="edit-body">
             <div class="edit-cover-block">
@@ -1146,6 +1198,7 @@ const activeStation = computed(() => {
   if (cur && (cur.source === 'radio' || cur.radioStationId || isLiveRadioPlaying())) {
     const id = cur.radioStationId || cur.id
     const found = stations.value.find((s) => s.id === id)
+      || stations.value.find((s) => s.url && s.url === cur.streamUrl)
     if (found) return found
     return {
       id,
@@ -1153,11 +1206,24 @@ const activeStation = computed(() => {
       tags: cur.album || '',
       favicon: cur.picUrl || cur.img || '',
       homepage: cur.homepage || '',
-      source: 'radio',
+      url: cur.streamUrl || '',
+      source: cur.radioOrigin || 'radio',
+      externalId: cur.radioStationId || id || '',
     }
   }
   return stations.value[tuneIndex.value] || null
 })
+
+const activeIsSaved = computed(() => {
+  const st = activeStation.value
+  if (!st) return false
+  if (st.id && stations.value.some((s) => s.id === st.id)) return true
+  return isSavedUrl(st.url)
+})
+
+const canFavoriteActive = computed(() => Boolean(activeStation.value?.url || activeIsSaved.value))
+
+const infoFavBusy = ref(false)
 
 const activeCover = computed(() => coverUrl.value || '')
 const liveOnAir = computed(() => (
@@ -1194,6 +1260,7 @@ const sourceLabel = computed(() => {
   if (!s) return '—'
   if (s.source === 'radio-browser') return '公共目录'
   if (s.source === 'user') return '自定义'
+  if (s.url && !activeIsSaved.value) return '公共目录'
   return '电台'
 })
 
@@ -1420,26 +1487,74 @@ async function onSavePublic(item) {
 }
 
 async function onPlayPublic(item) {
+  if (!item?.url) return
   error.value = ''
   try {
-    let station = stations.value.find((s) => s.url === item.url)
-    if (!station) {
-      const res = await api.radio.addStation({
-        name: item.name,
-        url: item.url,
-        homepage: item.homepage,
-        favicon: item.favicon,
-        tags: item.tags,
-        source: 'radio-browser',
-        externalId: item.stationuuid,
-      })
-      station = res?.data
-      await loadStations()
+    const saved = stations.value.find((s) => s.url === item.url)
+    if (saved) {
+      await playRadioStation(saved)
+      return
     }
-    if (station) await playRadioStation(station)
+    // 公共目录：直接播放，不自动写入收藏
+    await playRadioStation({
+      id: item.stationuuid || item.url,
+      name: item.name,
+      url: item.url,
+      homepage: item.homepage,
+      favicon: item.favicon,
+      tags: item.tags,
+      source: 'radio-browser',
+      radioOrigin: 'radio-browser',
+    })
   } catch (e) {
     error.value = e?.message || '播放失败'
     showToast(error.value, 'err')
+  }
+}
+
+async function onToggleInfoFavorite() {
+  const st = activeStation.value
+  if (!st || infoFavBusy.value) return
+  infoFavBusy.value = true
+  error.value = ''
+  try {
+    if (activeIsSaved.value) {
+      const saved = stations.value.find((s) => s.id === st.id)
+        || stations.value.find((s) => s.url && s.url === st.url)
+      if (!saved?.id) {
+        showToast('未找到收藏记录')
+        return
+      }
+      if (!window.confirm(`移除电台「${saved.name}」？`)) return
+      await api.radio.removeStation(saved.id)
+      showToast('已取消收藏')
+      await loadStations()
+      return
+    }
+    if (!st.url) {
+      showToast('当前电台无法收藏', 'err')
+      return
+    }
+    if (isSavedUrl(st.url)) {
+      showToast('已在收藏中')
+      return
+    }
+    await api.radio.addStation({
+      name: st.name,
+      url: st.url,
+      homepage: st.homepage,
+      favicon: st.favicon,
+      tags: st.tags,
+      source: st.source === 'radio-browser' ? 'radio-browser' : (st.source || 'radio-browser'),
+      externalId: st.externalId || st.id,
+    })
+    showToast('已收藏')
+    await loadStations()
+  } catch (e) {
+    error.value = e?.message || '收藏操作失败'
+    showToast(error.value, 'err')
+  } finally {
+    infoFavBusy.value = false
   }
 }
 
@@ -1478,34 +1593,32 @@ onUnmounted(() => {
 
 <style scoped>
 .radio-page {
-  --rx-bg: #e8e0d2;
-  --rx-cream: #f8f2e7;
-  --rx-cream-deep: #eee4d3;
-  --rx-panel: #fbf7ef;
-  --rx-ink: #3d3227;
-  --rx-ink-deep: #34291f;
-  --rx-muted: #75614d;
-  --rx-muted-soft: #9a8064;
-  --rx-line: #d8c9b4;
-  --rx-line-soft: #e0d2bf;
-  --rx-accent: #b35a35;
-  --rx-accent-deep: #a94e31;
-  --rx-accent-hot: #c46742;
+  /* 与全站主题 token 对齐；LCD / 深色机箱保留局部色 */
+  --rx-bg: var(--bg);
+  --rx-cream: var(--bg-sidebar);
+  --rx-cream-deep: var(--bg-elevated);
+  --rx-panel: var(--bg-card);
+  --rx-ink: var(--text);
+  --rx-ink-deep: var(--text);
+  --rx-muted: var(--text-secondary);
+  --rx-muted-soft: var(--text-muted);
+  --rx-line: var(--border);
+  --rx-line-soft: var(--border-light);
+  --rx-accent: var(--accent);
+  --rx-accent-deep: var(--lemon-dark);
+  --rx-accent-hot: var(--lemon-light);
   --rx-wood: #3e3429;
   --rx-lcd: #2a342c;
   --rx-lcd-text: #e2ecca;
   --rx-dark: #30362d;
-  --rx-serif: "Noto Serif SC", "Songti SC", "Source Han Serif SC", Georgia, "Times New Roman", serif;
+  --rx-serif: var(--serif);
   --rx-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
   --rx-dock-h: 90px;
   --rx-mobile-nav: var(--mobile-nav-height, 56px);
 
   position: relative;
   color: var(--rx-ink);
-  background:
-    radial-gradient(circle at 12% -8%, rgba(255, 252, 245, 0.95), transparent 36%),
-    radial-gradient(circle at 92% 8%, rgba(203, 182, 150, 0.34), transparent 34%),
-    linear-gradient(180deg, #ece5d9 0%, #e7ded0 46%, #eee7dc 100%);
+  background: transparent;
   min-height: 100%;
   width: 100%;
   box-sizing: border-box;
@@ -1565,7 +1678,7 @@ onUnmounted(() => {
   font-family: var(--rx-serif);
   font-size: 19px;
   letter-spacing: 0.16em;
-  color: #352b22;
+  color: var(--rx-ink);
 }
 .brand-en {
   display: block;
@@ -1574,7 +1687,7 @@ onUnmounted(() => {
   font-weight: 600;
   letter-spacing: 0.3em;
   text-transform: uppercase;
-  color: #8e7a63;
+  color: var(--rx-muted-soft);
 }
 
 .pill-nav {
@@ -1584,7 +1697,7 @@ onUnmounted(() => {
   padding: 6px;
   border-radius: 999px;
   border: 1px solid var(--rx-line);
-  background: rgba(247, 240, 228, 0.8);
+  background: color-mix(in srgb, var(--rx-cream) 82%, transparent);
   box-shadow: 0 8px 24px -18px rgba(66, 49, 32, 0.55);
   backdrop-filter: blur(8px);
 }
@@ -1595,16 +1708,43 @@ onUnmounted(() => {
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.08em;
-  color: #77624c;
+  color: var(--rx-muted);
   background: transparent;
   cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
 }
-.pill:hover { background: #ece1d0; color: var(--rx-ink); }
+.pill:hover { background: color-mix(in srgb, var(--rx-cream-deep) 80%, transparent); color: var(--rx-ink); }
 .pill.active {
   background: var(--rx-wood);
   color: #f8f0e3;
   box-shadow: 0 4px 12px rgba(62, 52, 41, 0.24);
+}
+
+/* 暗黑：轨道更深、选中用琥珀高亮，避免与木色底糊成一片 */
+html[data-theme="dark"] .pill-nav {
+  border-color: rgba(216, 201, 180, 0.16);
+  background: rgba(22, 18, 14, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 10px 28px -18px rgba(0, 0, 0, 0.7);
+}
+html[data-theme="dark"] .pill {
+  color: rgba(201, 191, 173, 0.55);
+}
+html[data-theme="dark"] .pill:hover {
+  background: rgba(74, 63, 50, 0.55);
+  color: #f3ebdc;
+}
+html[data-theme="dark"] .pill.active {
+  background: linear-gradient(180deg, #c46742 0%, #a94e31 100%);
+  color: #fff7e9;
+  box-shadow:
+    0 4px 14px -4px rgba(169, 78, 49, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+html[data-theme="dark"] .pill.active:hover {
+  background: linear-gradient(180deg, #c96f4c 0%, #b35a35 100%);
+  color: #fff7e9;
 }
 
 .header-meta {
@@ -1619,11 +1759,11 @@ onUnmounted(() => {
   gap: 8px;
   border-radius: 999px;
   border: 1px solid var(--rx-line);
-  background: rgba(248, 242, 231, 0.65);
+  background: color-mix(in srgb, var(--rx-cream) 70%, transparent);
   padding: 8px 12px;
   font-size: 9px;
   letter-spacing: 0.14em;
-  color: #705d49;
+  color: var(--rx-muted);
 }
 .clock-block { text-align: right; }
 .clock {
@@ -1632,28 +1772,28 @@ onUnmounted(() => {
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.08em;
-  color: #4b3e31;
+  color: var(--rx-ink);
 }
 .clock-label {
   margin: 2px 0 0;
   font-size: 8px;
   letter-spacing: 0.2em;
   text-transform: uppercase;
-  color: #95816b;
+  color: var(--rx-muted-soft);
 }
 .back-chip {
   height: 40px;
   padding: 0 14px;
   border-radius: 999px;
-  border: 1px solid #cbbba5;
-  background: #f7efe2;
-  color: #5b4938;
+  border: 1px solid var(--rx-line);
+  background: color-mix(in srgb, var(--rx-cream) 88%, transparent);
+  color: var(--rx-ink);
   font-size: 11px;
   letter-spacing: 0.06em;
   cursor: pointer;
-  box-shadow: inset 0 1px 0 #fff;
+  box-shadow: var(--panel-inset, inset 0 1px 0 rgba(255,255,255,0.5));
 }
-.back-chip:hover { background: #efe2d1; }
+.back-chip:hover { background: var(--rx-cream-deep); }
 
 .dot {
   display: inline-block;
@@ -1708,13 +1848,13 @@ onUnmounted(() => {
   font-weight: 600;
   letter-spacing: 0.34em;
   text-transform: uppercase;
-  color: #8d7357;
+  color: var(--rx-muted-soft);
 }
 .eyebrow.light p { color: #c6b99f; }
 .eyebrow-line {
   width: 40px;
   height: 1px;
-  background: #a98e6d;
+  background: color-mix(in srgb, var(--rx-muted-soft) 70%, var(--rx-accent));
   flex-shrink: 0;
 }
 .eyebrow.light .eyebrow-line { background: #a79272; }
@@ -1736,11 +1876,11 @@ onUnmounted(() => {
   line-height: 1.15;
   letter-spacing: -0.02em;
   font-weight: 500;
-  color: var(--rx-ink-deep);
+  color: var(--rx-ink);
 }
 .hero-title em {
   font-style: normal;
-  color: #a64f30;
+  color: var(--rx-accent-deep);
 }
 .tab-title.light { color: #f4ebdc; }
 .hero-lead {
@@ -1754,7 +1894,7 @@ onUnmounted(() => {
 .hero-stats {
   display: flex;
   gap: 28px;
-  border-left: 1px solid #cbbba5;
+  border-left: 1px solid var(--rx-line);
   padding-left: 24px;
 }
 .stat-num {
@@ -1762,14 +1902,14 @@ onUnmounted(() => {
   font-family: var(--rx-serif);
   font-size: 30px;
   line-height: 1;
-  color: #3b3026;
+  color: var(--rx-ink);
 }
-.stat-num.accent { color: #a64f30; }
+.stat-num.accent { color: var(--rx-accent-deep); }
 .stat-label {
   margin: 8px 0 0;
   font-size: 9px;
   letter-spacing: 0.16em;
-  color: #856f58;
+  color: var(--rx-muted);
 }
 
 /* —— Receiver —— */
@@ -1780,7 +1920,13 @@ onUnmounted(() => {
   align-items: stretch;
 }
 
-.device-wrap { position: relative; min-width: 0; }
+.device-wrap {
+  position: relative;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
 .device-shadow {
   position: absolute;
   left: 64px;
@@ -1793,7 +1939,10 @@ onUnmounted(() => {
 }
 .device-chassis {
   position: relative;
-  border-radius: 38px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  border-radius: 32px;
   border: 1px solid rgba(255, 250, 240, 0.9);
   background: linear-gradient(150deg, #f6efe2 0%, #e5d7c1 56%, #d4c1a5 100%);
   padding: 10px;
@@ -1815,14 +1964,18 @@ onUnmounted(() => {
 
 .device-face {
   position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
-  border-radius: 30px;
+  border-radius: 24px;
   border: 1px solid rgba(197, 176, 146, 0.75);
   background: linear-gradient(140deg, #f9f3e8, #ecdfca 58%, #e8dac4);
   padding: 18px 20px 16px;
   box-shadow:
     inset 0 2px 2px rgba(255, 255, 255, 0.95),
     inset 0 -5px 18px rgba(117, 92, 62, 0.13);
+  min-height: 0;
 }
 .device-grain {
   pointer-events: none;
@@ -1893,16 +2046,18 @@ onUnmounted(() => {
 
 .device-body {
   position: relative;
+  flex: 1;
   display: grid;
-  grid-template-columns: minmax(140px, 0.9fr) minmax(0, 1.1fr);
-  gap: 18px;
+  grid-template-columns: minmax(120px, 0.88fr) minmax(0, 1.12fr);
+  gap: 16px;
+  min-height: 0;
 }
 
-.speaker { position: relative; min-height: 280px; }
+.speaker { position: relative; min-height: 240px; height: 100%; }
 .speaker-frame {
   position: relative;
   height: 100%;
-  min-height: 280px;
+  min-height: 240px;
   overflow: hidden;
   border-radius: 20px;
   border: 1px solid #b19674;
@@ -1912,7 +2067,7 @@ onUnmounted(() => {
 }
 .speaker-mesh {
   height: 100%;
-  min-height: 260px;
+  min-height: 220px;
   border-radius: 13px;
   border: 1px solid #6b5947;
   background:
@@ -1980,6 +2135,8 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 14px;
   min-width: 0;
+  min-height: 0;
+  height: 100%;
 }
 
 .lcd {
@@ -2270,13 +2427,18 @@ onUnmounted(() => {
 .info-panel {
   display: flex;
   flex-direction: column;
-  border-radius: 30px;
-  border: 1px solid var(--rx-line);
-  background: rgba(248, 242, 231, 0.9);
+  height: 100%;
+  min-height: 0;
+  border-radius: 32px;
+  border: 1px solid #d5c5b0;
+  background: linear-gradient(150deg, #f8f2e7 0%, #efe4d2 100%);
   padding: 22px 24px;
-  box-shadow: 0 26px 55px -35px rgba(72, 52, 34, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(6px);
+  box-shadow:
+    0 44px 70px -38px rgba(74, 54, 34, 0.72),
+    0 12px 24px -18px rgba(74, 54, 34, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
   min-width: 0;
+  box-sizing: border-box;
 }
 .info-head { margin-bottom: 4px; }
 .info-brand { display: flex; gap: 16px; align-items: flex-start; min-width: 0; }
@@ -2357,6 +2519,49 @@ onUnmounted(() => {
   letter-spacing: 0.03em;
   color: #44372b;
 }
+.info-divider-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.info-fav-btn {
+  position: relative;
+  box-sizing: border-box;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  margin: 0;
+  border-radius: 50%;
+  border: 1px solid #d5bea8;
+  background: #f3e8d8;
+  color: #8f7b64;
+  display: inline-grid;
+  place-items: center;
+  line-height: 0;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+.info-fav-btn .info-fav-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+  /* 尖端偏下造成视觉上浮，略下移；左右已对称无需水平偏移 */
+  transform: translateY(1px);
+  overflow: visible;
+}
+.info-fav-btn:hover:not(:disabled) {
+  background: #efe2d1;
+  border-color: #c4a88e;
+  color: #a14c31;
+}
+.info-fav-btn.on {
+  border-color: rgba(169, 78, 49, 0.45);
+  background: #f4e4d8;
+  color: #a94e31;
+}
+.info-fav-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.info-fav-btn:active:not(:disabled) { transform: scale(0.94); }
 .status-chip {
   display: inline-flex;
   align-items: center;
@@ -2417,9 +2622,9 @@ onUnmounted(() => {
   border-radius: 6px;
   border: 1px solid #d6c8b5;
   background: #f4ebde;
-  padding: 4px 8px;
-  font-size: 8px;
-  letter-spacing: 0.06em;
+  padding: 5px 9px;
+  font-size: 10px;
+  letter-spacing: 0.05em;
   color: #826d56;
 }
 .homepage-link {
@@ -2498,7 +2703,7 @@ onUnmounted(() => {
   font-family: var(--rx-serif);
   font-size: 23px;
   letter-spacing: 0.02em;
-  color: #3a2f25;
+  color: var(--rx-ink);
   font-weight: 500;
 }
 .section-title span {
@@ -2509,6 +2714,25 @@ onUnmounted(() => {
   letter-spacing: 0.12em;
   color: var(--rx-muted-soft);
   vertical-align: middle;
+}
+/* 浅色：奶油面板内强制深色字 */
+html[data-theme="light"] .mine-preview .section-title,
+html[data-theme="light"] .panel .section-title,
+html[data-theme="light"] .side-card .section-title,
+html[data-theme="light"] .dir-footer-cta .section-title,
+html[data-theme="light"] .info-panel .section-title {
+  color: #3a2f25;
+}
+html[data-theme="light"] .mine-preview .section-title span,
+html[data-theme="light"] .panel .section-title span,
+html[data-theme="light"] .dir-footer-cta .section-title span {
+  color: #9a8064;
+}
+html[data-theme="light"] .mine-preview .eyebrow-sm,
+html[data-theme="light"] .panel .eyebrow-sm,
+html[data-theme="light"] .side-card .eyebrow-sm,
+html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
+  color: #9a8064;
 }
 .ghost-link {
   border: 1px solid #d0c0aa;
@@ -2524,34 +2748,49 @@ onUnmounted(() => {
 }
 .ghost-link:hover { background: #eee0cf; border-color: #b9a488; }
 
-.preview-list {
+.preview-scroll {
   margin-top: 18px;
+  max-height: min(320px, 42vh);
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: #cbbba5 transparent;
+  -webkit-overflow-scrolling: touch;
+}
+.preview-scroll::-webkit-scrollbar { width: 5px; }
+.preview-scroll::-webkit-scrollbar-thumb {
+  background: #cbbba5;
+  border-radius: 999px;
+}
+.preview-list {
   display: grid;
   gap: 10px;
   grid-template-columns: 1fr 1fr;
 }
-.preview-row,
-.preview-add {
+.preview-row {
   display: flex;
   align-items: center;
   gap: 12px;
-  border-radius: 16px;
-  border: 1px solid var(--rx-line-soft);
-  background: var(--rx-panel);
-  padding: 12px;
+  border-radius: 18px;
+  border: 1px solid transparent;
+  padding: 12px 14px;
   text-align: left;
-  color: inherit;
   cursor: pointer;
-  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  background: #3d332d;
+  color: #f3ebdc;
+  box-shadow: 0 10px 22px -18px rgba(40, 28, 18, 0.7);
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 }
-.preview-add { border-style: dashed; background: rgba(244, 235, 222, 0.6); }
-.preview-row:hover,
-.preview-add:hover {
+.preview-row:hover {
   transform: translateY(-2px);
-  border-color: #c6b398;
-  box-shadow: 0 10px 22px -18px rgba(61, 44, 28, 0.55);
+  background: #463a33;
+  box-shadow: 0 14px 26px -16px rgba(40, 28, 18, 0.75);
 }
-.preview-row.playing { border-color: rgba(179, 90, 53, 0.45); }
+.preview-row.playing {
+  border-color: rgba(179, 90, 53, 0.55);
+  box-shadow: 0 0 0 1px rgba(179, 90, 53, 0.25), 0 12px 22px -16px rgba(40, 28, 18, 0.7);
+}
 .preview-cover {
   width: 44px;
   height: 44px;
@@ -2566,19 +2805,13 @@ onUnmounted(() => {
   position: relative;
 }
 .preview-cover img { width: 100%; height: 100%; object-fit: cover; }
-.preview-cover.hollow {
-  border: 1px solid #d3c3ad;
-  background: #faf5ec;
-  color: #937d64;
-  font-size: 18px;
-}
 .preview-copy { min-width: 0; flex: 1; }
 .preview-name {
   display: block;
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.03em;
-  color: #423529;
+  color: #f6eee2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2590,10 +2823,16 @@ onUnmounted(() => {
   margin-top: 4px;
   font-size: 8px;
   letter-spacing: 0.06em;
-  color: #927b63;
+  color: #b7a892;
 }
-.preview-meta .dot { width: 4px; height: 4px; background: var(--rx-accent); }
-.preview-play { color: #b2a28d; font-size: 12px; }
+.preview-meta .dot {
+  width: 4px;
+  height: 4px;
+  background: var(--rx-accent);
+  flex-shrink: 0;
+}
+.preview-play { color: #c4b49d; font-size: 12px; flex-shrink: 0; }
+.preview-row:hover .preview-play { color: #e8dcc8; }
 
 .dir-cta {
   position: relative;
@@ -2745,8 +2984,8 @@ onUnmounted(() => {
 }
 .btn-ghost.sm {
   border-radius: 10px;
-  padding: 8px 10px;
-  font-size: 8px;
+  padding: 10px 14px;
+  font-size: 11px;
 }
 .btn-ghost:hover { background: #f2e7d8; border-color: #b9a488; }
 .btn-accent {
@@ -2765,59 +3004,68 @@ onUnmounted(() => {
   border-radius: 10px;
   background: var(--rx-accent-deep);
   color: #fff7e9;
-  padding: 8px 12px;
-  font-size: 9px;
+  padding: 10px 14px;
+  font-size: 11px;
   box-shadow: 0 4px 8px -5px rgba(137, 57, 33, 0.8);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  line-height: 1;
+}
+.btn-play svg {
+  display: block;
+  flex-shrink: 0;
+}
+.btn-play .icon-play {
+  transform: translateX(0.5px);
 }
 .btn-play:hover { background: #97462c; }
 
 .mine-layout {
   display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
-  gap: 24px;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 20px;
   align-items: start;
 }
-.side-card-top { display: flex; justify-content: space-between; align-items: center; }
+.mine-side {
+  position: sticky;
+  top: 12px;
+}
+.side-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+}
 .side-count {
   display: flex;
-  align-items: flex-end;
-  gap: 12px;
-  margin-top: 12px;
+  flex-direction: column;
+  gap: 10px;
 }
 .side-count .big {
   margin: 0;
   font-family: var(--rx-serif);
-  font-size: 64px;
-  line-height: 1;
+  font-size: 72px;
+  line-height: 0.9;
   letter-spacing: -0.05em;
   color: #3a2e24;
 }
-.side-count p {
-  margin: 0 0 8px;
-  font-size: 9px;
-  line-height: 1.6;
-  letter-spacing: 0.1em;
-  color: #8f7860;
+.side-count-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
 }
-.side-count em {
-  font-style: normal;
-  color: #a34e31;
-}
-.side-cta {
-  display: block;
-  width: 100%;
-  margin-top: 18px;
-  padding: 12px 14px;
-  border: 0;
-  border-radius: 14px;
-  text-align: left;
-  cursor: pointer;
-  font-size: 10px;
+.side-count-label {
+  font-size: 12px;
   letter-spacing: 0.08em;
+  color: #5d4937;
 }
-.side-cta.dark {
-  background: var(--rx-dark);
-  color: #e8dcc4;
+.side-count-hint {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: #a34e31;
 }
 .panel-toolbar {
   display: flex;
@@ -2931,8 +3179,8 @@ onUnmounted(() => {
 }
 .card-title-row p {
   margin: 4px 0 0;
-  font-size: 8px;
-  letter-spacing: 0.05em;
+  font-size: 11px;
+  letter-spacing: 0.04em;
   color: #927b63;
   white-space: nowrap;
   overflow: hidden;
@@ -2958,16 +3206,24 @@ onUnmounted(() => {
   gap: 8px;
 }
 .icon-btn {
-  width: 32px;
-  height: 32px;
+  box-sizing: border-box;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  margin: 0;
   border-radius: 10px;
   border: 1px solid #ded0bd;
   background: #f8f1e6;
   color: #846f58;
   cursor: pointer;
-  display: grid;
+  display: inline-grid;
   place-items: center;
-  font-size: 13px;
+  line-height: 0;
+  font-size: 0;
+}
+.icon-btn svg {
+  display: block;
+  flex-shrink: 0;
 }
 .icon-btn:hover { background: #efe2d1; border-color: #b8a489; }
 .icon-btn.danger:hover { color: var(--rx-accent-deep); border-color: #c59a80; background: #f4e4d8; }
@@ -3106,11 +3362,11 @@ onUnmounted(() => {
   margin: 0;
   font-size: 9px;
   letter-spacing: 0.08em;
-  color: #8f7a63;
+  color: var(--rx-muted);
 }
 .result-count strong {
   font-family: var(--rx-mono);
-  color: #4d3e30;
+  color: var(--rx-ink);
 }
 .dir-footer-cta {
   margin-top: 22px;
@@ -3124,14 +3380,14 @@ onUnmounted(() => {
 .rx-footer {
   margin-top: 36px;
   padding: 22px 0;
-  border-top: 1px solid #d3c4b0;
+  border-top: 1px solid var(--rx-line);
   display: flex;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
   font-size: 8px;
   letter-spacing: 0.1em;
-  color: #927f6a;
+  color: var(--rx-muted);
 }
 .rx-footer p { margin: 0; }
 
@@ -3225,13 +3481,23 @@ onUnmounted(() => {
 .dock-btn {
   width: 36px;
   height: 36px;
+  padding: 0;
   border-radius: 50%;
   border: 1px solid #d3c3ad;
   background: #f5ede0;
   color: #7c6751;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
   cursor: pointer;
+}
+.dock-btn svg {
+  display: block;
+  flex-shrink: 0;
+}
+.dock-btn .icon-play {
+  transform: translateX(1px);
 }
 .dock-btn:hover:not(:disabled) { background: #eee2d1; border-color: #baa68b; }
 .dock-btn:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -3244,6 +3510,13 @@ onUnmounted(() => {
   box-shadow: 0 5px 12px -5px rgba(137, 57, 33, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 .dock-btn.play:hover { transform: translateY(-1px); }
+.phys-key .icon-play {
+  transform: translateX(1px);
+}
+.phys-key > svg {
+  display: block;
+  flex-shrink: 0;
+}
 .dock-right {
   display: flex;
   align-items: center;
@@ -3285,8 +3558,9 @@ onUnmounted(() => {
   display: grid;
   place-items: center;
   padding: 16px;
-  background: rgba(44, 35, 26, 0.45);
-  backdrop-filter: blur(4px);
+  background: rgba(32, 24, 16, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 .edit-sheet {
   width: min(450px, 100%);
@@ -3295,11 +3569,31 @@ onUnmounted(() => {
   flex-direction: column;
   border-radius: 28px;
   border: 1px solid #d5c5b0;
-  background: var(--rx-cream);
-  color: var(--rx-ink);
-  box-shadow: 0 35px 80px -25px rgba(40, 29, 19, 0.6);
+  background: #fbf6ed;
+  color: #3a2f25;
+  box-shadow: 0 35px 80px -25px rgba(40, 29, 19, 0.7);
   overflow: hidden;
+  isolation: isolate;
 }
+html[data-theme="dark"] .edit-sheet {
+  border-color: rgba(216, 201, 180, 0.22);
+  background: #2f281f;
+  color: var(--rx-ink);
+  box-shadow: 0 35px 80px -25px rgba(0, 0, 0, 0.78);
+}
+html[data-theme="dark"] .edit-head h3 { color: var(--rx-ink); }
+html[data-theme="dark"] .edit-lead { color: var(--rx-muted); }
+html[data-theme="dark"] .edit-label { color: var(--rx-muted); }
+html[data-theme="dark"] .edit-input {
+  border-color: var(--rx-line);
+  background: #3a3128;
+  color: var(--rx-ink);
+}
+html[data-theme="dark"] .edit-input:focus {
+  border-color: rgba(196, 176, 146, 0.45);
+  box-shadow: 0 0 0 2px rgba(179, 90, 53, 0.2);
+}
+html[data-theme="dark"] .edit-foot { border-top-color: var(--rx-line); }
 .edit-head {
   display: flex;
   align-items: flex-start;
@@ -3425,9 +3719,9 @@ onUnmounted(() => {
     grid-template-columns: 1fr;
   }
   .device-body { grid-template-columns: 1fr; }
-  .speaker { min-height: 220px; }
+  .speaker,
   .speaker-frame,
-  .speaker-mesh { min-height: 220px; }
+  .speaker-mesh { min-height: 200px; }
   .dock-meta { display: none; }
 }
 
@@ -3460,6 +3754,7 @@ onUnmounted(() => {
     border-top: 1px solid #cbbba5;
     padding-top: 16px;
   }
+  .preview-scroll { max-height: min(360px, 48vh); }
   .preview-list { grid-template-columns: 1fr; }
   .phys-keys { grid-template-columns: repeat(4, 1fr); }
   .phys-key span { display: none; }
@@ -3478,4 +3773,249 @@ onUnmounted(() => {
   .rx-main { padding-left: 40px; padding-right: 40px; }
   .rx-dock { padding-left: 24px; padding-right: 24px; }
 }
+
+/* —— 暗黑：取消灰白奶油底，改深木色面 —— */
+html[data-theme="dark"] .device-chassis {
+  border-color: rgba(216, 201, 180, 0.18);
+  background: linear-gradient(150deg, #3a3128 0%, #2c251e 56%, #221c17 100%);
+  box-shadow:
+    0 44px 70px -38px rgba(8, 5, 3, 0.9),
+    0 12px 24px -18px rgba(8, 5, 3, 0.55);
+}
+html[data-theme="dark"] .device-face {
+  border-color: rgba(197, 176, 146, 0.28);
+  background: linear-gradient(140deg, #342c24, #2a231c 58%, #241e18);
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.06),
+    inset 0 -5px 18px rgba(0, 0, 0, 0.35);
+}
+html[data-theme="dark"] .device-grain {
+  opacity: 0.12;
+  background: repeating-linear-gradient(
+    112deg,
+    rgba(255, 255, 255, 0.06) 0,
+    rgba(255, 255, 255, 0.06) 1px,
+    transparent 1px,
+    transparent 7px
+  );
+}
+html[data-theme="dark"] .mini-knob {
+  color: #c9bfad;
+  border-color: rgba(185, 164, 135, 0.45);
+  background: #3e3429;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.08), 0 2px 4px rgba(0, 0, 0, 0.35);
+}
+html[data-theme="dark"] .device-brand-en { color: #9a846c; }
+html[data-theme="dark"] .device-model { color: #c9bfad; }
+html[data-theme="dark"] .on-air-tag { color: #9a846c; }
+html[data-theme="dark"] .on-air-tag .dot { background: #7a6a55; }
+html[data-theme="dark"] .speaker-frame {
+  border-color: rgba(177, 150, 116, 0.4);
+  background: linear-gradient(135deg, #4a3f32, #3a3128);
+  box-shadow: inset 0 2px 2px rgba(255, 255, 255, 0.08), 0 16px 28px -16px rgba(0, 0, 0, 0.7);
+}
+html[data-theme="dark"] .stay-chip {
+  border-color: rgba(204, 187, 164, 0.28);
+  background: #3e3429;
+  color: #c9bfad;
+  box-shadow: 0 3px 7px rgba(0, 0, 0, 0.35);
+}
+html[data-theme="dark"] .slider-head { color: #9a846c; }
+html[data-theme="dark"] .slider-val { color: #f3ebdc; }
+html[data-theme="dark"] .slider-ticks i { background: rgba(154, 132, 108, 0.45); }
+html[data-theme="dark"] .phys-slider {
+  border-color: rgba(185, 161, 129, 0.4);
+  background: #2a231c;
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.45), 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+html[data-theme="dark"] .phys-slider::-webkit-slider-thumb {
+  border-color: rgba(172, 146, 112, 0.55);
+  background: linear-gradient(180deg, #5a4c3c, #3e3429);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+html[data-theme="dark"] .phys-slider::-moz-range-thumb {
+  border-color: rgba(172, 146, 112, 0.55);
+  background: linear-gradient(180deg, #5a4c3c, #3e3429);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.45);
+}
+html[data-theme="dark"] .phys-key {
+  color: #e8dcc8;
+  border-color: rgba(196, 176, 146, 0.35);
+  background: linear-gradient(180deg, #4a3f32, #352c22);
+  box-shadow:
+    0 4px 0 #241e18,
+    0 7px 12px -7px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+html[data-theme="dark"] .phys-key:active:not(:disabled) {
+  box-shadow: 0 2px 0 #241e18, inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+html[data-theme="dark"] .device-bottom {
+  border-top-color: rgba(211, 195, 173, 0.22);
+  color: #9a846c;
+}
+
+html[data-theme="dark"] .info-panel {
+  border-color: rgba(216, 201, 180, 0.18);
+  background: linear-gradient(150deg, #3a3128 0%, #2c251e 100%);
+  box-shadow:
+    0 44px 70px -38px rgba(8, 5, 3, 0.9),
+    0 12px 24px -18px rgba(8, 5, 3, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+html[data-theme="dark"] .info-live { color: #9a846c; }
+html[data-theme="dark"] .info-copy h2 { color: var(--rx-ink); }
+html[data-theme="dark"] .info-meta { color: var(--rx-muted); }
+html[data-theme="dark"] .info-divider {
+  border-top-color: var(--rx-line);
+  border-bottom-color: var(--rx-line);
+}
+html[data-theme="dark"] .info-divider p { color: var(--rx-ink); }
+html[data-theme="dark"] .info-fav-btn {
+  border-color: var(--rx-line);
+  background: var(--rx-cream-deep);
+  color: var(--rx-muted);
+}
+html[data-theme="dark"] .info-fav-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--rx-line);
+  color: var(--rx-accent-hot);
+}
+html[data-theme="dark"] .info-fav-btn.on {
+  border-color: rgba(179, 90, 53, 0.5);
+  background: color-mix(in srgb, var(--rx-accent) 22%, var(--rx-cream-deep));
+  color: var(--rx-accent-hot);
+}
+html[data-theme="dark"] .status-chip {
+  border-color: var(--rx-line);
+  background: var(--rx-cream-deep);
+  color: var(--rx-muted);
+}
+html[data-theme="dark"] .info-cell { border-bottom-color: var(--rx-line-soft); }
+html[data-theme="dark"] .info-cell .k { color: var(--rx-muted-soft); }
+html[data-theme="dark"] .info-cell .v { color: var(--rx-ink); }
+html[data-theme="dark"] .tag-chip {
+  border-color: var(--rx-line);
+  background: var(--rx-cream-deep);
+  color: var(--rx-muted);
+}
+html[data-theme="dark"] .signal-card {
+  border-color: var(--rx-line);
+  background: color-mix(in srgb, var(--rx-cream-deep) 88%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+html[data-theme="dark"] .signal-card-head,
+html[data-theme="dark"] .signal-card-foot { color: var(--rx-muted-soft); }
+html[data-theme="dark"] .signal-card-head p { color: var(--rx-muted); }
+html[data-theme="dark"] .signal-card-foot { border-top-color: var(--rx-line-soft); }
+
+html[data-theme="dark"] .mine-preview,
+html[data-theme="dark"] .panel,
+html[data-theme="dark"] .side-card,
+html[data-theme="dark"] .dir-footer-cta {
+  background: color-mix(in srgb, var(--rx-panel) 90%, transparent);
+  box-shadow: 0 18px 40px -30px rgba(0, 0, 0, 0.7);
+}
+html[data-theme="dark"] .ghost-link {
+  border-color: var(--rx-line);
+  background: var(--rx-cream-deep);
+  color: var(--rx-muted);
+}
+html[data-theme="dark"] .ghost-link:hover {
+  background: var(--bg-hover);
+  border-color: var(--rx-line);
+}
+
+html[data-theme="dark"] .dock-inner {
+  border-color: var(--rx-line);
+  background: color-mix(in srgb, var(--bg-player) 96%, transparent);
+  box-shadow: 0 18px 50px -20px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+html[data-theme="dark"] .dock-cover {
+  color: var(--rx-muted);
+  border-color: var(--rx-line);
+  background: linear-gradient(145deg, #4a3f32, #3e3429);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+html[data-theme="dark"] .dock-status { color: var(--rx-muted-soft); }
+html[data-theme="dark"] .dock-live-tag {
+  border-color: var(--rx-line);
+  color: var(--rx-muted);
+}
+html[data-theme="dark"] .dock-name { color: var(--rx-ink); }
+html[data-theme="dark"] .dock-meta { color: var(--rx-muted); }
+html[data-theme="dark"] .dock-btn {
+  color: var(--rx-muted);
+  border-color: var(--rx-line);
+  background: var(--rx-cream-deep);
+}
+html[data-theme="dark"] .dock-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--rx-line);
+}
+html[data-theme="dark"] .dock-signal { color: var(--rx-muted-soft); }
+html[data-theme="dark"] .dock-onair {
+  border-left-color: var(--rx-line);
+  color: var(--rx-muted);
+}
+
+/* 暗黑：电台卡片正文 / 标签 / 按钮对比度 */
+html[data-theme="dark"] .station-card {
+  border-color: rgba(216, 201, 180, 0.18);
+  background: color-mix(in srgb, var(--rx-panel) 92%, #1a1510);
+  box-shadow: 0 14px 28px -22px rgba(0, 0, 0, 0.75);
+}
+html[data-theme="dark"] .station-card:hover {
+  border-color: rgba(216, 201, 180, 0.32);
+}
+html[data-theme="dark"] .card-title-row h3 {
+  color: #f3ebdc;
+}
+html[data-theme="dark"] .card-title-row p {
+  color: #c9b89f;
+}
+html[data-theme="dark"] .pulse-dot {
+  background: #7a6a55;
+}
+html[data-theme="dark"] .tag-chip {
+  border-color: rgba(216, 201, 180, 0.28);
+  background: rgba(58, 49, 40, 0.9);
+  color: #d8c9b4;
+}
+html[data-theme="dark"] .btn-ghost,
+html[data-theme="dark"] .btn-ghost.sm {
+  border-color: rgba(216, 201, 180, 0.32);
+  background: rgba(58, 49, 40, 0.92);
+  color: #e8dcc8;
+}
+html[data-theme="dark"] .btn-ghost:hover,
+html[data-theme="dark"] .btn-ghost.sm:hover {
+  background: rgba(74, 63, 50, 0.98);
+  border-color: rgba(216, 201, 180, 0.48);
+}
+html[data-theme="dark"] .btn-play {
+  color: #fff7e9;
+}
+html[data-theme="dark"] .icon-btn {
+  border-color: rgba(216, 201, 180, 0.28);
+  background: rgba(58, 49, 40, 0.92);
+  color: #d4c4ae;
+}
+html[data-theme="dark"] .icon-btn:hover {
+  background: rgba(74, 63, 50, 0.98);
+  border-color: rgba(216, 201, 180, 0.45);
+}
+html[data-theme="dark"] .panel-toolbar {
+  border-bottom-color: var(--rx-line-soft);
+}
+html[data-theme="dark"] .side-count .big { color: #f3ebdc; }
+html[data-theme="dark"] .side-count-label { color: #c9b89f; }
+html[data-theme="dark"] .side-count-hint { color: #d08a6a; }
+html[data-theme="dark"] .empty-title { color: #f3ebdc; }
+html[data-theme="dark"] .empty-hint.dashed {
+  border-color: rgba(216, 201, 180, 0.28);
+  background: rgba(42, 34, 26, 0.55);
+}
+html[data-theme="dark"] .dir-meta { color: #c9b89f; }
+html[data-theme="dark"] .preview-meta { color: #c9b89f; }
 </style>

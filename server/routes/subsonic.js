@@ -45,6 +45,7 @@ import {
 } from '../utils/coverCache.js'
 import { readEmbeddedCover } from '../meta.js'
 import { getLibraryUserData, setItemRating, setLibraryUserData } from '../utils/libraryUserData.js'
+import { notifyLibraryUserDataChanged } from '../utils/libraryNotify.js'
 import { ensureDlnaPlayMp3 } from '../utils/dlnaTranscode.js'
 import { getLibraryScanStatus, startLibraryScanJob } from '../utils/libraryScanJob.js'
 import {
@@ -97,6 +98,18 @@ import {
   refreshPodcastChannels,
   streamPodcastEpisode,
 } from '../utils/subsonicPodcast.js'
+import {
+  coverArtForInternetRadio,
+  createInternetRadioStation,
+  deleteInternetRadioStation,
+  getPublicRadioStations,
+  isInternetRadioId,
+  isPublicRadioId,
+  listInternetRadioStations,
+  searchPublicRadioStations,
+  streamInternetRadio,
+  updateInternetRadioStation,
+} from '../utils/subsonicRadio.js'
 import { findLyricsByArtistTitle, lyricsListForSongId } from '../utils/subsonicLyrics.js'
 import { fetchTrackLyric } from '../utils/trackMeta.js'
 import { normalizeLyricText } from '../utils/lyric.js'
@@ -226,6 +239,160 @@ async function streamLocalFile(req, res, filePath) {
   }
   res.setHeader('Content-Length', total)
   return pipeLocalFile(res, exists)
+}
+
+/** Subsonic 写库后通知 Web（WS library:user-data-changed） */
+function bumpAndNotifyUserData(userId, patch, baseRevision = 0) {
+  const revision = (Number(baseRevision) || 0) + 1
+  setLibraryUserData(userId, { ...patch, revision })
+  notifyLibraryUserDataChanged(userId, { revision })
+  return revision
+}
+
+function onlineKeyToLemonEntry(userId, key, subsonicId = '') {
+  const k = String(key || '').trim()
+  if (!k) return null
+  const snap = findOnlineSnapshot(userId, k) || { key: k }
+  const id = String(subsonicId || '').trim() || onlineTrackIdOf(k) || k
+  const snapshot = {
+    ...snap,
+    key: k,
+    id,
+    trackId: id,
+    name: snap.name || snap.title || '',
+    title: snap.title || snap.name || '',
+    singer: snap.singer || snap.artist || '',
+    artist: snap.artist || snap.singer || '',
+    album: snap.album || snap.albumName || '',
+    source: snap.source || k.split(':')[0] || 'online',
+    picUrl: snap.picUrl || snap.img || '',
+    img: snap.img || snap.picUrl || '',
+  }
+  return { key: k, snapshot, track: { trackId: id, id, key: k } }
+}
+
+/** Subsonic songId → Web 歌单 trackKey + snapshot（两端共用） */
+function songIdToLemonEntry(userId, songId) {
+  const id = String(songId || '').trim()
+  if (!id) return null
+  const dirs = userMusicDirs(userId)
+
+  if (isOnlineTrackId(id)) {
+    return onlineKeyToLemonEntry(userId, parseOnlineTrackId(id), id)
+  }
+  // 已是 Web 在线 key（wy:… / qq:…），无 ol- 前缀
+  if (!id.startsWith('local:') && id.includes(':')) {
+    return onlineKeyToLemonEntry(userId, id)
+  }
+
+  const track = resolveLocalTrack(dirs, id)
+  const trackId = track ? trackIdOf(track) : id
+  const filePath = track?.filePath || ''
+  const key = filePath ? `local:${filePath}` : (id.startsWith('local:') ? id : `local:${trackId}`)
+  const snapshot = {
+    trackId,
+    id: trackId,
+    name: track?.title || '',
+    title: track?.title || '',
+    singer: track?.artist || '',
+    artist: track?.artist || '',
+    album: track?.album || '',
+    localPath: filePath || (key.startsWith('local:') ? key.slice(6) : ''),
+    key,
+    source: 'local',
+    picUrl: track?.picUrl || track?.cover || '',
+    img: track?.picUrl || track?.cover || '',
+  }
+  return { key, snapshot, track: { trackId, id: trackId, key } }
+}
+
+/** 把 Subsonic tracks[] 迁到 Web 用的 trackKeys + trackSnapshots，并回填 tracks */
+function ensurePlaylistTrackKeys(userId, pl) {
+  const next = { ...pl }
+  const keys = Array.isArray(next.trackKeys) ? [...next.trackKeys] : []
+  const snaps = {
+    ...(next.trackSnapshots && typeof next.trackSnapshots === 'object' ? next.trackSnapshots : {}),
+  }
+  const seen = new Set(keys)
+
+  for (const item of next.tracks || next.songs || []) {
+    const rawId = String(item?.key || item?.trackId || item?.id || '').trim()
+    if (!rawId) continue
+    let entry = null
+    if (item?.key && typeof item === 'object') {
+      const key = String(item.key).trim()
+      if (key && !seen.has(key)) {
+        entry = {
+          key,
+          snapshot: { ...item, key },
+          track: { trackId: item.trackId || item.id || key, id: item.trackId || item.id || key, key },
+        }
+      }
+    }
+    if (!entry) entry = songIdToLemonEntry(userId, rawId)
+    if (!entry || seen.has(entry.key)) continue
+    seen.add(entry.key)
+    keys.push(entry.key)
+    snaps[entry.key] = { ...(snaps[entry.key] || {}), ...entry.snapshot, key: entry.key }
+  }
+
+  const tracks = keys.map((key) => {
+    const snap = snaps[key] || { key }
+    return {
+      trackId: snap.trackId || snap.id || key,
+      id: snap.trackId || snap.id || key,
+      key,
+    }
+  })
+
+  next.trackKeys = keys
+  next.trackSnapshots = snaps
+  next.tracks = tracks
+  return next
+}
+
+function addSongsToPlaylist(userId, pl, songIds = []) {
+  let next = ensurePlaylistTrackKeys(userId, pl)
+  const keys = [...next.trackKeys]
+  const snaps = { ...next.trackSnapshots }
+  const seen = new Set(keys)
+  for (const songId of songIds) {
+    const entry = songIdToLemonEntry(userId, songId)
+    if (!entry || seen.has(entry.key)) continue
+    seen.add(entry.key)
+    keys.push(entry.key)
+    snaps[entry.key] = entry.snapshot
+  }
+  next = {
+    ...next,
+    trackKeys: keys,
+    trackSnapshots: snaps,
+    tracks: keys.map((key) => {
+      const snap = snaps[key] || { key }
+      return { trackId: snap.trackId || snap.id || key, id: snap.trackId || snap.id || key, key }
+    }),
+  }
+  return next
+}
+
+function removePlaylistSongIndexes(userId, pl, indexes = []) {
+  const next = ensurePlaylistTrackKeys(userId, pl)
+  const remove = new Set(indexes)
+  if (!remove.size) return next
+  const keys = next.trackKeys.filter((_, i) => !remove.has(i))
+  const snaps = { ...next.trackSnapshots }
+  for (const k of next.trackKeys) {
+    if (!keys.includes(k)) delete snaps[k]
+  }
+  return {
+    ...next,
+    trackKeys: keys,
+    trackSnapshots: snaps,
+    tracks: keys.map((key) => {
+      const snap = snaps[key] || { key }
+      return { trackId: snap.trackId || snap.id || key, id: snap.trackId || snap.id || key, key }
+    }),
+  }
 }
 
 /** Lemon 歌单/收藏用 trackKeys（local:路径）与快照；Subsonic 写入用 tracks.trackId。统一解析。 */
@@ -785,6 +952,11 @@ const handlers = {
       if (result?.ok) return undefined
       return sendSubsonicError(res, req, result?.code || 70, result?.message || 'Song not found')
     }
+    if (isInternetRadioId(id) || isPublicRadioId(id)) {
+      const result = await streamInternetRadio(req, res, id)
+      if (result?.ok) return undefined
+      return sendSubsonicError(res, req, result?.code || 70, result?.message || 'Station not found')
+    }
     if (isOnlineTrackId(id)) {
       const result = await streamOnlineTrack(req, res, id)
       if (result?.ok) return undefined
@@ -815,6 +987,14 @@ const handlers = {
     if (isPodcastChannelId(id) || isPodcastEpisodeId(id)) {
       try {
         const cover = await coverArtForPodcast(req.user.id, id, params.size)
+        return await sendCover(cover)
+      } catch {
+        return res.status(404).end()
+      }
+    }
+    if (isInternetRadioId(id) || isPublicRadioId(id)) {
+      try {
+        const cover = await coverArtForInternetRadio(req.user.id, id, params.size)
         return await sendCover(cover)
       } catch {
         return res.status(404).end()
@@ -865,7 +1045,22 @@ const handlers = {
   getPlaylists(req, res) {
     const data = getLibraryUserData(req.user.id)
     const owner = req.user.username || ''
-    const list = (data.playlists || []).map((pl) => toSubsonicPlaylist(req.user.id, pl, {
+    // App 旧写入可能只有 tracks[]：迁到 trackKeys 后 Web 才能显示
+    let playlists = data.playlists || []
+    let migrated = false
+    playlists = playlists.map((pl) => {
+      const keys = Array.isArray(pl?.trackKeys) ? pl.trackKeys.length : 0
+      const tracks = Array.isArray(pl?.tracks) ? pl.tracks.length : 0
+      if (tracks > 0 && keys < tracks) {
+        migrated = true
+        return ensurePlaylistTrackKeys(req.user.id, pl)
+      }
+      return pl
+    })
+    if (migrated) {
+      bumpAndNotifyUserData(req.user.id, { playlists }, data.revision)
+    }
+    const list = playlists.map((pl) => toSubsonicPlaylist(req.user.id, pl, {
       includeSongs: false,
       owner,
     }))
@@ -931,17 +1126,17 @@ const handlers = {
     const playlists = [...(data.playlists || [])]
     const songIds = [].concat(params.songId || []).filter(Boolean).map(String)
     const id = `pl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
-    const pl = {
+    const pl = addSongsToPlaylist(req.user.id, {
       id,
       name,
       trackKeys: [],
       trackSnapshots: {},
-      tracks: songIds.map((trackId) => ({ trackId, id: trackId })),
+      tracks: [],
       createdAt: Date.now(),
       updatedAt: Date.now(),
-    }
+    }, songIds)
     playlists.push(pl)
-    setLibraryUserData(req.user.id, { playlists, revision: (data.revision || 0) + 1 })
+    bumpAndNotifyUserData(req.user.id, { playlists }, data.revision)
     return sendSubsonicOk(res, req, {
       playlist: toSubsonicPlaylist(req.user.id, pl, {
         includeSongs: true,
@@ -958,28 +1153,19 @@ const handlers = {
     const playlists = [...(data.playlists || [])]
     const idx = playlists.findIndex((p) => String(p.id) === String(id))
     if (idx < 0) return sendSubsonicError(res, req, 70, 'Playlist not found')
-    const pl = { ...playlists[idx] }
+    let pl = { ...playlists[idx] }
     if (params.name) pl.name = String(params.name)
     if (params.comment != null) pl.comment = String(params.comment)
-    let tracks = [...(pl.tracks || [])]
     const toAdd = [].concat(params.songIdToAdd || []).filter(Boolean).map(String)
-    for (const songId of toAdd) {
-      if (!tracks.some((t) => String(t.trackId || t.id) === songId)) {
-        tracks.push({ trackId: songId, id: songId })
-      }
-    }
-    const toRemove = new Set(
-      [].concat(params.songIndexToRemove || [])
-        .map((n) => Number.parseInt(n, 10))
-        .filter((n) => Number.isFinite(n)),
-    )
-    if (toRemove.size) {
-      tracks = tracks.filter((_, i) => !toRemove.has(i))
-    }
-    pl.tracks = tracks
+    if (toAdd.length) pl = addSongsToPlaylist(req.user.id, pl, toAdd)
+    const toRemove = [].concat(params.songIndexToRemove || [])
+      .map((n) => Number.parseInt(n, 10))
+      .filter((n) => Number.isFinite(n))
+    if (toRemove.length) pl = removePlaylistSongIndexes(req.user.id, pl, toRemove)
+    else pl = ensurePlaylistTrackKeys(req.user.id, pl)
     pl.updatedAt = Date.now()
     playlists[idx] = pl
-    setLibraryUserData(req.user.id, { playlists, revision: (data.revision || 0) + 1 })
+    bumpAndNotifyUserData(req.user.id, { playlists }, data.revision)
     return sendSubsonicOk(res, req, {})
   },
 
@@ -988,7 +1174,7 @@ const handlers = {
     if (id === 'favorites') return sendSubsonicError(res, req, 50, 'Cannot delete favorites playlist')
     const data = getLibraryUserData(req.user.id)
     const playlists = (data.playlists || []).filter((p) => String(p.id) !== String(id))
-    setLibraryUserData(req.user.id, { playlists, revision: (data.revision || 0) + 1 })
+    bumpAndNotifyUserData(req.user.id, { playlists }, data.revision)
     return sendSubsonicOk(res, req, {})
   },
 
@@ -1153,12 +1339,11 @@ const handlers = {
       })
     }
 
-    setLibraryUserData(req.user.id, {
+    bumpAndNotifyUserData(req.user.id, {
       favorites,
       favoriteAlbums,
       favoriteArtists,
-      revision: (data.revision || 0) + 1,
-    })
+    }, data.revision)
     return sendSubsonicOk(res, req, {})
   },
 
@@ -1192,12 +1377,11 @@ const handlers = {
       if (online && (ids.has(online.subsonicId) || (online.name && ids.has(artistIdOf(online.name))))) return false
       return true
     })
-    setLibraryUserData(req.user.id, {
+    bumpAndNotifyUserData(req.user.id, {
       favorites,
       favoriteAlbums,
       favoriteArtists,
-      revision: (data.revision || 0) + 1,
-    })
+    }, data.revision)
     return sendSubsonicOk(res, req, {})
   },
 
@@ -1248,10 +1432,7 @@ const handlers = {
         }
       }
       if (changed) {
-        setLibraryUserData(req.user.id, {
-          favoriteAlbums,
-          revision: (data.revision || 0) + 1,
-        })
+        bumpAndNotifyUserData(req.user.id, { favoriteAlbums }, data.revision)
         data = getLibraryUserData(req.user.id)
       }
     }
@@ -1320,6 +1501,8 @@ const handlers = {
     if (!id) return sendSubsonicError(res, req, 10, 'Required parameter is missing: id')
     const rating = Math.max(0, Math.min(5, Math.round(Number(params.rating) || 0)))
     setItemRating(req.user.id, id, rating)
+    const revision = getLibraryUserData(req.user.id).revision || 0
+    notifyLibraryUserDataChanged(req.user.id, { revision })
     return sendSubsonicOk(res, req, {})
   },
 
@@ -1352,11 +1535,10 @@ const handlers = {
     } else {
       playStats.unshift({ ...entry, playCount: 1, lastPlayedAt: Date.now() })
     }
-    setLibraryUserData(req.user.id, {
+    bumpAndNotifyUserData(req.user.id, {
       recentPlays,
       playStats: playStats.slice(0, 500),
-      revision: (data.revision || 0) + 1,
-    })
+    }, data.revision)
     return sendSubsonicOk(res, req, {})
   },
 
@@ -1733,6 +1915,143 @@ handlers.deleteBookmark = (req, res) => {
   if (!id) return sendSubsonicError(res, req, 10, 'Required parameter is missing: id')
   deleteBookmark(req.user.id, id)
   return sendSubsonicOk(res, req, {})
+}
+
+/** OpenSubsonic / Subsonic 网络电台（映射柠檬「我的电台」） */
+handlers.getInternetRadioStations = (req, res) => {
+  const internetRadioStation = listInternetRadioStations(req.user.id)
+  return sendSubsonicOk(res, req, {
+    internetRadioStations: { internetRadioStation },
+  })
+}
+
+handlers.createInternetRadioStation = async (req, res) => {
+  const params = mergeParams(req)
+  const streamUrl = String(params.streamUrl || '').trim()
+  const name = String(params.name || '').trim()
+  const radioId = String(params.id || params.stationId || '').trim()
+  const stationUuid = String(
+    params.stationUuid || params.stationuuid || params.externalId || '',
+  ).trim().replace(/^rb-/i, '')
+    || (isPublicRadioId(radioId) ? String(radioId).slice(3) : '')
+  // 官方必填 streamUrl+name；柠檬扩展可用 id=rb-… / stationUuid 由服务端补全
+  if (!streamUrl && !stationUuid) {
+    return sendSubsonicError(res, req, 10, 'Required parameter is missing: streamUrl')
+  }
+  if (!name && !stationUuid) {
+    return sendSubsonicError(res, req, 10, 'Required parameter is missing: name')
+  }
+  try {
+    const payload = {
+      streamUrl,
+      name,
+      id: radioId || undefined,
+      stationUuid: stationUuid || undefined,
+    }
+    if (Object.prototype.hasOwnProperty.call(params, 'homepageUrl')) {
+      payload.homepageUrl = String(params.homepageUrl || '').trim()
+    }
+    if (params.favicon || params.faviconUrl) {
+      payload.favicon = String(params.favicon || params.faviconUrl || '').trim()
+    }
+    if (params.tags) payload.tags = String(params.tags || '').trim()
+    if (params.source) payload.source = String(params.source || '').trim()
+    await createInternetRadioStation(req.user.id, payload)
+    import('../utils/autoUserBackup.js')
+      .then(({ scheduleAutoBackupAfterUserDataChange }) => scheduleAutoBackupAfterUserDataChange())
+      .catch(() => {})
+    return sendSubsonicOk(res, req, {})
+  } catch (e) {
+    return sendSubsonicError(res, req, 0, e?.message || 'Create internet radio station failed')
+  }
+}
+
+handlers.updateInternetRadioStation = async (req, res) => {
+  const params = mergeParams(req)
+  const id = String(params.id || '').trim()
+  const streamUrl = String(params.streamUrl || '').trim()
+  const name = String(params.name || '').trim()
+  if (!id) return sendSubsonicError(res, req, 10, 'Required parameter is missing: id')
+  if (!streamUrl) return sendSubsonicError(res, req, 10, 'Required parameter is missing: streamUrl')
+  if (!name) return sendSubsonicError(res, req, 10, 'Required parameter is missing: name')
+  try {
+    const payload = { id, streamUrl, name }
+    if (Object.prototype.hasOwnProperty.call(params, 'homepageUrl')) {
+      payload.homepageUrl = String(params.homepageUrl || '').trim()
+    }
+    await updateInternetRadioStation(req.user.id, payload)
+    import('../utils/autoUserBackup.js')
+      .then(({ scheduleAutoBackupAfterUserDataChange }) => scheduleAutoBackupAfterUserDataChange())
+      .catch(() => {})
+    return sendSubsonicOk(res, req, {})
+  } catch (e) {
+    const msg = e?.message || 'Update internet radio station failed'
+    if (/不存在/.test(msg)) return sendSubsonicError(res, req, 70, msg)
+    return sendSubsonicError(res, req, 0, msg)
+  }
+}
+
+handlers.deleteInternetRadioStation = (req, res) => {
+  const id = String(mergeParams(req).id || '').trim()
+  if (!id) return sendSubsonicError(res, req, 10, 'Required parameter is missing: id')
+  const ok = deleteInternetRadioStation(req.user.id, id)
+  if (!ok) return sendSubsonicError(res, req, 70, 'Internet radio station not found')
+  import('../utils/autoUserBackup.js')
+    .then(({ scheduleAutoBackupAfterUserDataChange }) => scheduleAutoBackupAfterUserDataChange())
+    .catch(() => {})
+  return sendSubsonicOk(res, req, {})
+}
+
+/**
+ * 柠檬扩展 getPublicRadioStations：公共目录快捷列表（Radio Browser）
+ * OpenSubsonic 扩展名 radioBrowser
+ * 参数：scope=hot|cn（默认 hot）；size（默认 40，最大 100）
+ */
+handlers.getPublicRadioStations = async (req, res) => {
+  const params = mergeParams(req)
+  const scope = String(params.scope || 'hot').toLowerCase() === 'cn' ? 'cn' : 'hot'
+  const size = Math.min(100, Math.max(1, Number(params.size || params.limit) || 40))
+  try {
+    const station = await getPublicRadioStations({ scope, size })
+    return sendSubsonicOk(res, req, {
+      publicRadioStations: { station, scope, count: station.length },
+    })
+  } catch (e) {
+    return sendSubsonicError(res, req, 0, e?.message || '公共目录加载失败')
+  }
+}
+
+/**
+ * 柠檬扩展 searchPublicRadio：公共目录搜索
+ * 参数：query / q、tag、countrycode / country、size / limit
+ */
+handlers.searchPublicRadio = async (req, res) => {
+  const params = mergeParams(req)
+  const query = String(params.query || params.q || params.name || '').trim()
+  const tag = String(params.tag || '').trim()
+  const countrycode = String(params.countrycode || params.cc || '').trim()
+  const country = String(params.country || '').trim()
+  const size = Math.min(100, Math.max(1, Number(params.size || params.limit) || 40))
+  try {
+    const station = await searchPublicRadioStations({
+      query,
+      tag,
+      countrycode,
+      country,
+      size,
+    })
+    return sendSubsonicOk(res, req, {
+      publicRadioStations: {
+        station,
+        query,
+        tag: tag || undefined,
+        countryCode: countrycode || undefined,
+        count: station.length,
+      },
+    })
+  } catch (e) {
+    return sendSubsonicError(res, req, 0, e?.message || '公共目录搜索失败')
+  }
 }
 
 async function dispatch(req, res) {

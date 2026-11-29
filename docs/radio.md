@@ -20,7 +20,7 @@
 
 1. 快捷筛选：**热门**（全球票选）/ **国内**（`countrycode=CN`）
 2. 也可搜索电台名或风格（如 `jazz`、`古典`、`交通`）
-3. **收藏** 写入本机「我的电台」；**播放** 会先收藏再开播
+3. **播放** 直接开播，不自动写入收藏；卡片上的 **收藏**，或收音机页「电台信息」右上角心形按钮，才会写入「我的电台」
 4. 仅代理检索元数据与解析播放列表，**不缓存**音频内容
 
 国内台同样来自社区贡献，覆盖不全且可能失效；央广等官方流若搜不到，可用自建直链添加。部分台可能有地区限制、证书问题或临时下线。
@@ -39,10 +39,34 @@
 | `GET` | `/radio/search?q=&countrycode=&tag=` | 代理 Radio Browser 搜索（`countrycode=CN` 为国内） |
 | `POST` | `/radio/resolve` | 解析 m3u/pls → 可播直链 |
 
-播放取链与播客类似：`POST /play/url`，`source: "radio"` 且带 `radioStationId`。
+播放取链与播客类似：`POST /play/url`，`source: "radio"`；已收藏台带 `radioStationId`，未收藏公共台可直接传 `streamUrl` / `url`。
+
+## Subsonic / OpenSubsonic
+
+### 我的电台（官方 Internet Radio）
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| `GET` | `/rest/getInternetRadioStations` | 收藏列表 |
+| `GET/POST` | `/rest/createInternetRadioStation` | 添加：`streamUrl` + `name` |
+| `GET/POST` | `/rest/updateInternetRadioStation` | 更新 |
+| `GET/POST` | `/rest/deleteInternetRadioStation` | 删除 |
+| `GET` | `/rest/getCoverArt?id=ir-…` / `stream?id=ir-…` | 封面 / 可选代理流 |
+
+### 公共目录 / 搜索（柠檬扩展 `radioBrowser`）
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| `GET` | `/rest/getPublicRadioStations` | 热门 / 国内：`scope=hot\|cn`；`size` |
+| `GET` | `/rest/searchPublicRadio` | 搜索：`query` / `q`；可选 `tag`、`countrycode` |
+| `GET` | `/rest/getCoverArt?id=rb-…` / `stream?id=rb-…` | 封面 / 可选代理流 |
+| `GET/POST` | `/rest/createInternetRadioStation` | 收藏：`streamUrl`+`name`，或 `id=rb-…` / `stationUuid` |
+
+公共台 id 形如 `rb-<stationuuid>`；播放优先直连结果里的 `streamUrl`。完整约定与 JSON 示例见 [subsonic.md · 公共目录](./subsonic.md#public-radio-api)。
+
+App 与 Web 的收藏 / 歌单 / 电台同步约定见 [subsonic.md · 同步约定](./subsonic.md#sync-conventions)。
 
 ## 边界
 
-- 首期不做 Subsonic 电台协议同步
 - 不与心情 / 播客队列混播；进入电台会暂存当前歌曲列表
 - 请仅收听你有权访问的公开流或自建源

@@ -1120,10 +1120,25 @@ export const initLibraryPlaylists = initLibraryUserData
 export const reloadLibraryPlaylists = reloadLibraryUserData
 
 function normalizePlaylist(pl) {
+  let trackKeys = Array.isArray(pl.trackKeys) ? [...pl.trackKeys] : []
+  let trackSnapshots = pl.trackSnapshots && typeof pl.trackSnapshots === 'object'
+    ? { ...pl.trackSnapshots }
+    : {}
+  // Subsonic App 旧数据可能只有 tracks[{trackId,key}]，补进 trackKeys 供 Web 解析
+  if (!trackKeys.length && Array.isArray(pl.tracks) && pl.tracks.length) {
+    const seen = new Set()
+    for (const t of pl.tracks) {
+      const key = String(t?.key || (t?.localPath ? `local:${t.localPath}` : '') || '').trim()
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      trackKeys.push(key)
+      if (!trackSnapshots[key]) trackSnapshots[key] = { ...t, key }
+    }
+  }
   return {
     ...pl,
-    trackKeys: Array.isArray(pl.trackKeys) ? pl.trackKeys : [],
-    trackSnapshots: pl.trackSnapshots && typeof pl.trackSnapshots === 'object' ? pl.trackSnapshots : {},
+    trackKeys,
+    trackSnapshots,
     coverUrl: pl.coverUrl || '',
     coverMode: pl.coverMode === 'custom' ? 'custom' : 'auto',
     playlistType: pl.playlistType === 'imported' ? 'imported' : 'custom',

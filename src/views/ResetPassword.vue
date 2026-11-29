@@ -67,7 +67,7 @@ async function submit() {
 .login-page {
   width: 100%; flex: 1; min-height: 100vh; min-height: 100dvh;
   display: flex; align-items: center; justify-content: center; padding: 24px;
-  background: radial-gradient(circle at 50% 0%, rgba(240, 112, 24, 0.14), transparent 52%), var(--bg);
+  background: var(--bg-atmosphere, none), var(--bg);
 }
 .login-card { width: 100%; max-width: 420px; padding: 32px 28px; box-shadow: var(--shadow); }
 .login-brand { text-align: center; margin-bottom: 24px; }

@@ -1322,7 +1322,7 @@
               :value="customPreview"
               maxlength="7"
               spellcheck="false"
-              placeholder="#f07018"
+              placeholder="#b35a35"
               @change="onCustomColorHex"
               @keydown.enter="onCustomColorHex"
             />
@@ -7724,7 +7724,7 @@ function showToast(text, type = 'info') {
   font-size: 22px;
   font-weight: 650;
   color: #fff;
-  background: var(--lemon-gradient, linear-gradient(135deg, #f07018, #f5a623));
+  background: var(--lemon-gradient, linear-gradient(135deg, #b35a35, #c46742));
 }
 .account-avatar-preview img {
   width: 100%;
@@ -7758,8 +7758,8 @@ function showToast(text, type = 'info') {
   border-color: var(--border, rgba(0,0,0,.12));
 }
 .account-avatar-preset.active {
-  border-color: var(--accent, #f07018);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #f07018) 28%, transparent);
+  border-color: var(--accent, #b35a35);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #b35a35) 28%, transparent);
 }
 .account-avatar-preset:disabled {
   opacity: .6;

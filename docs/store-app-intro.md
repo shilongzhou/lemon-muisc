@@ -5,11 +5,12 @@
 
 ## 包内文案
 
-多平台搜歌、本地音乐库、标签整理与高品质下载。兼容落雪、澜音、MusicFree、BakaMusic 音源插件；亦提供柠檬开放 API、Subsonic / OpenSubsonic 与 Audiobookshelf 兼容（播客有声书），第三方播放器可连本机曲库与播客。
+多平台搜歌、本地音乐库、网络电台、标签整理与高品质下载。兼容落雪、澜音、MusicFree、BakaMusic 音源插件；亦提供柠檬开放 API、Subsonic / OpenSubsonic 与 Audiobookshelf 兼容（播客有声书），第三方播放器可连本机曲库与播客。
 
 **亮点**
 - 搜索：酷我 / 酷狗 / QQ / 网易云 / 咪咕等（依导入脚本）；FLAC · Hi-Res · 母带，支持批量下载
 - 音乐库：每日推荐、推荐歌单、漫游；Subsonic（`/rest`）供 Symfonium 等连接
+- 电台：拟物收音机、我的电台收藏、Radio Browser 公共目录与搜索；收藏与 Web / App 同步
 - 文件管理：标签编辑、清理（重复/小文件）、伪 FLAC 检测、按歌手整理
 - 播放：全屏逐字歌词、频谱与风格配色
 

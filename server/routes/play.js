@@ -152,10 +152,13 @@ export async function resolvePlayStreamRel(req) {
   const radioStationId = String(body.radioStationId || '').trim()
   if (source === 'radio' || radioStationId) {
     const station = getStationForUser(req.user?.id, radioStationId || String(body.id || '').trim())
-    if (!station?.url) throw httpError(404, '电台不存在', { code: 'RADIO_NOT_FOUND' })
-    let streamUrl = station.url
+    // 允许未收藏的公共台：用请求里的 streamUrl/url 直播放（与先收藏再播等价的取链路径）
+    const directUrl = String(body.streamUrl || body.url || '').trim()
+    const rawUrl = String(station?.url || directUrl || '').trim()
+    if (!rawUrl) throw httpError(404, '电台不存在', { code: 'RADIO_NOT_FOUND' })
+    let streamUrl = rawUrl
     try {
-      streamUrl = await resolveStreamUrl(station.url)
+      streamUrl = await resolveStreamUrl(rawUrl)
     } catch (e) {
       throw httpError(400, e?.message || '电台流解析失败', { code: 'RADIO_RESOLVE_FAILED' })
     }
@@ -836,16 +839,19 @@ function playProxyHandler(req, res) {
       'Icy-MetaData': '0',
       Accept: 'audio/mpeg,audio/aac,audio/ogg,audio/*,*/*;q=0.8',
       Connection: 'keep-alive',
+      // 部分 Icecast 对无 UA 的代理更苛刻
+      'User-Agent': 'LemonMusic-Radio/1.0',
     }
     : (req.headers.range ? { Range: req.headers.range } : {})
   const headers = buildMusicCdnHeaders(isLiveRadio ? '' : source, extraHeaders)
 
+  // 直播：首包更慢常见，拉长开连/响应超时；read_timeout 仍为 0（无限流）
   const upstream = needle.get(url, {
     follow_max: 5,
     headers,
     parse_response: false,
-    open_timeout: PLAY_PROXY_OPEN_TIMEOUT_MS,
-    response_timeout: PLAY_PROXY_RESPONSE_TIMEOUT_MS,
+    open_timeout: isLiveRadio ? Math.max(PLAY_PROXY_OPEN_TIMEOUT_MS, 15000) : PLAY_PROXY_OPEN_TIMEOUT_MS,
+    response_timeout: isLiveRadio ? Math.max(PLAY_PROXY_RESPONSE_TIMEOUT_MS, 25000) : PLAY_PROXY_RESPONSE_TIMEOUT_MS,
     read_timeout: PLAY_PROXY_READ_TIMEOUT_MS,
   })
   let aborted = false

@@ -163,6 +163,7 @@ POST /api/v1/play/url
 | 下载 | `/download/*` | 服务端入队；进度见 WS；循序任务可 pause/continue |
 | 音乐库 | `/library/tracks|artists|albums|…` | SQLite 索引 |
 | 情绪地图 | `/library/mood-map`、`/mood/*` | 点位 JSON；画布客户端自绘。第三方也可用 Subsonic 扩展 `getMoodMap` / `getMoodSongs`（见 [subsonic.md#mood-map-api](./subsonic.md#mood-map-api)） |
+| 网络电台 | `/radio/stations`、`/radio/search`、`/radio/resolve` | 我的电台 + 公共目录搜索（Radio Browser）。App 也可用 Subsonic Internet Radio + 扩展 `radioBrowser`（见 [radio.md](./radio.md)、[subsonic.md#public-radio-api](./subsonic.md#public-radio-api)） |
 | 文件管理 | `/tag/*`、`/library/duplicates|organize|…` | 操作 **服务器磁盘** |
 | 路径 | `/paths` | 共享根目录多为 admin |
 | 音源 | `/source/*` | 导入/检查更新多为 admin；`/source/active` 含激活顺序 |

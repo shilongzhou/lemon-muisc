@@ -2,15 +2,15 @@
   <div class="app" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
     <div v-if="showAuthSplash" class="auth-splash" aria-busy="true">
       <img :src="APP_ICON_URL" alt="" class="auth-splash-logo" />
-      <p>柠檬音乐下载</p>
+      <p>柠檬音乐</p>
     </div>
     <router-view v-else-if="isPublicPage" class="public-page" />
     <template v-else-if="showAppShell">
     <aside class="sidebar" :data-collapsed="sidebarCollapsed">
       <div class="logo">
-        <img :src="APP_ICON_URL" alt="柠檬音乐下载" class="logo-img" />
+        <img :src="APP_ICON_URL" alt="柠檬音乐" class="logo-img" />
         <div class="logo-text">
-          <h1>柠檬音乐下载</h1>
+          <h1>柠檬音乐</h1>
           <span class="logo-sub">音乐下载工具</span>
         </div>
       </div>
@@ -86,9 +86,11 @@
             :class="{ active: isRadioNav, pending: navPending('/radio') }"
             @click="onNavIntent('/radio')"
           >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5m8.5 0c2.3 2.3 2.3 6.1 0 8.5M19.1 4.9C23 8.8 23 15.1 19.1 19"/>
-              <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 8.5 12.5 4l1.8 3.2"/>
+              <rect x="2.5" y="9" width="19" height="11.5" rx="2.2"/>
+              <circle cx="8.2" cy="14.8" r="2.4"/>
+              <path d="M13.5 12.5h5M13.5 15h5M13.5 17.5h3.5"/>
             </svg>
             <span class="nav-item-text">电台</span>
             <span class="nav-tooltip">网络电台</span>
@@ -198,7 +200,7 @@
     <header v-if="!showFullscreenPlayer" class="mobile-topbar">
       <div class="mobile-brand">
         <img :src="APP_ICON_URL" alt="" class="mobile-brand-icon" />
-        <span>柠檬音乐下载</span>
+        <span>柠檬音乐</span>
       </div>
       <button
         class="mobile-theme-btn"
@@ -597,9 +599,11 @@
             @click="onNavIntent('/radio'); closeMobileMore()"
             @touchstart.passive="onTabPrefetch('/radio')"
           >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5m8.5 0c2.3 2.3 2.3 6.1 0 8.5M19.1 4.9C23 8.8 23 15.1 19.1 19"/>
-              <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 8.5 12.5 4l1.8 3.2"/>
+              <rect x="2.5" y="9" width="19" height="11.5" rx="2.2"/>
+              <circle cx="8.2" cy="14.8" r="2.4"/>
+              <path d="M13.5 12.5h5M13.5 15h5M13.5 17.5h3.5"/>
             </svg>
             <span>网络电台</span>
           </router-link>
@@ -1513,7 +1517,7 @@ onUnmounted(() => {
   display: flex;
   min-height: 100vh;
   min-height: 100dvh;
-  background: var(--bg);
+  background: transparent;
   width: 100%;
   overflow-x: hidden;
 }
@@ -1597,7 +1601,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   gap: 12px;
-  background: radial-gradient(circle at 50% 0%, rgba(240, 112, 24, 0.14), transparent 52%), var(--bg);
+  background: var(--bg-atmosphere), var(--bg);
   color: var(--text-secondary);
   font-size: 15px;
 }
@@ -1606,12 +1610,17 @@ onUnmounted(() => {
   height: 96px;
   border-radius: 22px;
   object-fit: cover;
+  box-shadow: var(--shadow), var(--panel-inset);
+  border: 1px solid var(--border);
 }
 
 .sidebar {
   width: var(--sidebar-width);
-  background: var(--bg-sidebar);
+  background: color-mix(in srgb, var(--bg-sidebar) 94%, transparent);
   border-right: 1px solid var(--border-light);
+  box-shadow: var(--panel-inset);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
@@ -1648,9 +1657,21 @@ onUnmounted(() => {
   border-radius: 12px;
   object-fit: cover;
   flex-shrink: 0;
+  border: 1px solid color-mix(in srgb, #3e3429 55%, var(--border));
+  box-shadow: var(--panel-inset), 0 8px 16px -12px rgba(63, 51, 39, 0.55);
 }
-.logo h1 { font-size: 15px; font-weight: 600; letter-spacing: 0.02em; }
-.logo-sub { font-size: 11px; color: var(--text-muted); }
+.logo h1 {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  font-family: var(--serif);
+}
+.logo-sub {
+  font-size: 10px;
+  color: var(--text-muted);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
 
 .sidebar-nav {
   min-height: 0;
@@ -1687,24 +1708,38 @@ onUnmounted(() => {
   gap: 12px;
   height: 44px;
   padding: 0 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-pill);
   color: var(--text-secondary);
   transition: background 0.15s, color 0.15s, box-shadow 0.15s, transform 0.12s ease;
   position: relative;
   font-size: 13.5px;
+  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 .nav-item:hover { background: var(--bg-hover); color: var(--text); }
 .nav-item:active { transform: scale(0.98); }
 .nav-item.active,
 .nav-item.pending {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  background: #3e3429;
+  color: #f8f0e3;
+  font-weight: 550;
+  box-shadow: 0 4px 12px rgba(62, 52, 41, 0.22), var(--panel-inset);
+}
+html[data-theme="light"] .nav-item.active,
+html[data-theme="light"] .nav-item.pending {
+  background: #3e3429;
+  color: #f8f0e3;
+}
+html:not([data-theme="light"]) .nav-item.active,
+html:not([data-theme="light"]) .nav-item.pending {
+  background: color-mix(in srgb, var(--bg-elevated) 88%, var(--accent));
   color: var(--text);
-  font-weight: 500;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+  box-shadow: inset 0 0 0 1px var(--brand-border-soft), 0 6px 14px -10px rgba(0, 0, 0, 0.55);
 }
 .nav-item.active svg:not(.mood-map-icon),
-.nav-item.pending svg:not(.mood-map-icon) { color: var(--accent); }
+.nav-item.pending svg:not(.mood-map-icon) { color: #d3b17a; }
+html:not([data-theme="light"]) .nav-item.active svg:not(.mood-map-icon),
+html:not([data-theme="light"]) .nav-item.pending svg:not(.mood-map-icon) { color: var(--accent); }
 .nav-item svg { width: 19px; height: 19px; flex-shrink: 0; }
 .nav-item .mood-map-icon { opacity: 1; }
 .nav-item-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -1941,7 +1976,7 @@ onUnmounted(() => {
   inset: 0;
   z-index: 40;
   overflow: auto;
-  background: var(--bg, var(--bg-page, #121212));
+  background: var(--bg, var(--bg-page, #1f1a14));
   pointer-events: auto;
 }
 @keyframes route-bar-slide {
@@ -2111,6 +2146,8 @@ onUnmounted(() => {
     min-width: 0;
     font-size: 15px;
     font-weight: 650;
+    letter-spacing: 0.08em;
+    font-family: var(--serif);
     color: var(--text);
   }
   .mobile-brand span {
@@ -2192,8 +2229,10 @@ onUnmounted(() => {
     height: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom, 0px));
     padding: 0 4px env(safe-area-inset-bottom, 0px);
     background: var(--bg-nav);
-    backdrop-filter: blur(12px);
-    border-top: 1px solid var(--border-light);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -8px 24px -18px rgba(50, 37, 25, 0.4), var(--panel-inset);
     justify-content: space-around;
     align-items: stretch;
   }
@@ -2356,7 +2395,7 @@ onUnmounted(() => {
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    background: var(--accent-muted, rgba(240, 112, 24, 0.18));
+    background: var(--accent-muted, rgba(179, 90, 53, 0.18));
     color: var(--accent);
     font-size: 12px;
     font-weight: 650;

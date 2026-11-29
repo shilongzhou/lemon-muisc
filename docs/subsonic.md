@@ -94,11 +94,201 @@ curl -s "http://127.0.0.1:7983/rest/ping.view?u=USER&p=PASS&v=1.16.1&c=curl&f=js
 - 播放记录：`scrobble`（写入最近播放 / 播放统计）
 - 扫库：`startScan`、`getScanStatus`（对接柠檬本地库扫描任务）
 - 播客（**OpenSubsonic 官方协议**）：见下方 [播客接口说明](#podcast-api)
+- 网络电台（**Subsonic / OpenSubsonic**）：`getInternetRadioStations`、`createInternetRadioStation`、`updateInternetRadioStation`、`deleteInternetRadioStation`（见 [网络电台接口说明](#internet-radio-api)）
+- 公共电台目录 / 搜索（柠檬扩展 `radioBrowser`）：`getPublicRadioStations`（`scope=hot|cn`）、`searchPublicRadio`（`query` / `q`）（见 [公共目录接口](#public-radio-api)）
 - 情绪地图（柠檬扩展 `moodMap`）：见下方 [情绪地图接口](#mood-map-api)
 
 未实现（非刚需）：Jukebox、外链分享等。  
 
-**说明：** 客户端独立「播客」能力请对接本节 OpenSubsonic 播客接口。部分 App 首页「有声书」专区仍只认道理鱼 / ABS，与播客协议无关；ABS 兼容层一般不推荐（见 [audiobookshelf.md](./audiobookshelf.md)）。
+**说明：** 客户端独立「播客」能力请对接本节 OpenSubsonic 播客接口。部分 App 首页「有声书」专区仍只认道理鱼 / ABS，与播客协议无关；ABS 兼容层一般不推荐（见 [audiobookshelf.md](./audiobookshelf.md)）。网络电台请用下方 Internet Radio 接口（与 Web「我的电台」同步）；公共目录另见柠檬扩展 `radioBrowser`。收藏 / 歌单 / 电台与 Web 的同步约定见下方 [收藏 / 歌单 / 电台同步约定](#sync-conventions)。
+
+## 收藏 / 歌单 / 电台同步约定
+
+<a id="sync-conventions"></a>
+
+App（Subsonic `/rest`）与柠檬 Web 共用**同一用户账号下的服务端数据**。一端写入后，另一端再拉列表即可看到；不是各存一份再对账。
+
+### 总览
+
+| 对象 | App 写入 | App 读取 | 服务端存储 | Web 对应 |
+| --- | --- | --- | --- | --- |
+| 歌曲 / 专辑 / 歌手收藏 | `star` / `unstar` | `getStarred2`（及 `getAlbumList2?type=starred`） | `library.favorites` / `favoriteAlbums` / `favoriteArtists` | 音乐库收藏 |
+| 评分 | `setRating` | 列表字段 `userRating` | `library.ratings` | 曲目评分 |
+| 歌单 | `createPlaylist` / `updatePlaylist` / `deletePlaylist` | `getPlaylists` / `getPlaylist` | `library.customPlaylists` | 自建歌单 |
+| 我的电台 | `create` / `update` / `deleteInternetRadioStation` | `getInternetRadioStations` | 表 `radio_stations` | 电台 → 我的电台 |
+| 公共目录 | （只读）`getPublicRadioStations` / `searchPublicRadio` | 同上 | Radio Browser 代理，**不入库** | 电台 → 公共目录 |
+
+虚拟歌单 `pl-favorites`（「收藏」）为 `getStarred` 歌曲视图的只读入口；改收藏请用 `star` / `unstar`，不要用 `updatePlaylist` 改它。
+
+### 机制说明
+
+1. **同一存储**：Web 的 `/library/user-data`、`/radio/stations` 与 Subsonic 上述接口读写同一份数据。
+2. **请求式同步**：无服务端主动推送到第三方 App。App 在进页、下拉刷新或回到前台时重新 `get*` 即可。
+3. **Web 热更新**：Subsonic 写入收藏 / 歌单 / 评分 / 最近播放后，会推送 WebSocket `library:user-data-changed`（带 `revision`），已打开的 Web 页可即时刷新。电台变更走同一用户备份调度；Web 电台页需重新进入或自行拉 `/radio/stations`。
+4. **歌单字段**：服务端以 Web 用的 `trackKeys` + `trackSnapshots` 为准；Subsonic 增删歌曲会同步维护，并兼容旧的 `tracks[{trackId}]`。App 侧仍按标准 `songId` / `songIdToAdd` / `songIndexToRemove` 调用即可。
+5. **公共台 ≠ 收藏**：浏览 / 搜索 / 播放 `rb-…` 不会进入「我的电台」。收藏请再调 `createInternetRadioStation`（可传 `streamUrl`+`name`，或柠檬扩展 `id=rb-…` / `stationUuid`，服务端补全并标 `radio-browser`）。
+
+### App 推荐顺序
+
+| 场景 | 建议 |
+| --- | --- |
+| 收藏一首歌 | `star?id=<songId>` → 需要列表时 `getStarred2` |
+| 取消收藏 | `unstar?id=<songId>`（专辑 / 艺人用 `albumId` / `artistId` 或同前缀 id） |
+| 新建 / 改歌单 | `createPlaylist` / `updatePlaylist` → `getPlaylist` 核对 |
+| 听公共台 | `searchPublicRadio` 或 `getPublicRadioStations` → 直连结果里的 `streamUrl` |
+| 收藏公共台 | `createInternetRadioStation`（`id=rb-…` 或 `streamUrl`+`name`）→ `getInternetRadioStations` |
+| 取消电台收藏 | `deleteInternetRadioStation?id=ir-…` |
+
+详见 [网络电台](#internet-radio-api)、[公共目录](#public-radio-api)、[radio.md](./radio.md)。
+
+## 网络电台接口说明（Subsonic / OpenSubsonic）
+
+<a id="internet-radio-api"></a>
+
+对齐官方文档：
+
+- [getInternetRadioStations](https://opensubsonic.github.io/docs/endpoints/getinternetradiostations/)（Since 1.9.0）
+- [createInternetRadioStation](https://opensubsonic.github.io/docs/endpoints/createinternetradiostation/)（Since 1.16.0）
+- [updateInternetRadioStation](https://opensubsonic.github.io/docs/endpoints/updateinternetradiostation/)
+- [deleteInternetRadioStation](https://opensubsonic.github.io/docs/endpoints/deleteinternetradiostation/)
+
+数据来自柠檬 Web **电台 → 我的电台**（收藏 / 自建流）。客户端一般直接播放返回的 `streamUrl`；少数 App 会用 `stream?id=ir-…`（服务端反向代理直播流）。
+
+### 权限与探测
+
+| 项 | 约定 |
+| --- | --- |
+| OpenSubsonic | 响应含 `openSubsonic: true` |
+| 用户权限 | 登录用户可管理**自己的**电台列表（与 Web 一致）；**不强制** `adminRole`（官方文档写 admin，柠檬按个人收藏处理） |
+| 列表探测 | [`getInternetRadioStations`](http://127.0.0.1:7983/rest/getInternetRadioStations.view) → `internetRadioStations.internetRadioStation` |
+| 协议路径 | 标准 `/rest/*` |
+
+### 接口一览
+
+| 能力 | 链接 | 主要参数 |
+| --- | --- | --- |
+| 列表 | [`getInternetRadioStations`](http://127.0.0.1:7983/rest/getInternetRadioStations.view) | — |
+| 添加 | [`createInternetRadioStation`](http://127.0.0.1:7983/rest/createInternetRadioStation.view) | `streamUrl`、`name`（官方必填）；或柠檬扩展 `id=rb-…` / `stationUuid` 收藏公共台；可选 `homepageUrl` |
+| 更新 | [`updateInternetRadioStation`](http://127.0.0.1:7983/rest/updateInternetRadioStation.view) | `id`、`streamUrl`、`name`；可选 `homepageUrl` |
+| 删除 | [`deleteInternetRadioStation`](http://127.0.0.1:7983/rest/deleteInternetRadioStation.view) | `id` |
+| 封面 | [`getCoverArt`](http://127.0.0.1:7983/rest/getCoverArt.view) | `id` = `ir-…`（有 favicon / 上传封面时） |
+| 播放（可选） | [`stream`](http://127.0.0.1:7983/rest/stream.view) | `id` = `ir-…`；**优先**用列表里的 `streamUrl` 直连 |
+
+推荐顺序：`getInternetRadioStations` → 客户端播 `streamUrl`；需代理时再 `stream?id=ir-…`。
+
+### ID 规则
+
+| 对象 | id 前缀 | 示例 |
+| --- | --- | --- |
+| 网络电台 | `ir-` | `ir-<stationId>`（与 Web 电台 id 对应） |
+
+`coverArt` 与电台 `id` 相同，可用于 `getCoverArt`。
+
+### 电台字段（internetRadioStation）
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 电台 id（`ir-…`） |
+| `name` | 名称 |
+| `streamUrl` | 直播流地址（http/https；可能为 m3u/pls，客户端或本站 `stream` 会解析） |
+| `homePageUrl` | 主页（可选） |
+| `coverArt` | 封面 id（OpenSubsonic；同 `id`） |
+
+### 与 Web 的关系
+
+- Web「我的电台」增删改 ↔ Subsonic create / update / delete / get 同步同一存储
+- 公共目录浏览 / 搜索见下方 [公共目录接口](#public-radio-api)；仅播放不收藏 **不**进入 `getInternetRadioStations`
+- 收藏 / 歌单 / 电台的完整同步约定见 [收藏 / 歌单 / 电台同步约定](#sync-conventions)；电台细节见 [radio.md](./radio.md)
+
+## 公共目录接口（柠檬扩展 `radioBrowser`）
+
+<a id="public-radio-api"></a>
+
+代理 [Radio Browser](https://www.radio-browser.info/) 公共电台目录（与 Web「电台 → 公共目录」同源）。`getOpenSubsonicExtensions` 声明扩展名：`radioBrowser`。
+
+### 探测
+
+| 项 | 约定 |
+| --- | --- |
+| 扩展列表 | [`getOpenSubsonicExtensions`](http://127.0.0.1:7983/rest/getOpenSubsonicExtensions.view) → 含 `radioBrowser` |
+| 热门 / 国内 | [`getPublicRadioStations`](http://127.0.0.1:7983/rest/getPublicRadioStations.view) |
+| 搜索 | [`searchPublicRadio`](http://127.0.0.1:7983/rest/searchPublicRadio.view) |
+
+### 接口一览
+
+| 能力 | 链接 | 主要参数 |
+| --- | --- | --- |
+| 公共目录 | [`getPublicRadioStations`](http://127.0.0.1:7983/rest/getPublicRadioStations.view) | `scope=hot\|cn`（默认 `hot`）；`size` / `limit`（默认 40，最大 100） |
+| 搜索 | [`searchPublicRadio`](http://127.0.0.1:7983/rest/searchPublicRadio.view) | `query` / `q`；可选 `tag`、`countrycode` / `cc`、`country`；`size` / `limit` |
+| 封面 | [`getCoverArt`](http://127.0.0.1:7983/rest/getCoverArt.view) | `id` = `rb-…`（有 favicon 时） |
+| 播放（可选） | [`stream`](http://127.0.0.1:7983/rest/stream.view) | `id` = `rb-…`；**优先**直连结果里的 `streamUrl` |
+| 收藏到我的电台 | [`createInternetRadioStation`](http://127.0.0.1:7983/rest/createInternetRadioStation.view) | `streamUrl`+`name`，或直接传 `id=rb-…` / `stationUuid`（服务端补全并标 `radio-browser`，与 Web 同源） |
+
+无关键词时 `searchPublicRadio` 与空搜行为同 Web：按票选返回热门台。
+
+### ID 规则
+
+| 对象 | id 前缀 | 示例 |
+| --- | --- | --- |
+| 公共台（Radio Browser） | `rb-` | `rb-<stationuuid>` |
+| 我的电台（收藏） | `ir-` | `ir-<stationId>` |
+
+### 响应字段（`publicRadioStations.station[]`）
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | `rb-…` |
+| `name` | 台名 |
+| `streamUrl` | 直播流（优先直连播放） |
+| `homePageUrl` | 主页（可选） |
+| `coverArt` | 同 `id`，供 `getCoverArt` |
+| `stationUuid` | Radio Browser UUID |
+| `country` / `countryCode` | 国家 / ISO 代码 |
+| `tags` / `language` / `codec` / `bitrate` / `votes` | 元数据（有则返回） |
+| `faviconUrl` | 原始图标 URL（可选） |
+| `source` | 固定 `radio-browser` |
+
+**JSON 示例**（节选）：
+
+```json
+{
+  "subsonic-response": {
+    "status": "ok",
+    "openSubsonic": true,
+    "publicRadioStations": {
+      "scope": "hot",
+      "count": 2,
+      "station": [
+        {
+          "id": "rb-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+          "name": "Example FM",
+          "streamUrl": "https://example.com/stream.mp3",
+          "coverArt": "rb-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+          "countryCode": "US",
+          "tags": "pop,hits",
+          "source": "radio-browser"
+        }
+      ]
+    }
+  }
+}
+```
+
+### 自测示例
+
+```bash
+# 应含 radioBrowser
+curl -s "http://127.0.0.1:7983/rest/getOpenSubsonicExtensions.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json"
+
+# 热门公共台
+curl -s "http://127.0.0.1:7983/rest/getPublicRadioStations.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json&scope=hot&size=10"
+
+# 国内台
+curl -s "http://127.0.0.1:7983/rest/getPublicRadioStations.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json&scope=cn&size=10"
+
+# 搜索
+curl -s "http://127.0.0.1:7983/rest/searchPublicRadio.view?u=USER&p=PASS&v=1.16.1&c=curl&f=json&query=jazz&size=10"
+```
 
 ## 播客接口说明（OpenSubsonic）
 
@@ -111,7 +301,7 @@ curl -s "http://127.0.0.1:7983/rest/ping.view?u=USER&p=PASS&v=1.16.1&c=curl&f=js
 - [getPodcastEpisode](https://opensubsonic.github.io/docs/endpoints/getpodcastepisode/)（扩展名 `getPodcastEpisode`）
 - [getNewestPodcasts](https://opensubsonic.github.io/docs/endpoints/getnewestpodcasts/) 等
 
-数据来自柠檬 Web **播客**订阅；节目为**在线流**，不必本地下载。`getOpenSubsonicExtensions` 已声明扩展：`getPodcastEpisode`（另有 `formPost` / `transcodeOffset` / `songLyrics` / `moodMap`）。
+数据来自柠檬 Web **播客**订阅；节目为**在线流**，不必本地下载。`getOpenSubsonicExtensions` 已声明扩展：`getPodcastEpisode`（另有 `formPost` / `transcodeOffset` / `songLyrics` / `moodMap` / `radioBrowser`）。
 
 ### 权限与探测
 
