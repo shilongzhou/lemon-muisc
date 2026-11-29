@@ -16,7 +16,7 @@ export function targetBufferedEndSec(currentTime, duration = 0) {
 function guessBytesPerSec(quality = '', mime = '') {
   const q = String(quality || '').toLowerCase()
   const m = String(mime || '').toLowerCase()
-  if (/flac|ape|wav|aiff/.test(q) || /flac|wav/.test(m)) return 100000 // ~800kbps
+  if (/flac|ape|wav|aiff|dsd|dsf|dff/.test(q) || /flac|wav|aiff/.test(m)) return 150000 // ~1.2Mbps，本地 FLAC 估时更稳
   if (/hires|24bit|atmos/.test(q)) return 120000
   if (/320/.test(q)) return 40000
   if (/192/.test(q)) return 24000

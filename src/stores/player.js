@@ -4070,10 +4070,10 @@ async function promotePlaybackAheadBlob(blobUrl, { complete = false } = {}) {
   }
 }
 
+/** 网络曲 / 本机文件共用：后台全速拉流，避免贴着原生 Range 尾巴才续下一段 */
 function startNetworkPlaybackAhead(authedUrl, { quality = '' } = {}) {
   stopPlaybackAhead()
   if (!authedUrl || /^(blob:|data:)/i.test(authedUrl)) return
-  if (/\/api\/play\/local(?:-smooth)?(?:\?|$)/i.test(authedUrl)) return
   playbackAheadUrl = authedUrl
   playbackAhead = startPlaybackAheadPrefetch({
     url: authedUrl,
@@ -5347,10 +5347,15 @@ async function startPlaybackFromUrl(url, { resumeTime = 0, item, source, isLocal
     suppressAudioFocusPause = Math.max(0, suppressAudioFocusPause - 1)
   }
 
-  // 网络曲：开播同时后台全速预取；直播电台不预取（无终点、会拖垮代理）
+  // 网络曲与本地文件：开播同时后台全速预取；直播电台不预取（无终点、会拖垮代理）
   const isLive = isRadioItem(item, source) || Boolean(item?.isLive)
-  if (!isLocal && !isLive) {
-    startNetworkPlaybackAhead(authedUrl, { quality })
+  if (!isLive) {
+    const aheadQuality = isLocal
+      ? resolveLocalPlayQualityLabel(item, {
+        smooth: /\/api\/play\/local-smooth(?:\?|$)/.test(String(url || '')),
+      })
+      : quality
+    startNetworkPlaybackAhead(authedUrl, { quality: aheadQuality })
   }
 
   // 外网本地与在线一样尽早 play；流畅转码仍等更多缓冲
@@ -7047,8 +7052,12 @@ function waitForAudioReady(expectedUrl = '', {
     // 与后台预取并行：软等待略加长，尽量开播时已有十余秒
     return slowNet ? 7000 : 4500
   })()
-  /** 网络曲开播前尽量多攒一点；直播不预缓冲；后续超前量由 playbackAhead 后台预取承接 */
-  const wantPrebufferSec = (isLocal || isLive) ? 0 : (slowNet ? 14 : 10)
+  /** 开播前尽量多攒一点；直播不预缓冲；后续超前量由 playbackAhead 后台预取承接 */
+  const wantPrebufferSec = isLive
+    ? 0
+    : (isLocal
+      ? ((isLocalNetworkAccess() && !isConstrainedNetwork()) ? 0 : (slowNet ? 10 : 6))
+      : (slowNet ? 14 : 10))
   return new Promise((resolve, reject) => {
     if (!audio) { resolve(); return }
     const matchesExpected = () => !expectedUrl || urlsMatch(audio.src, expectedUrl)

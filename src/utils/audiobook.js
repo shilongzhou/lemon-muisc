@@ -16,12 +16,20 @@ export function getAudiobookAlbumId(item) {
   ).trim()
 }
 
+function hasPlayableTrackDuration(item, mf = null) {
+  const dur = Number(item?.duration || mf?.duration || 0)
+  if (dur > 0) return true
+  const interval = String(item?.interval || mf?.interval || '').trim()
+  return /^\d+:\d+/.test(interval)
+}
+
 export function isAudiobookContainer(item) {
   if (!item || typeof item !== 'object') return false
   const id = String(item.id || item.songId || item.songmid || '').trim()
   if (!id) return false
 
   const mf = item.mfItem && typeof item.mfItem === 'object' ? item.mfItem : null
+  // 显式听书标记：喜马拉雅等插件回退搜专辑时会打 bookContainer / isAudio=false
   if (
     item.extra?.isAudio === false
     || item.extra?.bookContainer
@@ -32,18 +40,17 @@ export function isAudiobookContainer(item) {
     return true
   }
 
-  const albumId = getAudiobookAlbumId(item)
-  if (albumId && albumId === id) return true
-
-  // MusicFree 听书源：搜到的书容器通常无时长，且 albumId 与 id 同书
+  // 内置音源（QQ/酷我/网易等）只出歌曲，不会出「整本书」容器
   const source = String(item.source || mf?.platform || '').trim()
-  if (isMusicFreePlatformKey(source) && albumId && albumId === id) return true
+  if (!isMusicFreePlatformKey(source)) return false
+
+  const albumId = getAudiobookAlbumId(item)
+  // MusicFree 听书源：书容器常无时长，且 albumId 与 id 同书；有单曲时长的当歌，避免音乐插件误判
+  if (albumId && albumId === id && !hasPlayableTrackDuration(item, mf)) return true
 
   // 喜马拉雅等：专辑结果带 worksNum、无单曲时长
   const works = Number(item.worksNum || mf?.worksNum || item.count || 0)
-  if (isMusicFreePlatformKey(source) && works > 0 && !(Number(item.duration || mf?.duration || 0) > 0)) {
-    return true
-  }
+  if (works > 0 && !hasPlayableTrackDuration(item, mf)) return true
 
   return false
 }
