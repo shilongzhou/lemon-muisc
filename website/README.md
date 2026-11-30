@@ -2,6 +2,12 @@
 
 中英双语单页介绍站，无构建依赖。对标 Songloft / Subsonic 类产品站，展示自托管、音源插件、Subsonic 与飞牛 / Docker 部署。
 
+## 在线浏览
+
+GitHub Pages（推送 `main` 且改动 `website/` 后自动部署）：
+
+**https://jia070310.github.io/lemon-muisc/**
+
 ## 本地预览
 
 ```bash
