@@ -375,6 +375,7 @@ https://github.com/jia070310/lemon-muisc
 
 ## 文档与版本
 
+- 产品介绍站（中英双语静态页）：[website/](website/)（`npx serve website`）
 - 版本发布与变更说明：[Releases](https://github.com/jia070310/lemon-muisc/releases) · [docs/RELEASE-NOTES.md](docs/RELEASE-NOTES.md)
 - 截图清单：[docs/screenshots/README-SCREENSHOTS.md](docs/screenshots/README-SCREENSHOTS.md)
 - Docker：[docs/docker.md](docs/docker.md) · 开放 API：[docs/open-api.md](docs/open-api.md) · Subsonic / 播客 / 箭头接口：[docs/subsonic.md](docs/subsonic.md) · 网络电台：[docs/radio.md](docs/radio.md)
