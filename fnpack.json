@@ -222,23 +222,6 @@
               "size": 7039001
             }
           }
-        },
-        "1.2.17.29.5": {
-          "changelog": "修复应用内在线升级卡在「应用即将重启…」：升级任务改为立即启动，并在提交后主动退出以便应用中心完成替换。",
-          "updated_at": "2026-12-01T21:30:44+08:00",
-          "os_min_version": "1.1.8",
-          "packages": {
-            "x86": {
-              "download_url": "https://github.com/jia070310/lemon-muisc/releases/download/v1.2.17.29.5/lemon-music-1.2.17.29.5-x86.fpk",
-              "sha256": "c1321c58b7f119f5b7461d8ed985c85c9ab70b54d13d9b8c4f5567bbdb020046",
-              "size": 7036705
-            },
-            "arm": {
-              "download_url": "https://github.com/jia070310/lemon-muisc/releases/download/v1.2.17.29.5/lemon-music-1.2.17.29.5-arm.fpk",
-              "sha256": "3119a9115c949932293f62d9458001cd3f88658cd9ced2fac9028ce12abb912c",
-              "size": 7036809
-            }
-          }
         }
       }
     }
