@@ -562,6 +562,33 @@ img {
   color: var(--lemon-bright);
 }
 
+.footer-qq-qrs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.footer-qq-qrs figure {
+  margin: 0;
+  text-align: center;
+}
+
+.footer-qq-qrs img {
+  width: 120px;
+  height: 120px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+
+.footer-qq-qrs figcaption {
+  margin-top: 4px;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-weight: 650;
+}
+
 .footer-tip {
   text-align: center;
 }

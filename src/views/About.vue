@@ -572,7 +572,7 @@ const lemonApiDocsUrl = '/api/docs'
 const openApiSpecUrl = '/api/openapi.json'
 
 /** 群号 / 二维码：服务端每天从 GitHub README 拉取一次，缺省再回落 */
-const FALLBACK_QQ_GROUP_ID = '1104393408'
+const FALLBACK_QQ_GROUP_ID = '1126326017'
 const FALLBACK_QQ_GROUP_NAME = '飞牛柠檬🍋muisc'
 const FALLBACK_QQ_GROUP_QR = '/qq-group-qr.png'
 const TIP_QR_LIGHT = '/tip-qr-light.png'

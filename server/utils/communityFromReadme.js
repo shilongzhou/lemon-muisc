@@ -120,13 +120,24 @@ function parseReadmeText(text, { source = 'remote' } = {}) {
   const nameMatch = text.match(/QQ\s*互动群\s*[「『"]([^」』"]+)[」』"]/i)
   if (nameMatch?.[1]) groupName = nameMatch[1].trim()
 
-  const idMatch = text.match(/(?:2\s*群号|群号)\s*\*{0,2}\s*(\d{6,12})\s*\*{0,2}/)
-  if (idMatch?.[1]) groupId = idMatch[1]
+  // 优先 1 群，再 2 群；兼容旧写法「群号 xxxxx」
+  const g1 = text.match(/1\s*群[：:号]?\s*\*{0,2}\s*(\d{6,12})/)
+  const g2 = text.match(/2\s*群[：:号]?\s*\*{0,2}\s*(\d{6,12})/)
+  if (g1?.[1]) groupId = g1[1]
+  else if (g2?.[1]) groupId = g2[1]
+  else {
+    const idMatch = text.match(/(?:群号)\s*\*{0,2}\s*(\d{6,12})\s*\*{0,2}/)
+    if (idMatch?.[1]) groupId = idMatch[1]
+  }
 
-  const qqBlock = text.match(/QQ\s*互动群[\s\S]{0,500}?!\[[^\]]*]\(([^)\s]+)\)/i)
-  const imgMatch = qqBlock || text.match(/!\[[^\]]*群[^\]]*]\(([^)\s]+)\)/)
-  if (imgMatch?.[1]) {
-    const ref = decodeMdPath(imgMatch[1])
+  // 优先取标注为 1 群的二维码图，否则取 QQ 段内第一张群图
+  const qqBlock = text.match(/QQ\s*互动群[\s\S]{0,800}?(?=^##\s|\n---\s*$|$)/im)
+  const block = qqBlock?.[0] || text
+  const img1 = block.match(/!\[([^\]]*1\s*群[^\]]*)]\(([^)\s]+)\)/i)
+  const imgAny = block.match(/!\[[^\]]*群[^\]]*]\(([^)\s]+)\)/)
+  const imgRef = img1?.[2] || imgAny?.[1]
+  if (imgRef) {
+    const ref = decodeMdPath(imgRef)
     if (source === 'local') {
       const abs = path.resolve(PROJECT_ROOT, ref.replace(/^\.?[/\\]+/, ''))
       if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {

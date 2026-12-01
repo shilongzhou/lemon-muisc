@@ -85,7 +85,9 @@
 
       footerRepo: 'GitHub 仓库',
       footerGroup: 'QQ 互动群',
-      footerGroupNo: '2群 1104393408',
+      footerGroupNo: '1群 1126326017 · 2群 1104393408',
+      footerGroup1Cap: '1群',
+      footerGroup2Cap: '2群',
       footerTip: '赞赏支持',
       footerTipHint: '微信扫一扫，金额随意',
       footerLicense: 'MIT License',
@@ -174,8 +176,10 @@
         'We do not ship or distribute copyrighted music. Only manage content you legally own, and follow local law and platform terms. Source plugins are user-imported; rights remain the user’s responsibility. Based on LX Music; MIT License.',
 
       footerRepo: 'GitHub',
-      footerGroup: 'QQ group',
-      footerGroupNo: 'Group 2 · 1104393408',
+      footerGroup: 'QQ groups',
+      footerGroupNo: 'Group 1 · 1126326017 · Group 2 · 1104393408',
+      footerGroup1Cap: 'Group 1',
+      footerGroup2Cap: 'Group 2',
       footerTip: 'Tip jar',
       footerTipHint: 'WeChat scan · any amount',
       footerLicense: 'MIT License',
