@@ -238,11 +238,7 @@ img {
 
 .hero-brand span {
   display: inline-block;
-  background: linear-gradient(120deg, #e8b800 0%, var(--lemon) 45%, var(--lemon-bright) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  filter: drop-shadow(0 0 24px rgba(245, 208, 0, 0.22));
+  color: #fff;
 }
 
 .hero h1 {
