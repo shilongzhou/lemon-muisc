@@ -36,23 +36,6 @@
       "is_docker": false,
       "service_port": "7983",
       "releases": {
-        "1.2.17.20": {
-          "changelog": "音乐库 · 减少 NAS 空闲盘唤醒（参考 Navidrome）；**打开网页不再触发全盘扫库**：列表仍读 SQLite 索引；软同步只问版本，不扫盘；**封面缓存命中只读配置盘**：不再每次 `stat`/打开音乐文件解内嵌图；未命中时限制并发解图；**后台热更新更省 IO**：先比对目录/文件名列表签名，无变化跳过全量 `stat`；约每小时兜底深比对一次；默认监测间隔改为 **5 分钟**；冷启动先建签名，避免一开机就狂转硬盘；路径统计默认读索引并短缓存，打开音乐库不再反复探测音乐根目录",
-          "updated_at": "2026-11-04T09:56:37+08:00",
-          "os_min_version": "1.1.8",
-          "packages": {
-            "x86": {
-              "download_url": "https://github.com/jia070310/lemon-muisc/releases/download/v1.2.17.20/lemon-music-1.2.17.20-x86.fpk",
-              "sha256": "755469dd6cab03113ae7118576f515493af41cad370f73c357030ae657906b6d",
-              "size": 5610345
-            },
-            "arm": {
-              "download_url": "https://github.com/jia070310/lemon-muisc/releases/download/v1.2.17.20/lemon-music-1.2.17.20-arm.fpk",
-              "sha256": "dadacf4ecde38980fc146a8a73cdcdd71241a10352b258d5036db97121321d99",
-              "size": 5610349
-            }
-          }
-        },
         "1.2.17.21": {
           "changelog": "网络封面与试听稳定性；封面抓取增加总耗时上限，超时快速失败，不再长时间转圈；校验响应真实图片格式，HTML/JSON 错误页、空响应直接判失败；酷狗等防盗链平台先带 Referer 抓取，失败后自动去掉 Referer 兜底；网络试听代理补齐超时控制；上游返回非音频内容时不再当作成功；取链缓存遇到失效链接自动清除并重新取链，减少「点了没反应」",
           "updated_at": "2026-11-06T20:50:06+08:00",
@@ -237,6 +220,23 @@
               "download_url": "https://github.com/jia070310/lemon-muisc/releases/download/v1.2.17.29.3/lemon-music-1.2.17.29.3-arm.fpk",
               "sha256": "b34457402e3a0b6e435ed054158a3506417edadb53b2780c48924636e648162f",
               "size": 7026834
+            }
+          }
+        },
+        "1.2.17.29.4": {
+          "changelog": "更新至 1.2.17.29.4。",
+          "updated_at": "2026-12-01T21:13:55+08:00",
+          "os_min_version": "1.1.8",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/jia070310/lemon-muisc/releases/download/v1.2.17.29.4/lemon-music-1.2.17.29.4-x86.fpk",
+              "sha256": "31ca4f1b21e9275c39558f7cea549581d9dfec2a7900f31ecf61aaf8aee29018",
+              "size": 7036796
+            },
+            "arm": {
+              "download_url": "https://github.com/jia070310/lemon-muisc/releases/download/v1.2.17.29.4/lemon-music-1.2.17.29.4-arm.fpk",
+              "sha256": "a6a01277fc5038e0bedb64503f15f880ef9acd6e078a827a9b73a981daa00957",
+              "size": 7036376
             }
           }
         }
