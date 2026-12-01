@@ -175,7 +175,8 @@ async function submitUpdateTask({ version, packageType, installVolumeID }) {
       agreedToProtocol: true,
       installVolumeID,
       dataVolumeId: installVolumeID,
-      immediateStart: false,
+      // false 时任务只排队不执行，界面会卡在「应用即将重启…」
+      immediateStart: true,
     },
     customParameters: [],
     language: 'zh-CN',
@@ -183,6 +184,31 @@ async function submitUpdateTask({ version, packageType, installVolumeID }) {
   const taskId = String(task?.taskId || '')
   if (!taskId) throw new Error('应用中心未返回升级任务 ID')
   return taskId
+}
+
+/** 部分飞牛版本 create task 后仍需显式 start；失败忽略（immediateStart 已足够） */
+async function tryStartUpdateTask(taskId) {
+  const id = String(taskId || '').trim()
+  if (!id) return
+  const bodies = [
+    { taskId: id, action: 'start' },
+    { taskId: id },
+  ]
+  const routes = [
+    '/rpc/v1/update/start',
+    '/rpc/v1/task/action',
+    '/rpc/v1/update/task/action',
+  ]
+  for (const route of routes) {
+    for (const body of bodies) {
+      try {
+        await rpcCall(route, body, 8000)
+        return
+      } catch {
+        // 路由/参数不存在时继续试
+      }
+    }
+  }
 }
 
 function getStateDir() {
@@ -262,6 +288,7 @@ export async function installFpkInApp({ fpkPath, version, onStep }) {
 
   report('正在提交升级任务…')
   const taskId = await submitUpdateTask({ version: stagedVersion, packageType, installVolumeID })
+  await tryStartUpdateTask(taskId)
   writeLastUpdateState({
     status: 'installing',
     version: stagedVersion,
@@ -271,5 +298,12 @@ export async function installFpkInApp({ fpkPath, version, onStep }) {
   })
 
   report('应用即将重启…')
+  // 给前端一点时间收到进度；守护进程若等本进程退出再替换，主动退出可避免卡在 100%
+  setTimeout(() => {
+    try {
+      console.info(`[fnos-updater] exiting for app-center upgrade task=${taskId} v=${stagedVersion}`)
+    } catch {}
+    process.exit(0)
+  }, 1500).unref?.()
   return { taskId, version: stagedVersion }
 }

@@ -739,7 +739,9 @@ const autoUpdateMeta = computed(() => {
     const size = `${job.downloadedLabel || '0 KB'}${job.totalLabel ? ` / ${job.totalLabel}` : ''}`
     return job.mirrorHost ? `${size} · ${job.mirrorHost}` : size
   }
-  if (job.status === 'installing') return '应用会短暂停止，完成后自动恢复运行'
+  if (job.status === 'installing') {
+    return '应用会短暂停止，完成后自动恢复。若长时间停在 100%，请到飞牛应用中心手动安装同名 FPK，或刷新本页查看版本是否已更新。'
+  }
   return job.fileName || ''
 })
 
