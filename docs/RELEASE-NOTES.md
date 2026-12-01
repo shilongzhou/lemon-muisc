@@ -1,31 +1,30 @@
-# 柠檬音乐 v1.2.17.29.6
+# 柠檬音乐 v1.2.17.29.4
 
-相对 **v1.2.17.29.5** 的修复版本。对照 **v1.2.17.29.1** 与 trim-cli 行为重做应用内升级。
-
-## 原因说明
-
-- `immediateStart` 对应 CLI 的 `--no-start`：只影响「升级完成后是否自动启用应用」，**不是**「是否启动升级任务」。
-- 29.1 与 29.4 的升级提交逻辑几乎相同；29.5 里猜测式改 `immediateStart`、乱试 start RPC、以及 `process.exit` 容易和守护进程抢停进程。
-- 真正的问题是：任务提交后若守护进程未真正执行/失败，前端会永久停在「应用即将重启… / 100%」，没有任何超时与报错。
+相对 **v1.2.17.29.3** 的更新（含应用内升级修复）。
 
 ## 更新内容
 
-- 恢复「由应用中心 stop → upgrade → start」路径，去掉主动 `process.exit` 与无效 start 探测
-- `immediateStart: true`（升级后自动启用，符合应用内更新体验）
-- 提交后轮询 `update/status` / `common/task-status`，失败或约 3 分钟无进展会明确报错
-- 兼容 `update/info` 先返回依赖任务的情况
+### 应用内在线升级
+- 对照 **v1.2.17.29.1** 与 trim-cli：`immediateStart` 表示升级后是否自动启用，不是「是否启动升级任务」
+- 提交升级任务后轮询任务状态；失败或长时间无进展会明确报错，不再永久卡在「应用即将重启… / 100%」
+- 去掉错误的主动 `process.exit` 与无效 start 探测；仍由应用中心 stop → upgrade → start
 
-## 若你当前仍卡在 100%
+### 关于 / 社区
+- 关于页展示 **1 群 / 2 群**（群号复制、加群链接、各自二维码）
+- 从 README 解析双群信息；二维码按群号分别缓存
 
-当前进程里的旧逻辑不会自愈，请：
+### Subsonic / 电台
+- `updateInternetRadioStation` / `createInternetRadioStation` 支持封面图 URL（柠檬扩展：`favicon` / `faviconUrl` / `cover` / `coverUrl` / `imageUrl`）
+- 文档补充箭头等客户端「编辑电台自定义封面」说明
 
-1. 刷新关于页；若仍显示安装中，可忽略
-2. 到 [Release v1.2.17.29.6](https://github.com/jia070310/lemon-muisc/releases/tag/v1.2.17.29.6) 下载 FPK
-3. **飞牛应用中心 → 手动安装** 一次 29.6
+### 日活
+- 客户端心跳默认间隔改为 **30 分钟**（可用 `LEMON_DAU_HEARTBEAT_MS` 调整）
 
-之后的应用内更新才会走新逻辑。
+## 若仍卡在旧版「即将重启」
+
+请刷新页面后，用本页 FPK 到 **飞牛应用中心 → 手动安装** 一次；装上本版后，后续应用内更新才会走修复逻辑。
 
 ## 安装 / 更新
 
-- x86：`lemon-music-1.2.17.29.6-x86.fpk`
-- ARM：`lemon-music-1.2.17.29.6-arm.fpk`
+- x86：`lemon-music-1.2.17.29.4-x86.fpk`
+- ARM：`lemon-music-1.2.17.29.4-arm.fpk`
