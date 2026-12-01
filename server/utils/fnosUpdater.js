@@ -7,6 +7,10 @@
  *
  * 通道为 Unix Socket + JSON RPC，仅在 fnOS 上存在；其他平台回落到
  * 「保存安装包 + 手动安装」的旧流程。
+ *
+ * RPC 路径对齐 trim-cli 的 /app-center/v1/*（本通道为 /rpc/v1/*）。
+ * immediateStart 对应 CLI 的 --no-start：控制「升级完成后是否自动启用应用」，
+ * 并不表示「是否创建升级任务」。应用内升级应传 true，否则升完可能停在停用态。
  */
 import fs from 'fs'
 import http from 'http'
@@ -21,6 +25,8 @@ const MAX_RESPONSE_BYTES = 1024 * 1024
 const RPC_TIMEOUT_MS = 30000
 const DOWNLOAD_TIMEOUT_MS = 180000
 const STATUS_RETRY_MS = 1500
+const UPDATE_WAIT_MS = 180000
+const PREREQ_WAIT_MS = 300000
 
 /** 本次进程实例标识：用于判断应用是否真的重启过 */
 const BOOT_ID = crypto.randomUUID()
@@ -166,49 +172,164 @@ async function getUpdateInfo({ version, packageType }) {
   })
 }
 
-async function submitUpdateTask({ version, packageType, installVolumeID }) {
+function pickTaskMessage(status) {
+  if (!status || typeof status !== 'object') return ''
+  return String(
+    status.message
+    || status.outputText
+    || status.progressText
+    || status.msg
+    || status.step
+    || '',
+  ).trim()
+}
+
+function pickTaskPhase(status) {
+  if (!status || typeof status !== 'object') return null
+  if (status.status != null) return status.status
+  if (status.state != null) return status.state
+  if (status.phase != null) return status.phase
+  if (status.taskStatus != null) return status.taskStatus
+  return null
+}
+
+function isTaskSuccess(phase, status) {
+  if (status?.success === true || status?.finished === true) return true
+  if (phase === 2 || phase === '2') return true
+  const s = String(phase || '').toLowerCase()
+  return ['success', 'succeeded', 'done', 'completed', 'finish', 'finished', 'ok'].includes(s)
+}
+
+function isTaskFailed(phase, status) {
+  if (status?.failed === true || status?.success === false) return true
+  if (typeof phase === 'number' && phase !== 0 && phase !== 1 && phase !== 2) return true
+  const s = String(phase || '').toLowerCase()
+  return ['fail', 'failed', 'error', 'canceled', 'cancelled', 'timeout'].includes(s)
+}
+
+function isTaskRunning(phase) {
+  if (phase === 0 || phase === 1 || phase === '0' || phase === '1') return true
+  const s = String(phase || '').toLowerCase()
+  return !s || ['running', 'pending', 'processing', 'progress', 'wait', 'waiting', 'queued', 'active'].includes(s)
+}
+
+async function queryTaskStatus(taskId) {
+  const id = String(taskId || '').trim()
+  if (!id) return null
+  const bodies = [
+    { taskId: id },
+    { taskID: id },
+    { id },
+  ]
+  const routes = [
+    '/rpc/v1/update/status',
+    '/rpc/v1/common/task-status',
+    '/rpc/v1/install/status',
+  ]
+  let lastErr = null
+  for (const route of routes) {
+    for (const body of bodies) {
+      try {
+        return await rpcCall(route, body, 8000)
+      } catch (e) {
+        lastErr = e
+      }
+    }
+  }
+  if (lastErr) throw lastErr
+  return null
+}
+
+/**
+ * 轮询任务直至成功/失败/超时。
+ * 升级成功时守护进程通常会先停掉本进程，循环自然中断；若一直活着直到超时，视为未真正执行。
+ */
+async function waitForDaemonTask(taskId, { onStep, timeoutMs, label }) {
+  const deadline = Date.now() + timeoutMs
+  let lastMsg = ''
+  let sawRunning = false
+  while (Date.now() < deadline) {
+    let status = null
+    try {
+      status = await queryTaskStatus(taskId)
+    } catch {
+      // 升级杀进程前后 socket 可能短暂不可用；继续等
+      await delay(STATUS_RETRY_MS)
+      continue
+    }
+    if (!status) {
+      await delay(STATUS_RETRY_MS)
+      continue
+    }
+    const phase = pickTaskPhase(status)
+    const msg = pickTaskMessage(status)
+    if (msg && msg !== lastMsg) {
+      lastMsg = msg
+      try { onStep?.(msg) } catch {}
+    }
+    if (isTaskSuccess(phase, status)) return status
+    if (isTaskFailed(phase, status)) {
+      throw new Error(msg || `${label}失败（状态 ${phase}）`)
+    }
+    if (isTaskRunning(phase)) sawRunning = true
+    await delay(STATUS_RETRY_MS)
+  }
+  throw new Error(
+    sawRunning
+      ? `${label}超时未完成（taskId=${taskId}）。请到飞牛应用中心查看任务，或手动安装 FPK。`
+      : `${label}已提交但未见执行（taskId=${taskId}）。请到应用中心取消残留任务后重试，或手动安装 FPK。`,
+  )
+}
+
+async function resolveUpdateInfo({ version, packageType, onStep }) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const info = await getUpdateInfo({ version, packageType })
+    const volume = Number(info?.wizardInfo?.installedVolumeID || info?.wizardInfo?.installVolumeID)
+    if (Number.isInteger(volume) && volume > 0) return info
+
+    // trim-cli：info 有时先返回依赖任务，而不是 wizardInfo
+    const prereqId = String(info?.taskId || info?.prerequisiteTaskId || info?.installTaskId || '').trim()
+    if (prereqId) {
+      try { onStep?.('正在处理升级依赖…') } catch {}
+      await waitForDaemonTask(prereqId, {
+        onStep,
+        timeoutMs: PREREQ_WAIT_MS,
+        label: '升级依赖任务',
+      })
+      continue
+    }
+
+    if (info?.hasWizard && (!Array.isArray(info?.customParameters) || info.customParameters.length)) {
+      throw new Error('该版本需要在飞牛应用中心确认升级向导参数，请改用手动安装 FPK')
+    }
+    if (info?.hasLicense) {
+      // 我们会传 agreedToProtocol；若仍无卷信息则走下一轮/报错
+    }
+  }
+  throw new Error('无法确定应用安装卷，已中止升级')
+}
+
+async function submitUpdateTask({ version, packageType, installVolumeID, dataVolumeId, apiScope, customParameters }) {
+  const systemParameters = {
+    agreedToProtocol: true,
+    installVolumeID,
+    dataVolumeId,
+    // true = 升级完成后自动启用（CLI 默认）；false 对应 --no-start，升完可能停用
+    immediateStart: true,
+  }
+  if (apiScope != null && apiScope !== '') systemParameters.apiScope = apiScope
+
   const task = await rpcCall('/rpc/v1/update/task', {
     appName: APP_NAME,
     updateVersion: version,
     packageType,
-    systemParameters: {
-      agreedToProtocol: true,
-      installVolumeID,
-      dataVolumeId: installVolumeID,
-      // false 时任务只排队不执行，界面会卡在「应用即将重启…」
-      immediateStart: true,
-    },
-    customParameters: [],
+    systemParameters,
+    customParameters: Array.isArray(customParameters) ? customParameters : [],
     language: 'zh-CN',
   })
   const taskId = String(task?.taskId || '')
   if (!taskId) throw new Error('应用中心未返回升级任务 ID')
   return taskId
-}
-
-/** 部分飞牛版本 create task 后仍需显式 start；失败忽略（immediateStart 已足够） */
-async function tryStartUpdateTask(taskId) {
-  const id = String(taskId || '').trim()
-  if (!id) return
-  const bodies = [
-    { taskId: id, action: 'start' },
-    { taskId: id },
-  ]
-  const routes = [
-    '/rpc/v1/update/start',
-    '/rpc/v1/task/action',
-    '/rpc/v1/update/task/action',
-  ]
-  for (const route of routes) {
-    for (const body of bodies) {
-      try {
-        await rpcCall(route, body, 8000)
-        return
-      } catch {
-        // 路由/参数不存在时继续试
-      }
-    }
-  }
 }
 
 function getStateDir() {
@@ -241,7 +362,7 @@ export function writeLastUpdateState(state) {
   try {
     const dir = getStateDir()
     fs.mkdirSync(dir, { recursive: true })
-    const file = path.join(dir, 'last-install.json')
+    const file = path.join(getStateDir(), 'last-install.json')
     const tmp = `${file}.tmp`
     const payload = { ...state, bootId: BOOT_ID, updatedAt: Date.now() }
     fs.writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
@@ -273,11 +394,16 @@ export async function installFpkInApp({ fpkPath, version, onStep }) {
   const stagedVersion = String(staged?.version || version)
 
   report('正在检查升级环境…')
-  const info = await getUpdateInfo({ version: stagedVersion, packageType })
-  const installVolumeID = Number(info?.wizardInfo?.installedVolumeID)
+  const info = await resolveUpdateInfo({ version: stagedVersion, packageType, onStep: report })
+  const wizard = info?.wizardInfo || {}
+  const installVolumeID = Number(wizard.installedVolumeID || wizard.installVolumeID)
   if (!Number.isInteger(installVolumeID) || installVolumeID <= 0) {
     throw new Error('无法确定应用安装卷，已中止升级')
   }
+  const dataVolumeId = Number(wizard.dataVolumeId || wizard.dataVolumeID || installVolumeID)
+  const customParameters = Array.isArray(info?.customParameters)
+    ? info.customParameters
+    : (Array.isArray(wizard.customParameters) ? wizard.customParameters : [])
 
   writeLastUpdateState({
     status: 'installing',
@@ -287,8 +413,14 @@ export async function installFpkInApp({ fpkPath, version, onStep }) {
   })
 
   report('正在提交升级任务…')
-  const taskId = await submitUpdateTask({ version: stagedVersion, packageType, installVolumeID })
-  await tryStartUpdateTask(taskId)
+  const taskId = await submitUpdateTask({
+    version: stagedVersion,
+    packageType,
+    installVolumeID,
+    dataVolumeId: Number.isInteger(dataVolumeId) && dataVolumeId > 0 ? dataVolumeId : installVolumeID,
+    apiScope: info?.apiScope ?? wizard.apiScope,
+    customParameters,
+  })
   writeLastUpdateState({
     status: 'installing',
     version: stagedVersion,
@@ -298,12 +430,15 @@ export async function installFpkInApp({ fpkPath, version, onStep }) {
   })
 
   report('应用即将重启…')
-  // 给前端一点时间收到进度；守护进程若等本进程退出再替换，主动退出可避免卡在 100%
-  setTimeout(() => {
-    try {
-      console.info(`[fnos-updater] exiting for app-center upgrade task=${taskId} v=${stagedVersion}`)
-    } catch {}
-    process.exit(0)
-  }, 1500).unref?.()
-  return { taskId, version: stagedVersion }
+  // 不主动 process.exit：交给应用中心 stop → upgrade → start。
+  // 任务失败/空转会在超时后抛错，避免前端永久停在 100%。
+  await waitForDaemonTask(taskId, {
+    onStep: report,
+    timeoutMs: UPDATE_WAIT_MS,
+    label: '升级任务',
+  })
+  // 状态已成功但仍未被 stop：再等一会；仍存活则明确报错，解开卡死 UI
+  report('升级完成，等待应用中心重启…')
+  await delay(20000)
+  throw new Error('升级任务已完成但应用仍未重启，请到应用中心手动启用或安装 FPK')
 }

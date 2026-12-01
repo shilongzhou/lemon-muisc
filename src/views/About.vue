@@ -740,7 +740,7 @@ const autoUpdateMeta = computed(() => {
     return job.mirrorHost ? `${size} · ${job.mirrorHost}` : size
   }
   if (job.status === 'installing') {
-    return '应用会短暂停止，完成后自动恢复。若长时间停在 100%，请到飞牛应用中心手动安装同名 FPK，或刷新本页查看版本是否已更新。'
+    return '应用会短暂停止，完成后自动恢复。超过约 3 分钟仍停在此，会自动报错；也可到飞牛应用中心手动安装 FPK。'
   }
   return job.fileName || ''
 })
