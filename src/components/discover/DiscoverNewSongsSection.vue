@@ -199,8 +199,8 @@ onUnmounted(() => {
 .section-retry { margin-top: 2px; }
 .song-grid {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 4px 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 14px;
 }
 .song-grid :deep(.discover-song-item) {
   padding: 6px 4px;
@@ -213,13 +213,9 @@ onUnmounted(() => {
 }
 
 @media (max-width: 1100px) {
-  .song-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-}
-@media (max-width: 900px) {
-  .song-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .song-grid { grid-template-columns: 1fr; gap: 4px; }
 }
 @media (max-width: 560px) {
-  .song-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .section-title { font-size: 18px; }
 }
 </style>

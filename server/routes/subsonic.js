@@ -6,6 +6,7 @@ import {
   SUBSONIC_API_VERSION,
   SUBSONIC_OPEN_EXTENSIONS,
   sendSubsonicError,
+  sendSubsonicBinaryError,
   sendSubsonicOk,
 } from '../utils/subsonicResponse.js'
 import {
@@ -21,10 +22,16 @@ import {
   listMusicFolders,
   randomSongs,
   recentSongs,
+  recentArtists,
+  mostPlayedSongs,
+  mostPlayedAlbums,
+  mostPlayedArtists,
   resolveFolder,
   searchLibrary,
   similarSongs,
-  toArtist,
+  starredArtistsFromUser,
+  starredDateForAlbum,
+  starredDateForArtist,
   toChildSong,
   topSongs,
   newestSongs,
@@ -52,10 +59,14 @@ import { notifyLibraryUserDataChanged } from '../utils/libraryNotify.js'
 import { ensureDlnaPlayMp3 } from '../utils/dlnaTranscode.js'
 import { getLibraryScanStatus, startLibraryScanJob } from '../utils/libraryScanJob.js'
 import {
+  artistFavoriteIdentityKeys,
+  artistFavoritesOverlap,
   artistIdOf,
   favoriteCoverUrl,
+  onlineArtistIdOf,
   onlineTrackIdOf,
   parseAlbumId,
+  parseAnyArtistName,
   parseArtistId,
   parseOnlineAlbumId,
   parseOnlineArtistId,
@@ -71,6 +82,7 @@ import {
   coverArtForOnlineArtist,
   coverArtForOnlineTrack,
   coverArtForPlaylist,
+  enrichOnlineSongSnapshot,
   findOnlineAlbumSnapshot,
   findOnlineSnapshot,
   getOnlineAlbumDetail,
@@ -78,9 +90,8 @@ import {
   isOnlineAlbumId,
   isOnlineArtistId,
   isOnlineTrackId,
-  rememberOnlineArtistSnapshotFromFav,
-  toOnlineArtist,
   lyricsForOnlineTrack,
+  rememberOnlineArtistSnapshotFromFav,
   searchOnlineCatalog,
   streamOnlineTrack,
   toChildOnlineSong,
@@ -115,10 +126,16 @@ import {
 } from '../utils/subsonicRadio.js'
 import { findLyricsByArtistTitle, lyricsListForSongId } from '../utils/subsonicLyrics.js'
 import { fetchTrackLyric } from '../utils/trackMeta.js'
+import { lookupArtistBioByName } from '../utils/artistBio.js'
 import { normalizeLyricText } from '../utils/lyric.js'
 import { recordSubsonicClient } from '../utils/featureUsage.js'
 import { getAppVersion } from '../utils/version.js'
-import { resolveAvatarImageForUser } from '../utils/userAvatar.js'
+import {
+  resolveAvatarImageForUser,
+  readPlatformLogo,
+  buildAvatarEtag,
+  avatarUpdatedAtMs,
+} from '../utils/userAvatar.js'
 import { findUserByUsername } from '../utils/auth.js'
 import { queryMoodCatalog, queryMoodSongsPage } from '../utils/moodCatalog.js'
 
@@ -624,24 +641,44 @@ const handlers = {
 
   async getArtist(req, res) {
     const id = String(mergeParams(req).id || '')
+    const starred = starredDateForArtist(req.user.id, id)
+    // oar- / ar-：本地有同名歌手时返回本地专辑，但保留请求 id，方便客户端按原 id unstar
+    const byName = parseAnyArtistName(id)
+    if (byName) {
+      const localByName = getArtistDetail(req.user.id, artistIdOf(byName))
+      if (localByName && (Number(localByName.albumCount) > 0 || localByName.album?.length)) {
+        const keepId = isOnlineArtistId(id) || id.startsWith('ar-')
+        const rated = withUserRatings(req.user.id, [{
+          ...localByName,
+          id: keepId ? id : localByName.id,
+          coverArt: keepId ? id : localByName.coverArt,
+          starred,
+        }])[0]
+        return sendSubsonicOk(res, req, {
+          artist: {
+            ...rated,
+            album: withUserRatings(req.user.id, localByName.album || []),
+          },
+        })
+      }
+    }
     let onlineArtistId = isOnlineArtistId(id) ? id : ''
     if (!onlineArtistId) {
       const favHit = (getLibraryUserData(req.user.id).favoriteArtists || [])
-        .find((a) => {
-          const online = resolveFavoriteNetworkArtist(a)
-          return String(a?.id || '') === id || online?.subsonicId === id
-        })
+        .find((a) => artistFavoritesOverlap(a, id) || String(a?.id || '') === id)
       const resolved = favHit ? resolveFavoriteNetworkArtist(favHit) : null
       if (resolved?.subsonicId) onlineArtistId = resolved.subsonicId
     }
     if (onlineArtistId) {
       const artist = await getOnlineArtistDetail(req.user.id, onlineArtistId)
       if (!artist) return sendSubsonicError(res, req, 70, 'Artist not found')
-      return sendSubsonicOk(res, req, { artist })
+      return sendSubsonicOk(res, req, {
+        artist: { ...artist, id: onlineArtistId, coverArt: onlineArtistId, starred },
+      })
     }
-    const artist = getArtistDetail(req.user.id, id)
+    const artist = getArtistDetail(req.user.id, id.startsWith('ar-') ? id : artistIdOf(byName || id))
     if (!artist) return sendSubsonicError(res, req, 70, 'Artist not found')
-    const rated = withUserRatings(req.user.id, [artist])[0]
+    const rated = withUserRatings(req.user.id, [{ ...artist, starred }])[0]
     return sendSubsonicOk(res, req, {
       artist: {
         ...rated,
@@ -693,11 +730,13 @@ const handlers = {
         }
       }
       if (!album) return sendSubsonicError(res, req, 70, 'Album not found')
-      return sendSubsonicOk(res, req, { album })
+      const starred = starredDateForAlbum(req.user.id, onlineAlbumId) || starredDateForAlbum(req.user.id, id)
+      return sendSubsonicOk(res, req, { album: { ...album, starred } })
     }
     const album = getAlbumDetail(req.user.id, id)
     if (!album) return sendSubsonicError(res, req, 70, 'Album not found')
-    const rated = withUserRatings(req.user.id, [album])[0]
+    const starred = starredDateForAlbum(req.user.id, id)
+    const rated = withUserRatings(req.user.id, [{ ...album, starred }])[0]
     return sendSubsonicOk(res, req, {
       album: {
         ...rated,
@@ -706,7 +745,7 @@ const handlers = {
     })
   },
 
-  getSong(req, res) {
+  async getSong(req, res) {
     const id = String(mergeParams(req).id || '')
     if (isPodcastEpisodeId(id)) {
       const song = getPodcastEpisodeChild(req.user.id, id)
@@ -715,7 +754,14 @@ const handlers = {
     }
     if (isOnlineTrackId(id)) {
       const key = parseOnlineTrackId(id)
-      const snap = findOnlineSnapshot(req.user.id, key)
+      if (!key) return sendSubsonicError(res, req, 70, 'Song not found')
+      let snap = findOnlineSnapshot(req.user.id, key)
+      // 播放后客户端会再拉 getSong；快照丢了时补全，避免标题变成 kg:hash
+      try {
+        snap = await enrichOnlineSongSnapshot(req.user.id, key, snap)
+      } catch (e) {
+        console.warn('[subsonic] enrich getSong', e?.message || e)
+      }
       const song = toChildOnlineSong(snap || { key }, key)
       if (!song) return sendSubsonicError(res, req, 70, 'Song not found')
       return sendSubsonicOk(res, req, { song: withUserRatings(req.user.id, [song])[0] })
@@ -771,10 +817,32 @@ const handlers = {
       })
     }
     {
+      const byName = parseAnyArtistName(id)
+      if (byName) {
+        const localByName = getArtistDetail(req.user.id, artistIdOf(byName))
+        if (localByName?.id) {
+          return sendSubsonicOk(res, req, {
+            directory: {
+              id: localByName.id,
+              name: localByName.name,
+              child: (localByName.album || []).map((a) => ({
+                id: a.id,
+                parent: localByName.id,
+                isDir: true,
+                title: a.name,
+                album: a.name,
+                artist: a.artist,
+                coverArt: a.coverArt,
+                mediaType: 'album',
+              })),
+            },
+          })
+        }
+      }
       let artistId = isOnlineArtistId(id) || id.startsWith('ar-') ? id : ''
       if (!artistId) {
         const favHit = (getLibraryUserData(req.user.id).favoriteArtists || [])
-          .find((a) => String(a?.id || '') === id)
+          .find((a) => artistFavoritesOverlap(a, id) || String(a?.id || '') === id)
         const resolved = favHit ? resolveFavoriteNetworkArtist(favHit) : null
         if (resolved?.subsonicId) artistId = resolved.subsonicId
       }
@@ -868,7 +936,7 @@ const handlers = {
     const q = String(query ?? '').trim()
     const hasKeyword = q && q !== '*' && q !== '%' && q !== '""' && q !== "''"
     if (hasKeyword && (songCount > 0 || albumCount > 0 || artistCount > 0)) {
-      const mergeBucket = (localList, onlineList, total) => {
+      const mergeBucket = (localList, onlineList, total, { byName = false, preferOnline = false } = {}) => {
         const local = Array.isArray(localList) ? localList : []
         const online = Array.isArray(onlineList) ? onlineList : []
         if (total <= 0) return []
@@ -877,24 +945,56 @@ const handlers = {
           : Math.max(total - local.length, Math.min(8, total))
         const localKeep = Math.max(0, total - Math.min(total, onlineBudget))
         const merged = []
-        const seen = new Set()
-        for (const item of local.slice(0, localKeep)) {
-          if (!item?.id || seen.has(item.id)) continue
-          seen.add(item.id)
+        const seenId = new Set()
+        const seenName = new Set()
+        const push = (item) => {
+          if (!item?.id || seenId.has(item.id)) return false
+          const nameKey = byName ? String(item.name || '').trim().toLowerCase() : ''
+          if (byName && nameKey && seenName.has(nameKey)) return false
+          seenId.add(item.id)
+          if (nameKey) seenName.add(nameKey)
           merged.push(item)
+          return true
+        }
+        const localExact = []
+        const localRest = []
+        if (byName) {
+          const qLower = q.toLowerCase()
+          for (const item of local) {
+            if (String(item?.name || '').trim().toLowerCase() === qLower) localExact.push(item)
+            else localRest.push(item)
+          }
+        } else {
+          localRest.push(...local)
+        }
+        // 艺人：精确本地命中 → 网络艺人搜索 → 其余本地
+        if (preferOnline) {
+          for (const item of localExact) {
+            if (merged.length >= total) break
+            push(item)
+          }
+          for (const item of online) {
+            if (merged.length >= total) break
+            push(item)
+          }
+          for (const item of localRest) {
+            if (merged.length >= total) break
+            push(item)
+          }
+          return merged
+        }
+        for (const item of localExact.concat(localRest.slice(0, localKeep))) {
+          if (merged.length >= total) break
+          push(item)
         }
         for (const item of online) {
           if (merged.length >= total) break
-          if (!item?.id || seen.has(item.id)) continue
-          seen.add(item.id)
-          merged.push(item)
+          push(item)
         }
         if (merged.length < total) {
-          for (const item of local.slice(localKeep)) {
+          for (const item of localRest.slice(localKeep)) {
             if (merged.length >= total) break
-            if (!item?.id || seen.has(item.id)) continue
-            seen.add(item.id)
-            merged.push(item)
+            push(item)
           }
         }
         return merged
@@ -911,9 +1011,13 @@ const handlers = {
         const albumBudget = localAlbums.length >= albumCount
           ? Math.ceil(albumCount / 2)
           : Math.max(albumCount - localAlbums.length, Math.min(8, albumCount || 0))
-        const artistBudget = localArtists.length >= artistCount
-          ? Math.ceil(artistCount / 2)
-          : Math.max(artistCount - localArtists.length, Math.min(8, artistCount || 0))
+        // 艺人优先留网络 searchArtists 配额，避免本地合奏/模糊命中占满
+        const artistBudget = Math.max(
+          Math.min(artistCount, Math.max(8, Math.ceil(artistCount * 0.7))),
+          localArtists.length >= artistCount
+            ? Math.ceil(artistCount / 2)
+            : Math.max(artistCount - localArtists.length, Math.min(8, artistCount || 0)),
+        )
         online = await searchOnlineCatalog(req.user.id, q, {
           songLimit: Math.min(songCount, songBudget),
           albumLimit: Math.min(albumCount, albumBudget),
@@ -924,7 +1028,10 @@ const handlers = {
       }
       result.song = mergeBucket(result.song, online.song, songCount)
       result.album = mergeBucket(result.album, online.album, albumCount)
-      result.artist = mergeBucket(result.artist, online.artist, artistCount)
+      result.artist = mergeBucket(result.artist, online.artist, artistCount, {
+        byName: true,
+        preferOnline: true,
+      })
     }
 
     result.song = withUserRatings(req.user.id, result.song || [])
@@ -1010,7 +1117,11 @@ const handlers = {
           : isOnlineAlbumId(id)
             ? await coverArtForOnlineAlbum(req.user.id, id, params.size)
             : await coverArtForOnlineArtist(req.user.id, id, params.size)
-        return await sendCover(cover)
+        // 艺人头像给更长浏览器/客户端缓存，减少反复 getCoverArt
+        const cacheControl = isOnlineArtistId(id)
+          ? 'private, max-age=2592000'
+          : 'private, max-age=86400'
+        return await sendCover(cover, cacheControl)
       } catch {
         return res.status(404).end()
       }
@@ -1024,7 +1135,19 @@ const handlers = {
       }
     }
     const filePath = coverPathForId(req.user.id, id)
+    const tryOnlineArtistCover = async () => {
+      // 本地艺人无内嵌封面时，按艺人名补网络头像（收藏列表常见占位图问题）
+      if (!String(id).startsWith('ar-') && !isOnlineArtistId(id)) return null
+      const name = parseArtistId(id) || parseOnlineArtistId(id) || parseAnyArtistName(id)
+      if (!name) return null
+      return coverArtForOnlineArtist(req.user.id, onlineArtistIdOf(name), params.size)
+    }
+    const artistCoverCache = 'private, max-age=2592000'
     if (!filePath || !isAllowedMediaPath(filePath, { userId: req.user.id })) {
+      try {
+        const cover = await tryOnlineArtistCover()
+        if (cover?.buffer?.length) return await sendCover(cover, artistCoverCache)
+      } catch { /* ignore */ }
       return res.status(404).end()
     }
     try {
@@ -1036,11 +1159,19 @@ const handlers = {
       let mtimeMs = 0
       try { mtimeMs = fs.statSync(filePath).mtimeMs || 0 } catch {}
       const cover = await readEmbeddedCover(filePath)
-      if (!cover?.buffer?.length) return res.status(404).end()
+      if (!cover?.buffer?.length) {
+        const onlineCover = await tryOnlineArtistCover()
+        if (onlineCover?.buffer?.length) return await sendCover(onlineCover, artistCoverCache)
+        return res.status(404).end()
+      }
       const mime = cover.mime || detectImageMime(cover.buffer)
       setCachedCover(cacheKey, cover.buffer, mime, undefined, { sourceMtime: mtimeMs })
       return await sendCover({ buffer: cover.buffer, mime }, 'private, max-age=604800')
     } catch {
+      try {
+        const cover = await tryOnlineArtistCover()
+        if (cover?.buffer?.length) return await sendCover(cover, artistCoverCache)
+      } catch { /* ignore */ }
       return res.status(404).end()
     }
   },
@@ -1306,37 +1437,79 @@ const handlers = {
       })
     }
 
+    // 艺人收藏对齐专辑：存储客户端传来的原始 id（ar-/oar-/net:），只写可读 name
     for (const id of artistIds) {
+      const alreadyOnline = resolveFavoriteNetworkArtist({ id })
       if (favoriteArtists.some((a) => {
         if (String(a.id) === id) return true
-        const online = resolveFavoriteNetworkArtist(a)
-        return online && (online.subsonicId === id || (isOnlineArtistId(id) && online.name === parseOnlineArtistId(id)))
+        return artistFavoritesOverlap(a, id)
+          || (alreadyOnline && artistFavoritesOverlap(a, alreadyOnline.subsonicId))
       })) continue
-      if (isOnlineArtistId(id)) {
+
+      if (isOnlineArtistId(id) || alreadyOnline) {
+        const onlineId = isOnlineArtistId(id) ? id : alreadyOnline.subsonicId
         let detail = null
         try {
-          detail = await getOnlineArtistDetail(req.user.id, id)
+          detail = await getOnlineArtistDetail(req.user.id, onlineId)
         } catch (e) {
           console.warn('[subsonic] star online artist', e?.message || e)
         }
-        const name = String(detail?.name || parseOnlineArtistId(id) || '').trim()
-        if (!name) continue
+        const name = String(
+          detail?.name
+          || parseOnlineArtistId(onlineId)
+          || alreadyOnline?.name
+          || parseAnyArtistName(id)
+          || '',
+        ).trim()
+        if (!name || name.startsWith('oar-') || name.startsWith('ar-') || name.startsWith('net:')) continue
+        const localDetail = getArtistDetail(req.user.id, artistIdOf(name))
+        let cover = String(detail?.artistImageUrl || '').trim()
+        if (!cover) {
+          try {
+            const bio = await lookupArtistBioByName(req.user.id, name)
+            cover = String(bio?.img || '').trim()
+          } catch { /* ignore */ }
+        }
+        if (cover) {
+          rememberOnlineArtistSnapshotFromFav(req.user.id, { name, img: cover, picUrl: cover })
+        }
         favoriteArtists.unshift({
-          id,
+          id: onlineId,
           name,
-          albumCount: detail?.albumCount || detail?.album?.length || 0,
+          albumCount: localDetail?.albumCount || detail?.albumCount || detail?.album?.length || 0,
+          source: alreadyOnline?.source || '',
+          artistId: alreadyOnline?.artistId || '',
+          cover,
+          img: cover,
+          picUrl: cover,
           addedAt: now,
           starredAt: now,
         })
         continue
       }
-      const name = parseArtistId(id) || id
-      const detail = id.startsWith('ar-') ? getArtistDetail(req.user.id, id) : null
-      const displayName = detail?.name || name || id
+
+      const name = parseArtistId(id) || parseAnyArtistName(id) || ''
+      const detail = id.startsWith('ar-')
+        ? getArtistDetail(req.user.id, id)
+        : getArtistDetail(req.user.id, artistIdOf(name))
+      const displayName = String(detail?.name || name || '').trim()
+      if (!displayName || displayName.startsWith('oar-') || displayName.startsWith('ar-') || displayName.startsWith('net:')) continue
+      let cover = ''
+      try {
+        const bio = await lookupArtistBioByName(req.user.id, displayName)
+        cover = String(bio?.img || '').trim()
+      } catch { /* ignore */ }
+      if (cover) {
+        rememberOnlineArtistSnapshotFromFav(req.user.id, { name: displayName, img: cover, picUrl: cover })
+      }
       favoriteArtists.unshift({
+        // 与专辑 al- 一样：保留请求 id；非 ar- 时落到规范 ar-
         id: id.startsWith('ar-') ? id : artistIdOf(displayName),
         name: displayName,
         albumCount: detail?.albumCount || detail?.album?.length || 0,
+        cover,
+        img: cover,
+        picUrl: cover,
         addedAt: now,
         starredAt: now,
       })
@@ -1373,11 +1546,26 @@ const handlers = {
       if (online && ids.has(online.subsonicId)) return false
       return true
     })
+    // 艺人 unstar 对齐专辑（id / oar-），并兼容网页 encode 名与 ar- 别名
+    const unstarArtistNames = new Set(
+      [...ids].map((id) => String(parseAnyArtistName(id) || '').trim().toLowerCase()).filter(Boolean),
+    )
     const favoriteArtists = (data.favoriteArtists || []).filter((a) => {
       if (ids.has(String(a.id || ''))) return false
-      if (a.name && ids.has(artistIdOf(a.name))) return false
       const online = resolveFavoriteNetworkArtist(a)
-      if (online && (ids.has(online.subsonicId) || (online.name && ids.has(artistIdOf(online.name))))) return false
+      if (online && ids.has(online.subsonicId)) return false
+      for (const id of ids) {
+        if (artistFavoritesOverlap(a, id)) return false
+      }
+      const keys = artistFavoriteIdentityKeys(a)
+      if (keys.some((k) => ids.has(k))) return false
+      // 最后按可读艺人名兜底，防止 id 形态不一致导致删不掉、刷新又回来
+      if (unstarArtistNames.size) {
+        const favName = String(
+          a?.name || online?.name || parseAnyArtistName(a?.id) || '',
+        ).trim().toLowerCase()
+        if (favName && unstarArtistNames.has(favName)) return false
+      }
       return true
     })
     bumpAndNotifyUserData(req.user.id, {
@@ -1440,60 +1628,43 @@ const handlers = {
       }
     }
 
+    // 与专辑一样：只修脏 name，不改写存储 id（响应侧由 starredArtistsFromUser 翻译）
+    const badArtists = (data.favoriteArtists || []).filter((a) => {
+      const n = String(a?.name || '').trim()
+      const id = String(a?.id || '')
+      return !n || n.startsWith('oar-') || n.startsWith('ar-') || n.startsWith('net:') || n === id
+    }).slice(0, 20)
+    if (badArtists.length) {
+      let changed = false
+      const favoriteArtists = [...(data.favoriteArtists || [])]
+      for (const bad of badArtists) {
+        const idx = favoriteArtists.findIndex((a) => String(a.id) === String(bad.id))
+        if (idx < 0) continue
+        const name = parseAnyArtistName(bad.id) || parseAnyArtistName(bad.name) || ''
+        if (!name || name.startsWith('oar-') || name.startsWith('ar-')) continue
+        favoriteArtists[idx] = {
+          ...favoriteArtists[idx],
+          name,
+        }
+        changed = true
+      }
+      if (changed) {
+        bumpAndNotifyUserData(req.user.id, { favoriteArtists }, data.revision)
+        data = getLibraryUserData(req.user.id)
+      }
+    }
+
     const songs = withUserRatings(req.user.id, favoriteSongs(req.user.id, data.favorites || []))
     const albums = withUserRatings(
       req.user.id,
       listAlbums(req.user.id, { type: 'starred', size: 500, offset: 0 }),
     )
-    const artists = []
-    const seenArtist = new Set()
-    for (const fav of data.favoriteArtists || []) {
-      const id = String(fav?.id || '').trim()
-      // Web 收藏 net:… / 带 source 的网络歌手 → oar-，避免被当成本地 ar- 导致无封面/无专辑
-      const onlineArtist = resolveFavoriteNetworkArtist(fav)
-      if (onlineArtist) {
-        const cover = favoriteCoverUrl(fav)
-        const artist = toOnlineArtist({
-          name: onlineArtist.name,
-          albumCount: fav.albumCount || 0,
-          img: cover,
-          picUrl: cover,
-        })
-        if (!artist?.id || seenArtist.has(artist.id)) continue
-        rememberOnlineArtistSnapshotFromFav(req.user.id, {
-          name: onlineArtist.name,
-          albumCount: fav.albumCount || 0,
-          img: cover,
-          picUrl: cover,
-        })
-        seenArtist.add(artist.id)
-        artists.push(artist)
-        continue
-      }
-      if (isOnlineArtistId(id)) {
-        const name = String(fav?.name || parseOnlineArtistId(id) || '').trim()
-        if (!name) continue
-        const cover = favoriteCoverUrl(fav)
-        const artist = toOnlineArtist({ name, albumCount: fav.albumCount || 0, img: cover, picUrl: cover })
-        if (!artist?.id || seenArtist.has(artist.id)) continue
-        seenArtist.add(artist.id)
-        artists.push(artist)
-        continue
-      }
-      const name = String(fav?.name || parseArtistId(id) || '').trim()
-      if (!name) continue
-      const artist = id.startsWith('ar-')
-        ? (getArtistDetail(req.user.id, id) || toArtist({ name, albumCount: fav.albumCount || 0 }))
-        : toArtist({ name, albumCount: fav.albumCount || 0 })
-      if (!artist?.id || seenArtist.has(artist.id)) continue
-      seenArtist.add(artist.id)
-      artists.push(artist)
-    }
+    const artists = withUserRatings(req.user.id, starredArtistsFromUser(req.user.id))
     return sendSubsonicOk(res, req, {
       [rootKey]: {
         song: songs,
         album: albums,
-        artist: withUserRatings(req.user.id, artists),
+        artist: artists,
       },
     })
   },
@@ -1519,6 +1690,8 @@ const handlers = {
     const data = getLibraryUserData(req.user.id)
     const tid = trackIdOf(track)
     const filePath = String(track.filePath || '').trim()
+    const pathNorm = filePath.replace(/\\/g, '/').toLowerCase()
+    const now = Date.now()
     const entry = {
       trackId: tid,
       id: tid,
@@ -1527,19 +1700,50 @@ const handlers = {
       album: track.album || '',
       localPath: filePath,
       key: filePath ? `local:${filePath}` : `local:${tid}`,
-      playedAt: Date.now(),
+      playedAt: now,
     }
-    const recentPlays = [entry, ...(data.recentPlays || []).filter((x) => String(x.trackId || x.id) !== entry.trackId)].slice(0, 200)
+    const recentPlays = [entry, ...(data.recentPlays || []).filter((x) => {
+      if (String(x.trackId || x.id) === entry.trackId) return false
+      const xPath = String(x.localPath || (String(x.key || '').startsWith('local:') ? x.key.slice(6) : '') || '')
+        .replace(/\\/g, '/')
+        .toLowerCase()
+      if (pathNorm && xPath && xPath === pathNorm) return false
+      return true
+    })].slice(0, 200)
     const playStats = [...(data.playStats || [])]
-    const idx = playStats.findIndex((x) => String(x.trackId || x.id) === entry.trackId)
+    const idx = playStats.findIndex((x) => {
+      if (String(x.trackId || x.id || '') === entry.trackId) return true
+      if (entry.key && String(x.key || '') === entry.key) return true
+      const xPath = String(x.localPath || (String(x.key || '').startsWith('local:') ? x.key.slice(6) : '') || '')
+        .replace(/\\/g, '/')
+        .toLowerCase()
+      return Boolean(pathNorm && xPath && xPath === pathNorm)
+    })
     if (idx >= 0) {
+      const prev = playStats[idx]
+      const nextCount = (Number(prev.playCount || prev.count) || 0) + 1
+      const recentAts = [
+        ...(Array.isArray(prev.recentAts) ? prev.recentAts.map(Number).filter(Boolean) : []),
+        now,
+      ].slice(-30)
       playStats[idx] = {
-        ...playStats[idx],
-        playCount: (Number(playStats[idx].playCount) || 0) + 1,
-        lastPlayedAt: Date.now(),
+        ...prev,
+        ...entry,
+        playCount: nextCount,
+        count: nextCount,
+        lastPlayedAt: now,
+        updatedAt: now,
+        recentAts,
       }
     } else {
-      playStats.unshift({ ...entry, playCount: 1, lastPlayedAt: Date.now() })
+      playStats.unshift({
+        ...entry,
+        playCount: 1,
+        count: 1,
+        lastPlayedAt: now,
+        updatedAt: now,
+        recentAts: [now],
+      })
     }
     bumpAndNotifyUserData(req.user.id, {
       recentPlays,
@@ -1549,12 +1753,26 @@ const handlers = {
   },
 
   getUser(req, res) {
-    const u = req.user
+    const params = mergeParams(req)
+    // OpenSubsonic：username 必填；非管理员只能查自己
+    const username = String(params.username || '').trim()
+    if (!username) {
+      return sendSubsonicError(res, req, 10, 'Required parameter is missing: username')
+    }
+    const selfName = String(req.user?.username || '').trim()
+    const isAdmin = req.user?.role === 'admin'
+    if (!isAdmin && username.toLowerCase() !== selfName.toLowerCase()) {
+      return sendSubsonicError(res, req, 50, 'User is not authorized to get details for other users.')
+    }
+    const target = findUserByUsername(username)
+    if (!target) return sendSubsonicError(res, req, 70, 'User not found')
+    // avatarVersion：柠檬扩展字段（毫秒）。客户端可据此判断头像是否变更并强制重拉 getAvatar
+    const avatarVersion = avatarUpdatedAtMs(target) || 0
     return sendSubsonicOk(res, req, {
       user: {
-        username: u.username,
-        email: u.email || '',
-        adminRole: u.role === 'admin',
+        username: target.username,
+        email: target.email || '',
+        adminRole: target.role === 'admin',
         settingsRole: true,
         downloadRole: true,
         uploadRole: false,
@@ -1566,7 +1784,9 @@ const handlers = {
         jukeboxRole: false,
         shareRole: false,
         videoConversionRole: false,
-        folder: listMusicFolders(u.id).map((f) => f.id),
+        scrobblingEnabled: true,
+        avatarVersion,
+        folder: listMusicFolders(target.id).map((f) => f.id),
       },
     })
   },
@@ -1636,6 +1856,7 @@ const handlers = {
   /**
    * OpenSubsonic getAvatar：返回用户头像二进制。
    * 未上传/未选预设时回退平台 logo（箭头等客户端要求）。
+   * 失败时必须 XML + text/xml（忽略 f=json），见 OpenSubsonic 文档。
    * @see https://opensubsonic.github.io/docs/endpoints/getavatar/
    */
   async getAvatar(req, res) {
@@ -1643,18 +1864,40 @@ const handlers = {
     // username 必填；部分客户端省略时回落到当前登录用户
     const username = String(params.username || req.user?.username || '').trim()
     if (!username) {
-      return sendSubsonicError(res, req, 10, 'Required parameter is missing: username')
+      return sendSubsonicBinaryError(res, req, 10, 'Required parameter is missing: username')
     }
     if (!findUserByUsername(username)) {
-      return sendSubsonicError(res, req, 70, 'User not found')
+      return sendSubsonicBinaryError(res, req, 70, 'User not found')
     }
     const raw = resolveAvatarImageForUser(username, { fallbackLogo: true })
     if (!raw?.buffer?.length) {
-      return sendSubsonicError(res, req, 70, 'Avatar not found')
+      return sendSubsonicBinaryError(res, req, 70, 'Avatar not found')
     }
-    // 与 getCoverArt 一致：尽量输出 JPEG/PNG，提升客户端兼容
-    const out = (await ensureSubsonicCoverJpeg(raw)) || raw
-    res.set('Cache-Control', 'private, max-age=86400')
+    // 与 getCoverArt 一致：尽量输出 JPEG/PNG；SVG 再尝试栅格化
+    let out = (await ensureSubsonicCoverJpeg(raw)) || raw
+    // 仍是 SVG 则回退平台 logo，多数 Subsonic 客户端不认 SVG 头像
+    if (String(out.mime || '').toLowerCase().includes('svg')) {
+      const logo = readPlatformLogo()
+      if (logo?.buffer?.length) out = logo
+    }
+    const versionMs = Number(raw.versionMs) || Date.now()
+    const etag = buildAvatarEtag(out.buffer, versionMs, String(raw.user?.avatar || ''))
+    const lastModified = new Date(versionMs)
+    // 禁止长强缓存：改头像后客户端再请求须重新校验（ETag / Last-Modified）
+    res.set('Cache-Control', 'private, no-cache, must-revalidate')
+    res.set('ETag', etag)
+    res.set('Last-Modified', lastModified.toUTCString())
+    const inm = String(req.headers['if-none-match'] || '').trim()
+    if (inm && inm === etag) {
+      return res.status(304).end()
+    }
+    const ims = String(req.headers['if-modified-since'] || '').trim()
+    if (ims) {
+      const since = Date.parse(ims)
+      if (Number.isFinite(since) && since >= lastModified.getTime()) {
+        return res.status(304).end()
+      }
+    }
     res.type(out.mime || 'image/png')
     return res.send(out.buffer)
   },
@@ -1813,33 +2056,117 @@ handlers.getTopSongs = (req, res) => {
   return sendSubsonicOk(res, req, { topSongs: { song } })
 }
 
+function listSizeParam(params, fallback = 50) {
+  const raw = params.size ?? params.count ?? params.limit
+  return Math.min(500, Math.max(1, Number(raw) || fallback))
+}
+
 /**
  * 柠檬扩展 getNewestSongs：最近添加歌曲（文件 mtime）
- * OpenSubsonic 扩展名 songLists
+ * OpenSubsonic 扩展名 songLists；Astiga 别名 getNewaddedSongs → newaddedSongs
  */
 handlers.getNewestSongs = (req, res) => {
   const params = mergeParams(req)
-  const size = Math.min(500, Math.max(1, Number(params.size) || 50))
+  const size = listSizeParam(params, 50)
   const offset = Math.max(0, Number(params.offset) || 0)
   const song = newestSongs(req.user.id, { size, offset })
+  const payload = { song, offset, count: song.length }
   return sendSubsonicOk(res, req, {
-    newestSongs: { song, offset, count: song.length },
+    newestSongs: payload,
+    newaddedSongs: payload,
+  })
+}
+handlers.getNewaddedSongs = handlers.getNewestSongs
+
+/**
+ * 柠檬扩展 getRecentSongs：最近播放歌曲（recentPlays，与 scrobble 同源）
+ * OpenSubsonic 无歌曲级 recent → 扩展 songLists / playHistory
+ * Astiga 别名 getLastplayedSongs → lastplayedSongs
+ *
+ * 最近播放专辑请用标准：getAlbumList2?type=recent（勿用自定义）
+ */
+handlers.getRecentSongs = (req, res) => {
+  const params = mergeParams(req)
+  const size = listSizeParam(params, 50)
+  const offset = Math.max(0, Number(params.offset) || 0)
+  const song = recentSongs(req.user.id, { size, offset })
+  const payload = { song, offset, count: song.length }
+  return sendSubsonicOk(res, req, {
+    recentSongs: payload,
+    lastplayedSongs: payload,
+  })
+}
+handlers.getLastplayedSongs = handlers.getRecentSongs
+
+/**
+ * 柠檬扩展 getRecentArtists：最近播放歌手（recentPlays）
+ * OpenSubsonic 无歌手级 recent → 扩展 playHistory
+ * params: size|count, offset
+ */
+handlers.getRecentArtists = (req, res) => {
+  const params = mergeParams(req)
+  const size = listSizeParam(params, 50)
+  const offset = Math.max(0, Number(params.offset) || 0)
+  const artist = recentArtists(req.user.id, { size, offset })
+  return sendSubsonicOk(res, req, {
+    recentArtists: { artist, offset, count: artist.length },
   })
 }
 
 /**
- * 柠檬扩展 getRecentSongs：最近播放歌曲（recentPlays，与 scrobble 同源）
- * OpenSubsonic 扩展名 songLists
+ * 柠檬扩展：播放最多的歌曲（听歌排行 playStats）
+ * params: size|count, offset, range=all|week
+ * Astiga 别名 getMostplayedSongs → mostplayedSongs
  */
-handlers.getRecentSongs = (req, res) => {
+handlers.getMostPlayedSongs = (req, res) => {
   const params = mergeParams(req)
-  const size = Math.min(500, Math.max(1, Number(params.size) || 50))
+  const size = listSizeParam(params, 50)
   const offset = Math.max(0, Number(params.offset) || 0)
-  const song = recentSongs(req.user.id, { size, offset })
+  const range = String(params.range || 'all').trim() === 'week' ? 'week' : 'all'
+  const song = mostPlayedSongs(req.user.id, { size, offset, range })
+  const payload = { song, offset, count: song.length, range }
   return sendSubsonicOk(res, req, {
-    recentSongs: { song, offset, count: song.length },
+    mostPlayedSongs: payload,
+    mostplayedSongs: payload,
   })
 }
+handlers.getMostplayedSongs = handlers.getMostPlayedSongs
+
+/**
+ * 柠檬扩展：播放最多的专辑（playStats 聚合）
+ * params: size|count, offset, range=all|week
+ */
+handlers.getMostPlayedAlbums = (req, res) => {
+  const params = mergeParams(req)
+  const size = listSizeParam(params, 50)
+  const offset = Math.max(0, Number(params.offset) || 0)
+  const range = String(params.range || 'all').trim() === 'week' ? 'week' : 'all'
+  const album = mostPlayedAlbums(req.user.id, { size, offset, range })
+  const payload = { album, offset, count: album.length, range }
+  return sendSubsonicOk(res, req, {
+    mostPlayedAlbums: payload,
+    mostplayedAlbums: payload,
+  })
+}
+handlers.getMostplayedAlbums = handlers.getMostPlayedAlbums
+
+/**
+ * 柠檬扩展：播放最多的歌手（playStats 聚合）
+ * params: size|count, offset, range=all|week
+ */
+handlers.getMostPlayedArtists = (req, res) => {
+  const params = mergeParams(req)
+  const size = listSizeParam(params, 50)
+  const offset = Math.max(0, Number(params.offset) || 0)
+  const range = String(params.range || 'all').trim() === 'week' ? 'week' : 'all'
+  const artist = mostPlayedArtists(req.user.id, { size, offset, range })
+  const payload = { artist, offset, count: artist.length, range }
+  return sendSubsonicOk(res, req, {
+    mostPlayedArtists: payload,
+    mostplayedArtists: payload,
+  })
+}
+handlers.getMostplayedArtists = handlers.getMostPlayedArtists
 
 /**
  * 柠檬扩展 getDailyMix：每日推荐（本地口味 + 新歌；同日同用户稳定）
@@ -2109,6 +2436,20 @@ handlers.searchPublicRadio = async (req, res) => {
   }
 }
 
+/** 大小写不敏感查找 handler（箭头 / Astiga 会用 getMostplayedSongs 等） */
+function resolveHandler(action) {
+  if (handlers[action]) return handlers[action]
+  const lower = String(action || '').toLowerCase()
+  if (!lower) return null
+  if (!resolveHandler._map) {
+    resolveHandler._map = new Map()
+    for (const key of Object.keys(handlers)) {
+      resolveHandler._map.set(key.toLowerCase(), handlers[key])
+    }
+  }
+  return resolveHandler._map.get(lower) || null
+}
+
 async function dispatch(req, res) {
   const action = actionName(req)
   req.subsonicFormat = String(mergeParams(req).f || 'xml').toLowerCase()
@@ -2116,7 +2457,7 @@ async function dispatch(req, res) {
   // ping / getOpenSubsonicExtensions 也需要鉴权（Subsonic 惯例）
   if (!requireAuth(req, res)) return
 
-  const handler = handlers[action]
+  const handler = resolveHandler(action)
   if (!handler) {
     return sendSubsonicError(res, req, 70, `Unknown action: ${action}`)
   }

@@ -18,33 +18,31 @@
     </header>
 
     <form class="subscribe-row" @submit.prevent="onSubscribe">
-      <input
+      <ClearableInput
         v-model="url"
         class="subscribe-input"
         type="url"
+        variant="pill"
+        show-search-icon
         placeholder="粘贴 RSS/Atom 订阅源，不要贴网页链接"
-        autocomplete="off"
         enterkeyhint="done"
       />
       <button class="btn-primary btn-sm subscribe-btn" type="submit" :disabled="subscribing || !url.trim()">
         {{ subscribing ? '解析中…' : '订阅' }}
       </button>
-    </form>
-
-    <div class="podcast-toolbar">
-      <button type="button" class="btn-ghost btn-sm" :disabled="refreshingAll" @click="onRefreshAll">
+      <button type="button" class="btn-ghost btn-sm subscribe-tool-btn" :disabled="refreshingAll" @click="onRefreshAll">
         {{ refreshingAll ? '更新中…' : '刷新全部' }}
       </button>
       <button
         v-if="feeds.length"
         type="button"
-        class="btn-ghost btn-sm"
+        class="btn-ghost btn-sm subscribe-tool-btn"
         :disabled="exporting"
         @click="onExport"
       >
         {{ exporting ? '导出中…' : '导出订阅' }}
       </button>
-    </div>
+    </form>
 
     <p v-if="error" class="form-error">{{ error }}</p>
     <p v-if="toast" class="form-toast" :class="toast.type">{{ toast.text }}</p>
@@ -208,7 +206,8 @@
         <div ref="subGridWrapEl" class="sub-grid-wrap">
           <div
             class="sub-grid"
-            :style="{ gridTemplateColumns: `repeat(${feedsCols}, ${SUB_CARD_W}px)` }"
+            :class="{ 'is-mobile': feedsMobile }"
+            :style="subGridStyle"
           >
           <div
             v-for="feed in pagedFeeds"
@@ -244,19 +243,27 @@
               @click="onCardClick(feed)"
               @contextmenu.prevent="openCtxMenu($event, feed)"
               @pointerdown="onSwipeDown($event, feed)"
-              @pointermove="onSwipeMove($event, feed)"
+              @pointermove="onCardPointerMove($event, feed)"
               @pointerup="onSwipeUp($event, feed)"
               @pointercancel="onSwipeUp($event, feed)"
+              @pointerenter="onFeedWarnEnter($event, feed)"
+              @pointerleave="onFeedWarnLeave"
             >
-              <img v-if="feed.imageUrl" class="feed-cover" :src="coverSrc(feed.imageUrl)" alt="" />
-              <div v-else class="feed-cover feed-cover-empty"><PodcastIcon :size="26" /></div>
+              <div class="feed-cover-wrap">
+                <img v-if="feed.imageUrl" class="feed-cover" :src="coverSrc(feed.imageUrl)" alt="" />
+                <div v-else class="feed-cover feed-cover-empty"><PodcastIcon :size="26" /></div>
+                <span
+                  v-if="feed.lastError"
+                  class="feed-warn-dot"
+                  aria-hidden="true"
+                />
+              </div>
               <div class="feed-body">
                 <div class="feed-title" :title="feed.title">
                   {{ feed.title }}
                   <span v-if="feed.unreadCount" class="unread-dot">{{ feed.unreadCount }}</span>
                 </div>
                 <div class="feed-meta">{{ feed.author || '未知作者' }} · {{ feed.episodeCount || 0 }} 期</div>
-                <div v-if="feed.lastError" class="feed-err">{{ feed.lastError }}</div>
               </div>
             </button>
           </div>
@@ -291,6 +298,18 @@
       </div>
     </Teleport>
 
+    <Teleport to="body">
+      <div
+        v-if="feedWarnTip.visible"
+        class="feed-warn-tip"
+        :style="{ left: `${feedWarnTip.x}px`, top: `${feedWarnTip.y}px` }"
+        role="tooltip"
+      >
+        <div class="feed-warn-tip-title">订阅源异常</div>
+        <div class="feed-warn-tip-text">{{ feedWarnTip.text }}</div>
+      </div>
+    </Teleport>
+
     <PodcastFeedEditModal
       v-if="editFeed"
       :feed="editFeed"
@@ -304,6 +323,7 @@
 import { computed, nextTick, onActivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api.js'
+import ClearableInput from '../components/ClearableInput.vue'
 import ListPager from '../components/ListPager.vue'
 import PodcastFeedEditModal from '../components/PodcastFeedEditModal.vue'
 import PodcastIcon from '../components/PodcastIcon.vue'
@@ -320,19 +340,32 @@ import {
 } from '../utils/screenDataCache.js'
 import { onWS } from '../ws.js'
 
+defineOptions({ name: 'Podcasts' })
+
 const PODCASTS_CACHE_BASE = 'lemon-podcasts-home-v1'
 const REVEAL_W = 156
-/** 订阅卡片固定宽度；屏宽变化只改列数，每页固定两行 */
+/** 桌面：卡片固定宽，列数随屏宽变，每页 2 行；手机：固定 3 列 × 5 行 */
 const SUB_CARD_W = 156
 const SUB_GAP = 12
-const SUB_ROWS = 2
+const SUB_ROWS_DESKTOP = 2
+const SUB_ROWS_MOBILE = 5
+const SUB_COLS_MOBILE = 3
+const SUB_MOBILE_MAX_W = 768
 const router = useRouter()
 const feeds = ref([])
 const feedsPage = ref(1)
 const feedsCols = ref(5)
+const feedsMobile = ref(false)
 const subGridWrapEl = ref(null)
 let subGridObserver = null
-const feedsPageSize = computed(() => Math.max(2, feedsCols.value) * SUB_ROWS)
+const feedsPageSize = computed(() => (
+  Math.max(2, feedsCols.value) * (feedsMobile.value ? SUB_ROWS_MOBILE : SUB_ROWS_DESKTOP)
+))
+const subGridStyle = computed(() => (
+  feedsMobile.value
+    ? { gridTemplateColumns: `repeat(${SUB_COLS_MOBILE}, minmax(0, 1fr))` }
+    : { gridTemplateColumns: `repeat(${feedsCols.value}, ${SUB_CARD_W}px)` }
+))
 const history = ref([])
 const historySheet = ref(null)
 const historyScrollerEl = ref(null)
@@ -355,6 +388,13 @@ let offPodcastUpdated = null
 const swipeOpenId = ref('')
 const swipeOffset = reactive({})
 const ctxMenu = ref(null)
+const feedWarnTip = reactive({
+  visible: false,
+  text: '',
+  x: 0,
+  y: 0,
+  feedId: '',
+})
 /** 播放历史按栏目封面聚合 */
 const historyGroups = computed(() => {
   const map = new Map()
@@ -472,7 +512,7 @@ watch(updates, async () => {
   refreshUpdatesNav()
 })
 
-/** 订阅已按服务端 created_at DESC（最新在前）；本地分页：列数×2 行 */
+/** 订阅已按服务端 created_at DESC（最新在前）；本地分页：桌面列×2 行 / 手机 3×5 */
 const pagedFeeds = computed(() => {
   const size = feedsPageSize.value
   const start = (Math.max(1, feedsPage.value) - 1) * size
@@ -496,11 +536,15 @@ function clampFeedsPage() {
 
 function measureFeedsCols() {
   const el = subGridWrapEl.value
-  const w = el?.clientWidth || 0
+  const w = el?.clientWidth || window.innerWidth || 0
   if (!w) return
-  const cols = Math.max(2, Math.floor((w + SUB_GAP) / (SUB_CARD_W + SUB_GAP)))
-  if (cols === feedsCols.value) return
+  const mobile = w <= SUB_MOBILE_MAX_W
+  const cols = mobile
+    ? SUB_COLS_MOBILE
+    : Math.max(2, Math.floor((w + SUB_GAP) / (SUB_CARD_W + SUB_GAP)))
+  if (cols === feedsCols.value && mobile === feedsMobile.value) return
   feedsCols.value = cols
+  feedsMobile.value = mobile
   clampFeedsPage()
 }
 
@@ -602,12 +646,69 @@ function onSwipeUp(e, feed) {
   drag.axis = ''
 }
 
+function canHoverFeedWarn() {
+  return typeof window !== 'undefined'
+    && window.matchMedia('(hover: hover) and (pointer: fine)').matches
+}
+
+function placeFeedWarnTip(clientX, clientY) {
+  const maxW = Math.min(300, window.innerWidth - 24)
+  let x = clientX + 14
+  let y = clientY + 16
+  if (x + maxW > window.innerWidth - 8) x = Math.max(8, clientX - maxW - 12)
+  if (y + 120 > window.innerHeight - 8) y = Math.max(8, clientY - 112)
+  feedWarnTip.x = x
+  feedWarnTip.y = y
+}
+
+function showFeedWarnTip(feed, clientX, clientY) {
+  if (!feed?.lastError || !canHoverFeedWarn()) return
+  feedWarnTip.visible = true
+  feedWarnTip.text = String(feed.lastError)
+  feedWarnTip.feedId = feed.id
+  placeFeedWarnTip(clientX, clientY)
+}
+
+function hideFeedWarnTip() {
+  feedWarnTip.visible = false
+  feedWarnTip.text = ''
+  feedWarnTip.feedId = ''
+}
+
+function onFeedWarnEnter(e, feed) {
+  if (!feed?.lastError || e.pointerType === 'touch') return
+  showFeedWarnTip(feed, e.clientX, e.clientY)
+}
+
+function onFeedWarnLeave() {
+  hideFeedWarnTip()
+}
+
+function onCardPointerMove(e, feed) {
+  onSwipeMove(e, feed)
+  if (!feed?.lastError || !feedWarnTip.visible || feedWarnTip.feedId !== feed.id) return
+  if (e.pointerType === 'touch') return
+  placeFeedWarnTip(e.clientX, e.clientY)
+}
+
 function openFeed(feed) {
   if (!feed?.id) return
+  hideFeedWarnTip()
   router.push(`/podcasts/${encodeURIComponent(feed.id)}`)
 }
 
-function onCardClick(feed) {
+async function confirmFeedErrorContinue(feed) {
+  if (!feed?.lastError) return true
+  return appConfirm({
+    title: '订阅源异常',
+    message: String(feed.lastError),
+    hint: '这通常表示无法更新新节目，但已缓存的往期节目仍可继续收听。',
+    confirmText: '继续',
+    cancelText: '退出',
+  })
+}
+
+async function onCardClick(feed) {
   if (drag.moved) {
     drag.moved = false
     return
@@ -619,6 +720,12 @@ function onCardClick(feed) {
   if (swipeOpenId.value) {
     closeSwipe()
     return
+  }
+  // 大屏 / 手机统一：有异常先弹窗，可选继续进入或退出
+  if (feed?.lastError) {
+    hideFeedWarnTip()
+    const ok = await confirmFeedErrorContinue(feed)
+    if (!ok) return
   }
   openFeed(feed)
 }
@@ -928,6 +1035,7 @@ onActivated(() => {
   })
 })
 onUnmounted(() => {
+  hideFeedWarnTip()
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', onWindowResize)
   subGridObserver?.disconnect?.()
@@ -1302,31 +1410,22 @@ onUnmounted(() => {
   gap: 8px;
   align-items: center;
   margin-bottom: 14px;
-}
-.podcast-toolbar {
-  display: flex;
-  justify-content: flex-end;
-  margin: -6px 0 12px;
+  flex-wrap: wrap;
 }
 .subscribe-input {
-  flex: 1;
+  flex: 1 1 220px;
   min-width: 0;
-  height: 44px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  color: var(--text);
-  padding: 0 14px;
-  font-size: 16px;
 }
-.subscribe-btn {
+.subscribe-btn,
+.subscribe-tool-btn {
   flex: 0 0 auto;
   width: auto;
   min-width: 0;
-  height: 36px;
-  padding: 0 12px;
+  height: 44px;
+  padding: 0 14px;
   font-size: 13px;
   white-space: nowrap;
+  border-radius: var(--radius-pill);
 }
 .form-error { color: var(--danger, #ef4444); font-size: 13px; margin: 0 0 12px; }
 .form-toast { font-size: 13px; margin: 0 0 12px; color: var(--text-muted); }
@@ -1341,6 +1440,15 @@ onUnmounted(() => {
   gap: 12px;
   justify-content: start;
   align-content: start;
+}
+.sub-grid.is-mobile {
+  width: 100%;
+  gap: 10px 8px;
+  justify-content: stretch;
+}
+.sub-grid.is-mobile .feed-row {
+  width: 100%;
+  min-width: 0;
 }
 .sub-pager {
   margin-top: 12px;
@@ -1410,12 +1518,17 @@ onUnmounted(() => {
 .feed-card.dragging { transition: none; }
 .feed-card:hover { filter: brightness(1.04); }
 .feed-card:active { opacity: 0.92; }
+.feed-cover-wrap {
+  position: relative;
+  width: 100%;
+  flex-shrink: 0;
+}
 .feed-cover {
   width: 100%;
   aspect-ratio: 1;
   border-radius: 10px;
   object-fit: cover;
-  flex-shrink: 0;
+  display: block;
   background: var(--bg);
 }
 .feed-cover-empty {
@@ -1423,6 +1536,45 @@ onUnmounted(() => {
   place-items: center;
   font-weight: 700;
   color: var(--text-muted);
+}
+.feed-warn-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.35);
+  z-index: 2;
+  pointer-events: none;
+}
+.feed-warn-tip {
+  position: fixed;
+  z-index: 1400;
+  max-width: min(300px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-elevated, #2a2420);
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  color: var(--text, #f5f0ea);
+  box-shadow: var(--shadow, 0 8px 24px rgba(0, 0, 0, 0.35));
+  pointer-events: none;
+  white-space: normal;
+}
+.feed-warn-tip-title {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 750;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
+  color: #f87171;
+}
+.feed-warn-tip-text {
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 500;
+  color: var(--text-secondary, #d6cfc6);
 }
 .feed-body { min-width: 0; padding: 0 2px 2px; }
 .feed-title {
@@ -1433,7 +1585,6 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 .feed-meta { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.feed-err { font-size: 11px; color: var(--danger, #ef4444); margin-top: 2px; }
 
 @media (max-width: 768px) {
   .podcasts-page {
@@ -1459,32 +1610,19 @@ onUnmounted(() => {
     height: 20px;
   }
   .subscribe-row {
-    flex-direction: row;
-    align-items: center;
-    gap: 8px;
+    flex-wrap: nowrap;
+    gap: 6px;
     margin-bottom: 10px;
   }
   .subscribe-input {
-    height: 42px;
-    font-size: 16px;
-    padding: 0 12px;
-    border-radius: 10px;
+    flex: 1 1 auto;
+    min-width: 0;
   }
-  .subscribe-btn {
-    width: auto;
-    height: 36px;
-    padding: 0 12px;
-    font-size: 13px;
-  }
-  .podcast-toolbar {
-    margin: 0 0 10px;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .podcast-toolbar .btn-sm {
-    height: 32px;
+  .subscribe-btn,
+  .subscribe-tool-btn {
+    height: 40px;
     padding: 0 10px;
-    font-size: 12.5px;
+    font-size: 12px;
   }
   .section-label {
     margin: 14px 0 8px;

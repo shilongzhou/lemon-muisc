@@ -156,8 +156,8 @@ const albumCount = computed(() => {
 
 .sk-song-grid {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 8px 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 14px;
 }
 .sk-song-row {
   display: flex;
@@ -219,14 +219,11 @@ const albumCount = computed(() => {
 @media (max-width: 1100px) {
   .sk-grid.playlists,
   .sk-grid.albums { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .sk-song-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .sk-song-grid { grid-template-columns: 1fr; gap: 4px; }
 }
 @media (max-width: 720px) {
   .sk-grid.playlists,
   .sk-grid.albums { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-@media (max-width: 560px) {
-  .sk-song-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 480px) {
   .sk-grid.playlists,

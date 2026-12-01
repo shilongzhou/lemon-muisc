@@ -2036,6 +2036,8 @@ function recreateMainAudioElement() {
   teardownPlaybackGraph({ closeContext: false })
   const old = audio
   audio = createAudioElement()
+  // 新 <audio> 需重新走手势解锁；旧元素上的自动播放权限不能继承
+  htmlMediaUnlocked = false
   if (old) {
     try {
       old.pause()
@@ -2533,9 +2535,93 @@ async function resumeAudioPlayback() {
 }
 
 /** 在用户手势同步调用栈内解锁 AudioContext（仅频谱直通模式需要） */
+/** 手机端 HTMLAudio 是否已在用户手势里解锁（WebAudio 在手机上被禁用） */
+let htmlMediaUnlocked = false
+let htmlMediaUnlockBound = false
+/** 极短静音 WAV，用于在 pointerdown 内解锁同一 <audio> 元素 */
+const SILENT_WAV_DATA_URI = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA'
+
+function markHtmlMediaUnlocked() {
+  htmlMediaUnlocked = true
+}
+
+function unlockHtmlMediaFromGesture() {
+  if (!audio) initPlayer()
+  if (!audio) return
+  // 应在播却 paused（缓冲卡住 / 假暂停）：用手势内 play 巩固权限，勿打断用户主动暂停
+  if (htmlMediaUnlocked) {
+    if (
+      hasMediaSrc
+      && audio.paused
+      && !isPaused.value
+      && !dlnaCastingUdn.value
+    ) {
+      try {
+        const p = audio.play()
+        if (p && typeof p.then === 'function') p.catch(() => {})
+      } catch {}
+    }
+    return
+  }
+  try {
+    const prevSrc = stripStreamAuth(audio.src || '')
+    const hadRealSrc = Boolean(hasMediaSrc && prevSrc && !/^data:audio\/wav/i.test(prevSrc))
+    if (hadRealSrc) {
+      // 已有曲目：直接在手势里 play，解锁该元素
+      const p = audio.play()
+      if (p && typeof p.then === 'function') {
+        p.then(() => { markHtmlMediaUnlocked() }).catch(() => {})
+      } else {
+        markHtmlMediaUnlocked()
+      }
+      return
+    }
+    audio.src = SILENT_WAV_DATA_URI
+    try { audio.load() } catch {}
+    const p = audio.play()
+    const finishUnlock = () => {
+      markHtmlMediaUnlocked()
+      try {
+        audio.pause()
+        audio.removeAttribute('src')
+        audio.load()
+      } catch {}
+      hasMediaSrc = false
+    }
+    if (p && typeof p.then === 'function') {
+      p.then(finishUnlock).catch(() => {
+        try {
+          audio.pause()
+          audio.removeAttribute('src')
+          audio.load()
+        } catch {}
+        hasMediaSrc = false
+      })
+    } else {
+      finishUnlock()
+    }
+  } catch {}
+}
+
+function bindHtmlMediaUnlockGestures() {
+  if (htmlMediaUnlockBound || typeof document === 'undefined') return
+  htmlMediaUnlockBound = true
+  const onGesture = () => {
+    unlockAudioFromGesture()
+  }
+  // 捕获阶段：早于列表 click 里的 await，避免取链后丢失自动播放权限
+  document.addEventListener('pointerdown', onGesture, { capture: true, passive: true })
+  document.addEventListener('touchstart', onGesture, { capture: true, passive: true })
+  document.addEventListener('click', onGesture, { capture: true, passive: true })
+}
+
 export function unlockAudioFromGesture() {
   if (!audio) initPlayer()
-  if (shouldAvoidWebAudio()) return
+  // 手机端不走 Web Audio，必须解锁 HTMLMediaElement，否则「缓冲满了却不出声」
+  if (shouldAvoidWebAudio() || isMobileAudioClient() || isTouchMobileDevice()) {
+    unlockHtmlMediaFromGesture()
+    return
+  }
   try {
     const AC = window.AudioContext || window.webkitAudioContext
     if (!AC) return
@@ -2551,7 +2637,15 @@ export function unlockAudioFromGesture() {
 
 export async function unlockAudioFromGestureAsync() {
   unlockAudioFromGesture()
+  if (shouldAvoidWebAudio() || isMobileAudioClient()) return true
   return ensureAudioContextRunning()
+}
+
+function isAutoplayBlockedError(error) {
+  if (!error) return false
+  if (error.name === 'NotAllowedError') return true
+  const text = String(error.message || error || '')
+  return /NotAllowedError|自动播放|再点一次播放/i.test(text)
 }
 
 function hasPlayableAudioSrc() {
@@ -2943,7 +3037,18 @@ function loadQueueState() {
   } catch {}
 }
 
-loadQueueState()
+// 队列恢复放到首帧后，避免 localStorage 大 JSON 解析堵开页样式
+if (typeof requestAnimationFrame === 'function') {
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      try { loadQueueState() } catch {}
+    })
+  })
+} else {
+  setTimeout(() => {
+    try { loadQueueState() } catch {}
+  }, 0)
+}
 
 export const currentLyricText = computed(() => {
   if (!lyricLines.value.length) return ''
@@ -4074,6 +4179,8 @@ async function promotePlaybackAheadBlob(blobUrl, { complete = false } = {}) {
 function startNetworkPlaybackAhead(authedUrl, { quality = '' } = {}) {
   stopPlaybackAhead()
   if (!authedUrl || /^(blob:|data:)/i.test(authedUrl)) return
+  // 手机端：预取与 <audio> 抢同一条流，几秒就会 underrun 卡一下；中途 promote 换 blob 也会顿挫
+  if (isMobileAudioClient() || isTouchMobileDevice()) return
   playbackAheadUrl = authedUrl
   playbackAhead = startPlaybackAheadPrefetch({
     url: authedUrl,
@@ -4521,6 +4628,7 @@ export function initPlayer() {
   inited = true
 
   audio = createAudioElement()
+  bindHtmlMediaUnlockGestures()
   try {
     const savedVolRaw = localStorage.getItem(VOLUME_KEY)
     const savedMute = localStorage.getItem(MUTE_KEY)
@@ -5361,6 +5469,28 @@ async function startPlaybackFromUrl(url, { resumeTime = 0, item, source, isLocal
   // 外网本地与在线一样尽早 play；流畅转码仍等更多缓冲
   const repairing = isLocal && /\/api\/play\/local-smooth(?:\?|$)/.test(String(url || ''))
   const localSmoothUrl = isLocal && /\/api\/play\/local-smooth(?:\?|$)/.test(String(url || ''))
+  const mobileClient = isMobileAudioClient() || isTouchMobileDevice()
+  // 手机/直播：先 kick play，再等就绪。先等 canplay 再 play 时手势已丢失，
+  // 会出现「进度条/缓冲都满了但一直不出声」。
+  const earlyPlay = mobileClient || isLive
+
+  unlockAudioFromGesture()
+  beginPlaybackBuffer()
+  if (earlyPlay && !dlnaCastingUdn.value) {
+    try {
+      if (!shouldAvoidWebAudio()) await ensureAudioContextRunning()
+      suppressAudioFocusPause += 1
+      try {
+        const early = audio.play()
+        if (early && typeof early.then === 'function') {
+          early.then(() => { markHtmlMediaUnlocked() }).catch(() => {})
+        }
+      } finally {
+        suppressAudioFocusPause = Math.max(0, suppressAudioFocusPause - 1)
+      }
+    } catch {}
+  }
+
   await waitForAudioReady(authedUrl, {
     isLocal,
     isLive,
@@ -5389,15 +5519,35 @@ async function startPlaybackFromUrl(url, { resumeTime = 0, item, source, isLocal
     try {
       // 流畅 / CarPlay 原生路径不要创建 AudioContext，避免无线调度被幽灵节点干扰
       if (!shouldAvoidWebAudio()) await ensureAudioContextRunning()
-      suppressAudioFocusPause += 1
-      try {
-        await audio.play()
-      } finally {
-        suppressAudioFocusPause = Math.max(0, suppressAudioFocusPause - 1)
+      // 早 play 已成功在播则不再二次 play（避免打断）
+      if (audio.paused || audio.ended) {
+        suppressAudioFocusPause += 1
+        try {
+          await audio.play()
+          markHtmlMediaUnlocked()
+        } finally {
+          suppressAudioFocusPause = Math.max(0, suppressAudioFocusPause - 1)
+        }
+      } else {
+        markHtmlMediaUnlocked()
       }
     } catch (playErr) {
-      if (playErr?.name === 'NotAllowedError') {
-        throw new Error('浏览器拦截了自动播放，请再点一次播放')
+      if (isAutoplayBlockedError(playErr)) {
+        // 媒体已就绪：保留缓冲态，等用户再点播放键；切勿重建 <audio>（会丢掉解锁）
+        beginPlaybackBuffer()
+        isPaused.value = true
+        showPlayerNotice('浏览器拦截了自动播放，请再点一次播放', 6000)
+        watchPlaybackKickstart({
+          intent: playIntentToken,
+          isLocal,
+          url: authedUrl,
+          item,
+          source,
+        })
+        const err = new Error('浏览器拦截了自动播放，请再点一次播放')
+        err.name = 'NotAllowedError'
+        err.autoplayBlocked = true
+        throw err
       }
       throw playErr
     }
@@ -5443,7 +5593,11 @@ async function startPlaybackFromUrl(url, { resumeTime = 0, item, source, isLocal
   }
 
   // 真正出声前进度前进前保持「缓冲中」；本地先走原生输出，出声后再挂频谱，避免 MediaElementSource 卡死
-  if ((audio.currentTime || 0) > 0.05) {
+  const liveNow = isLive || isLiveRadioPlaying()
+  if (
+    !audio.paused
+    && ((audio.currentTime || 0) > 0.05 || (liveNow && audio.readyState >= 3))
+  ) {
     endPlaybackBuffer()
     // 手机端 shouldAvoidWebAudio 会拦截；桌面端转码也可挂频谱
     if (visualizerEnabled.value && !backgroundNativeOverride) {
@@ -5476,6 +5630,7 @@ function watchPlaybackKickstart({ intent, isLocal, url, item, source }) {
   const startedAt = Date.now()
   let recovered = false
   let recreated = false
+  let lastMobilePlayKickAt = 0
 
   const tick = async () => {
     if (token !== playbackKickToken || intent !== playIntentToken) return
@@ -5494,8 +5649,11 @@ function watchPlaybackKickstart({ intent, isLocal, url, item, source }) {
       return
     }
     const t = audio.currentTime || 0
-    if (t > 0.05 && !audio.paused) {
+    const liveKickEarly = isLiveRadioPlaying() || isRadioItem(item, source)
+    // 直播流 currentTime 常停在 0；已在播且 canplay 即视为开播成功
+    if (!audio.paused && (t > 0.05 || (liveKickEarly && audio.readyState >= 3))) {
       endPlaybackBuffer()
+      markHtmlMediaUnlocked()
       if (visualizerEnabled.value && !backgroundNativeOverride) {
         scheduleAudioAnalyserRefresh()
       }
@@ -5537,15 +5695,16 @@ function watchPlaybackKickstart({ intent, isLocal, url, item, source }) {
       playbackKickTimer = setTimeout(tick, 250)
       return
     }
-    // 外网本地 / 桌面：进度未动时先再踢一次 play()
-    if (!recovered && waited >= (isLocal ? 900 : 1200)) {
+    // 进度未动：再踢 play()（手机缓冲满却暂停时尤为关键）
+    if (!recovered && waited >= (isLocal ? 900 : 800)) {
       recovered = true
       try {
         if (intent !== playIntentToken || token !== playbackKickToken) return
-        if (!shouldAvoidWebAudio()) unlockAudioFromGesture()
+        unlockAudioFromGesture()
         suppressAudioFocusPause += 1
         try {
           await audio.play()
+          markHtmlMediaUnlocked()
         } finally {
           suppressAudioFocusPause = Math.max(0, suppressAudioFocusPause - 1)
         }
@@ -5554,6 +5713,29 @@ function watchPlaybackKickstart({ intent, isLocal, url, item, source }) {
       } catch {}
       playbackKickTimer = setTimeout(tick, 250)
       return
+    }
+    // 手机：缓冲已够却仍 paused 时定期再试 play（配合全局手势解锁）
+    if (
+      recovered
+      && (isMobileAudioClient() || isTouchMobileDevice())
+      && audio.paused
+      && audio.readyState >= 3
+      && waited >= 1600
+      && waited < (liveKickEarly ? 22000 : 14000)
+      && (Date.now() - lastMobilePlayKickAt) >= 1600
+    ) {
+      lastMobilePlayKickAt = Date.now()
+      try {
+        unlockAudioFromGesture()
+        suppressAudioFocusPause += 1
+        try {
+          await audio.play()
+          markHtmlMediaUnlocked()
+          isPaused.value = false
+        } finally {
+          suppressAudioFocusPause = Math.max(0, suppressAudioFocusPause - 1)
+        }
+      } catch {}
     }
     // 再踢后仍卡在 00:00：换新 <audio>（等同点一次停止），清掉 Edge 半死管线
     if (recovered && !recreated && !isMobileAudioClient() && waited >= 2200) {
@@ -6749,12 +6931,16 @@ export async function playTrackAt(index, { fromHistory = false, resumeTime = 0, 
         } catch (e) {
           if (e.aborted || intent !== playIntentToken) throw e
           lastStreamError = e
-          recoverPlaybackPipeline(trackKey, enrichedItem, streamSource, quality)
-          if (attempt + 1 >= maxAttempts || !isRetryablePlayError(e)) break
+          // 自动播放被拦：媒体已就绪，重建 <audio> 会丢掉手机解锁，越修越播不了
+          if (!isAutoplayBlockedError(e)) {
+            recoverPlaybackPipeline(trackKey, enrichedItem, streamSource, quality)
+          }
+          if (attempt + 1 >= maxAttempts || !isRetryablePlayError(e) || isAutoplayBlockedError(e)) break
         }
       }
       if (lastStreamError) {
         const msg = String(lastStreamError?.message || lastStreamError || '')
+        if (isAutoplayBlockedError(lastStreamError)) throw lastStreamError
         if (streamSource === 'radio' && /获取播放链接失败|无法获取该音质/i.test(msg)) {
           throw new Error('电台直播流暂时无法播放，请换台或检查流地址')
         }
@@ -6872,13 +7058,15 @@ export async function playTrackAt(index, { fromHistory = false, resumeTime = 0, 
               if (e.aborted || intent !== playIntentToken) throw e
               lastError = e
               failedPlayCombos.add(comboKey)
-              recoverPlaybackPipeline(
-                getTrackKey(playItem, playSource),
-                playItem,
-                playSource,
-                quality,
-              )
-              if (attempt + 1 >= maxAttempts || !isRetryablePlayError(e)) break
+              if (!isAutoplayBlockedError(e)) {
+                recoverPlaybackPipeline(
+                  getTrackKey(playItem, playSource),
+                  playItem,
+                  playSource,
+                  quality,
+                )
+              }
+              if (attempt + 1 >= maxAttempts || !isRetryablePlayError(e) || isAutoplayBlockedError(e)) break
             }
           }
         }
@@ -6896,6 +7084,14 @@ export async function playTrackAt(index, { fromHistory = false, resumeTime = 0, 
   } catch (e) {
     if (intent === playIntentToken) {
       if (e.aborted) return
+      // 缓冲已就绪但被浏览器拦 play：保留媒体与缓冲态，提示再点一次；切勿重建
+      if (isAutoplayBlockedError(e)) {
+        beginPlaybackBuffer()
+        isPaused.value = true
+        playerError.value = e.message || '浏览器拦截了自动播放，请再点一次播放'
+        showPlayerNotice(playerError.value, 6000)
+        return
+      }
       endPlaybackBuffer()
       // 最终失败也重建，保证用户再点不会卡在坏 Audio / 坏链
       if (isRetryablePlayError(e)) {
@@ -6996,7 +7192,7 @@ function getAudioElementError(el = audio) {
 
 function isRetryablePlayError(error) {
   const text = String(error?.message || error || '')
-  if (error?.aborted || isBenignPlayInterrupt(error)) return false
+  if (error?.aborted || isBenignPlayInterrupt(error) || isAutoplayBlockedError(error)) return false
   if (isMissingLocalFileError(error)) return true
   // 单平台关闭：继续换其它平台；仅全部失败时才把最后错误抛给 UI
   return /平台「.+」已关闭|平台已关闭|请在设置\s*→\s*音源管理中开启|播放链接失效|无法播放该音频|无法解码|电台流暂时|电台网络中断|音频加载超时|本地音频加载超时|本地文件暂时无法播放|本地文件加载失败|网络异常|音频加载被中止|音频解码失败|音频加载失败|获取播放链接失败|获取.*音质.*失败|未获取到URL|获取URL失败|流畅|转码|ffmpeg/i.test(text)
@@ -7016,20 +7212,22 @@ function waitForAudioReady(expectedUrl = '', {
   preferCanPlayThrough = false,
 } = {}) {
   const repairing = isLocal && /\/api\/play\/local-smooth(?:\?|$)/.test(String(expectedUrl || ''))
-  const slowNet = isConstrainedNetwork() || isTouchMobileDevice()
+  const mobileClient = isMobileAudioClient() || isTouchMobileDevice()
+  // 弱网只用真实网络约束；勿把「手机」一律当慢网（局域网 Wi‑Fi 也会被拖成多秒软等待）
+  const slowNet = isConstrainedNetwork()
   // 手机流量/弱网拉长就绪等待，减少误判超时后连跳又绕回第一首
   let timeoutMs
   if (isLive) {
     // 公共台首包慢较常见；过短会误判失败并停在「缓冲中」
-    timeoutMs = slowNet ? 28000 : 20000
+    timeoutMs = (slowNet || mobileClient) ? 28000 : 20000
   } else if (isLocal) {
     if (preferCanPlayThrough || repairing || (preferCanPlay && smoothStreamEnabled.value)) {
       timeoutMs = slowNet ? 60000 : 45000
     } else {
-      timeoutMs = slowNet ? 35000 : 20000
+      timeoutMs = slowNet ? 35000 : (mobileClient ? 28000 : 20000)
     }
   } else {
-    timeoutMs = slowNet ? 28000 : 12000
+    timeoutMs = slowNet ? 28000 : (mobileClient ? 18000 : 12000)
   }
   // 开播门槛：
   // - 本地默认 metadata(1)；卡住重试 preferCanPlay → canplay(3)；流畅转码 → canplaythrough(4)
@@ -7041,26 +7239,35 @@ function waitForAudioReady(expectedUrl = '', {
     if (preferCanPlay || isLive || !isLocal) return 3
     return 1
   })()
-  // soft wait：本地弱网短等；网络曲在达标前尽量攒预缓冲；直播尽快开播
+  // soft wait：本地弱网短等；网络曲略攒预缓冲；直播/已在播尽快放行
   const softCanPlayMs = (() => {
     if (isLive) return 0
     if (preferCanPlay || preferCanPlayThrough) return 0
     if (isLocal) {
       if (isLocalNetworkAccess() || !isConstrainedNetwork()) return 0
-      return isTouchMobileDevice() ? 1800 : 1400
+      return slowNet ? 1400 : 0
     }
-    // 与后台预取并行：软等待略加长，尽量开播时已有十余秒
-    return slowNet ? 7000 : 4500
+    // 手机：canplay 后最多再攒一小段，避免「加载完还空等一秒」
+    if (mobileClient) return slowNet ? 1200 : 400
+    // 桌面与后台预取并行：软等待略加长
+    return slowNet ? 4500 : 2500
   })()
-  /** 开播前尽量多攒一点；直播不预缓冲；后续超前量由 playbackAhead 后台预取承接 */
+  /** 开播前尽量多攒一点；直播不预缓冲；手机端少攒，交给原生边播边缓冲 */
   const wantPrebufferSec = isLive
     ? 0
     : (isLocal
       ? ((isLocalNetworkAccess() && !isConstrainedNetwork()) ? 0 : (slowNet ? 10 : 6))
-      : (slowNet ? 14 : 10))
+      : (mobileClient ? (slowNet ? 4 : 2) : (slowNet ? 12 : 8)))
   return new Promise((resolve, reject) => {
     if (!audio) { resolve(); return }
     const matchesExpected = () => !expectedUrl || urlsMatch(audio.src, expectedUrl)
+    // 早 play 已在出声：不要再为预缓冲空等
+    const alreadyAudible = () => (
+      matchesExpected()
+      && !audio.paused
+      && !audio.error
+      && audio.readyState >= Math.min(2, minReady)
+    )
     const bufferedAhead = () => {
       const nativeEnd = readBufferedEndSec(audio)
       const t = Number(audio?.currentTime) || 0
@@ -7072,6 +7279,7 @@ function waitForAudioReady(expectedUrl = '', {
     }
     const hasEnoughPrebuffer = () => {
       if (wantPrebufferSec <= 0 || audio.readyState >= 4) return true
+      if (alreadyAudible()) return true
       // 开播门槛：原生或后台预取任一达到目标即可
       if (bufferedAhead() >= wantPrebufferSec) return true
       // 预取已明显超过「当前目标缓冲点」也放行
@@ -7082,9 +7290,11 @@ function waitForAudioReady(expectedUrl = '', {
     }
     if (
       matchesExpected()
-      && audio.readyState >= minReady
       && !audio.error
-      && hasEnoughPrebuffer()
+      && (
+        alreadyAudible()
+        || (audio.readyState >= minReady && hasEnoughPrebuffer())
+      )
     ) {
       syncDurationFromAudio()
       syncBufferedFromAudio()
@@ -7131,7 +7341,7 @@ function waitForAudioReady(expectedUrl = '', {
         fail(new Error(detail || '音频加载失败，请尝试其他歌曲'))
         return
       }
-      if (audio.readyState < minReady) return
+      if (!alreadyAudible() && audio.readyState < minReady) return
       settled = true
       cleanup()
       syncDurationFromAudio()
@@ -7144,6 +7354,11 @@ function waitForAudioReady(expectedUrl = '', {
         return
       }
       syncBufferedFromAudio()
+      // 已经在出声：立刻放行，勿再软等待
+      if (alreadyAudible()) {
+        finish()
+        return
+      }
       // 本地弱网：已到 canplay 立刻开播；否则等满 soft 窗口再接受 HAVE_CURRENT_DATA
       if (isLocal && softCanPlayMs > 0 && audio.readyState >= 2 && audio.readyState < 3) {
         if (!softTimer) {

@@ -13,7 +13,8 @@ const BIO_CACHE_MAX = 400
 const lookupLimiter = createLimiter(3)
 
 function cacheKey(name) {
-  return String(name || '').trim().toLowerCase()
+  // v4：专辑数只用歌手详情/搜索艺人项，不用专辑关键词搜索 total（常被平台封顶成 500）
+  return `v4:${String(name || '').trim().toLowerCase()}`
 }
 
 function pruneBioCache(now = Date.now()) {
@@ -64,7 +65,7 @@ function nameScore(query, candidate) {
 }
 
 /**
- * @returns {Promise<{ name: string, desc: string, img: string, source: string, artistId: string } | null>}
+ * @returns {Promise<{ name: string, desc: string, img: string, source: string, artistId: string, albumCount: number, songCount: number } | null>}
  */
 export async function lookupArtistBioByName(userId, artistName) {
   const name = String(artistName || '').trim()
@@ -77,6 +78,9 @@ export async function lookupArtistBioByName(userId, artistName) {
 
   const sources = pickSearchSources(userId)
   let best = null
+  /** 仅精确同名命中的详情专辑数，跨音源取更可信值（不用专辑关键词搜索 total） */
+  let bestExactAlbumCount = 0
+  let bestExactSongCount = 0
 
   await Promise.all(sources.slice(0, 4).map((source) => lookupLimiter(async () => {
     try {
@@ -100,6 +104,10 @@ export async function lookupArtistBioByName(userId, artistName) {
       let desc = String(pick.desc || '').trim()
       let img = String(pick.img || '').trim()
       let resolvedName = String(pick.name || name).trim() || name
+      let albumCount = Number(pick.albumCount) || 0
+      let songCount = Number(pick.songCount) || 0
+      let detailAlbumCount = 0
+      let detailSongCount = 0
 
       try {
         const detail = await withTimeout(
@@ -111,22 +119,40 @@ export async function lookupArtistBioByName(userId, artistName) {
         if (info.desc) desc = String(info.desc).trim()
         if (info.img) img = String(info.img).trim()
         if (info.name) resolvedName = String(info.name).trim() || resolvedName
+        detailAlbumCount = Number(info.albumCount) || 0
+        detailSongCount = Number(info.songCount) || 0
+        if (detailAlbumCount > albumCount) albumCount = detailAlbumCount
+        if (detailSongCount > songCount) songCount = detailSongCount
       } catch {
         // 详情失败仍可用搜索结果的简介（若有）
       }
 
-      if (!desc && !img) return
+      // 精确同名：用详情专辑数横向取最大（各平台 albumSize，不是搜索命中数）
+      if (score >= 100 && detailAlbumCount > bestExactAlbumCount) {
+        bestExactAlbumCount = detailAlbumCount
+      }
+      if (score >= 100 && detailSongCount > bestExactSongCount) {
+        bestExactSongCount = detailSongCount
+      }
+
+      // 允许仅有专辑数/歌曲数的命中（收藏列表统计要用）
+      if (!desc && !img && !albumCount && !songCount) return
       const candidate = {
         name: resolvedName,
         desc,
         img,
         source,
         artistId: String(pick.id),
-        // 完整简介优先：网易云搜索常只有极短 briefDesc
+        albumCount,
+        songCount,
+        _nameScore: score,
+        // 完整简介优先；轻微参考详情专辑数（避免被搜索封顶值带跑）
         _score: score
           + (desc ? 20 : 0)
           + Math.min(40, Math.floor(String(desc).length / 30))
-          + (img ? 5 : 0),
+          + (img ? 5 : 0)
+          + (detailAlbumCount > 0 ? 8 : 0)
+          + (detailSongCount > 0 ? 3 : 0),
       }
       if (!best || candidate._score > best._score) best = candidate
     } catch {
@@ -141,6 +167,8 @@ export async function lookupArtistBioByName(userId, artistName) {
         img: best.img || '',
         source: best.source || '',
         artistId: best.artistId || '',
+        albumCount: Math.max(Number(best.albumCount) || 0, bestExactAlbumCount),
+        songCount: Math.max(Number(best.songCount) || 0, bestExactSongCount),
       }
     : null
 

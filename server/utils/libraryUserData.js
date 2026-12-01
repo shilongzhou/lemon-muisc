@@ -100,7 +100,13 @@ export function setLibraryUserData(userId, {
   // 跨平台同曲归并，保证 Web / App 写入口径一致
   if (favorites !== undefined) writeArray(userId, KEYS.favorites, dedupeSameSongs(favorites))
   if (favoriteAlbums !== undefined) writeArray(userId, KEYS.favoriteAlbums, favoriteAlbums)
-  if (favoriteArtists !== undefined) writeArray(userId, KEYS.favoriteArtists, favoriteArtists)
+  if (favoriteArtists !== undefined) {
+    writeArray(userId, KEYS.favoriteArtists, favoriteArtists)
+    // 收藏艺人后后台补专辑数索引（不阻塞写库）
+    void import('./artistMetaIndex.js')
+      .then((m) => m.enqueueFavoriteArtistsMeta?.(userId, favoriteArtists))
+      .catch(() => {})
+  }
   if (recentPlays !== undefined) writeArray(userId, KEYS.recentPlays, dedupeSameSongs(recentPlays))
   if (playStats !== undefined) writeArray(userId, KEYS.playStats, dedupeSameSongs(playStats))
   if (ratings !== undefined) writeArray(userId, KEYS.ratings, normalizeRatings(ratings))

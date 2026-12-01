@@ -123,7 +123,7 @@
                 :title="isFavorite(song) ? '取消收藏' : '收藏'"
                 @click.stop="toggleFavorite(song)"
               >
-                <svg viewBox="0 0 24 24" width="16" height="16" :fill="isFavorite(song) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                <FavoriteIcon :size="16" :active="isFavorite(song)" />
               </button>
               <button
                 type="button"
@@ -252,6 +252,7 @@ import CoverArt from '../components/CoverArt.vue'
 import PlaylistCover from '../components/PlaylistCover.vue'
 import MobileRowActions from '../components/MobileRowActions.vue'
 import CastIcon from '../components/CastIcon.vue'
+import FavoriteIcon from '../components/FavoriteIcon.vue'
 import ListPager from '../components/ListPager.vue'
 import TrackMetaLinks from '../components/TrackMetaLinks.vue'
 import PickPlaylistModal from '../components/PickPlaylistModal.vue'
@@ -710,7 +711,7 @@ function showToast(text, type = 'info') {
 
 .song-grid {
   display: grid;
-  gap: 14px 12px;
+  gap: 4px 14px;
 }
 .song-cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .song-cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -722,6 +723,13 @@ function showToast(text, type = 'info') {
   min-width: 0;
   padding: 6px;
   border-radius: 10px;
+}
+.song-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .song-item:hover,
 .song-item.active,
@@ -799,10 +807,10 @@ function showToast(text, type = 'info') {
 .song-cover-btn.rippling .song-play-overlay svg {
   transform: scale(1.28);
 }
-.song-meta { flex: 1; min-width: 0; }
 .song-title {
   font-size: 14px;
   font-weight: 500;
+  line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -810,6 +818,7 @@ function showToast(text, type = 'info') {
 .song-artist, .song-tags {
   font-size: 12px;
   color: var(--text-muted);
+  line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -948,11 +957,24 @@ function showToast(text, type = 'info') {
 .toast.success { background: var(--success); color: #fff; border-color: transparent; }
 .toast.error { background: var(--error); color: #fff; border-color: transparent; }
 
+@media (max-width: 1100px) {
+  .song-cols-2, .song-cols-3, .song-cols-4 {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .song-item { align-items: flex-start; }
+  .song-item :deep(.mobile-row-actions) {
+    align-self: center;
+    margin-top: 2px;
+  }
+}
+
 @media (max-width: 768px) {
   .page-header-row { flex-wrap: wrap; }
   .search-form { max-width: none; flex-basis: 100%; }
-  .song-cols-2, .song-cols-3, .song-cols-4 {
-    grid-template-columns: 1fr;
-  }
+  .song-item { gap: 8px; padding: 8px 4px; }
+  .song-title { font-size: 14px; line-height: 1.25; }
+  .song-artist { font-size: 12px; line-height: 1.25; }
+  .song-tags { font-size: 11px; line-height: 1.25; }
 }
 </style>

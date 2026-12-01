@@ -1,12 +1,20 @@
 import fs from 'fs'
 
-/** 需要真实无损容器的音质（禁止用 MP3 冒充） */
+/** 需要真实无损容器的音质（禁止用 MP3/M4A 冒充 FLAC）
+ * 注意：atmos / atmos_plus 实际为杜比 AAC/M4A，不算此类。
+ */
 export function isLosslessQuality(quality) {
   const q = String(quality || '').toLowerCase()
+  if (q.includes('atmos')) return false
   return q.includes('flac')
     || q.includes('hires')
     || q.includes('master')
-    || q.includes('atmos')
+}
+
+/** 杜比全景声等以 M4A/AAC 封装的音质 */
+export function isM4aQuality(quality) {
+  const q = String(quality || '').toLowerCase()
+  return q.includes('atmos') || q === 'm4a' || q === 'aac' || q.includes('dolby')
 }
 
 export function createFakeLosslessError(detail = '') {

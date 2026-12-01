@@ -1,8 +1,18 @@
 <template>
-  <div class="radio-page">
+  <div
+    ref="radioPageRef"
+    class="radio-page"
+    :class="{
+      'is-page-fullscreen': pageFullscreen,
+      'is-screen-fullscreen': screenFullscreen,
+    }"
+  >
     <div class="page-glow" aria-hidden="true" />
 
-    <header class="rx-header">
+    <header
+      class="rx-header"
+      :class="{ 'is-fs-compact': pageFullscreen || screenFullscreen }"
+    >
       <button type="button" class="brand" @click="viewTab = 'radio'">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -51,9 +61,70 @@
           <p class="clock">{{ clockText }}</p>
           <p class="clock-label">Local time</p>
         </div>
+        <div class="fs-actions" role="group" aria-label="全屏">
+          <button
+            type="button"
+            class="fs-chip"
+            title="网页全屏"
+            aria-label="网页全屏"
+            @click="togglePageFullscreen"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/>
+              <path d="M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="fs-chip"
+            title="屏幕全屏"
+            aria-label="屏幕全屏"
+            @click="toggleScreenFullscreen"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/>
+              <line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>
+            </svg>
+          </button>
+        </div>
         <button type="button" class="back-chip" @click="goBack">返回</button>
       </div>
     </header>
+
+    <!-- 全屏时保留 Tab 切换，角落只留全屏控制 -->
+    <div
+      v-if="pageFullscreen || screenFullscreen"
+      class="fs-float"
+      role="group"
+      aria-label="全屏控制"
+    >
+      <button
+        type="button"
+        class="fs-float-btn"
+        :class="{ active: screenFullscreen }"
+        :title="screenFullscreen ? '退出屏幕全屏' : '屏幕全屏'"
+        @click="toggleScreenFullscreen"
+      >
+        <svg v-if="!screenFullscreen" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/>
+          <line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>
+        </svg>
+        <svg v-else viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/>
+          <line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/>
+        </svg>
+      </button>
+      <button
+        type="button"
+        class="fs-float-btn"
+        title="退出全屏"
+        @click="exitAnyFullscreen"
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+      </button>
+    </div>
 
     <main class="rx-main">
       <p v-if="toast" class="page-toast" :class="toast.type">{{ toast.text }}</p>
@@ -287,21 +358,7 @@
                   :disabled="infoFavBusy"
                   @click="onToggleInfoFavorite"
                 >
-                  <svg class="info-fav-icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <path
-                      v-if="activeIsSaved"
-                      fill="currentColor"
-                      d="M12 20.5C7 16.1 3.5 13.1 3.5 9.5 3.5 6.8 5.5 5 8 5c1.5 0 2.8.8 4 2.2C13.2 5.8 14.5 5 16 5c2.5 0 4.5 1.8 4.5 4.5 0 3.6-3.5 6.6-8.5 11z"
-                    />
-                    <path
-                      v-else
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.75"
-                      stroke-linejoin="round"
-                      d="M12 20.5C7 16.1 3.5 13.1 3.5 9.5 3.5 6.8 5.5 5 8 5c1.5 0 2.8.8 4 2.2C13.2 5.8 14.5 5 16 5c2.5 0 4.5 1.8 4.5 4.5 0 3.6-3.5 6.6-8.5 11z"
-                    />
-                  </svg>
+                  <FavoriteIcon class="info-fav-icon" :size="18" :active="activeIsSaved" />
                 </button>
                 <span class="status-chip" :class="{ live: liveOnAir, buffering: radioBuffering }">
                   <span class="dot" />
@@ -473,6 +530,27 @@
                   收藏抽屉
                   <span>{{ stations.length }} 个频道</span>
                 </h2>
+                <div v-if="stations.length" class="panel-toolbar-actions">
+                  <template v-if="mineSelectMode">
+                    <button type="button" class="btn-ghost sm" @click="toggleSelectAllMine">
+                      {{ allMineSelected ? '取消全选' : '全选' }}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn-ghost sm danger"
+                      :disabled="!selectedMineIds.size || mineBatchBusy"
+                      @click="batchUnfavorite"
+                    >
+                      {{ mineBatchBusy ? '处理中…' : `取消收藏（${selectedMineIds.size}）` }}
+                    </button>
+                    <button type="button" class="btn-ghost sm" :disabled="mineBatchBusy" @click="exitMineSelectMode">
+                      完成
+                    </button>
+                  </template>
+                  <button v-else type="button" class="btn-ghost sm" @click="enterMineSelectMode">
+                    批量取消
+                  </button>
+                </div>
               </div>
 
               <div v-if="loadingStations" class="empty-hint">加载中…</div>
@@ -484,12 +562,16 @@
                   <button type="button" class="btn-accent" @click="openAddModal">添加电台</button>
                 </div>
               </div>
-              <div v-else class="station-grid">
+              <div v-else class="station-grid" :class="{ selecting: mineSelectMode }">
                 <article
                   v-for="(st, idx) in stations"
                   :key="st.id"
                   class="station-card"
-                  :class="{ playing: isPlayingStation(st) || isBufferingStation(st) }"
+                  :class="{
+                    playing: isPlayingStation(st) || isBufferingStation(st),
+                    selected: selectedMineIds.has(st.id),
+                  }"
+                  @click="mineSelectMode ? toggleMineSelected(st.id) : undefined"
                 >
                   <div class="card-art" :style="coverGradient(st)">
                     <img v-if="st.favicon" class="card-art-img" :src="coverSrc(st.favicon)" alt="" @error="onImgError" />
@@ -498,6 +580,28 @@
                       <span v-if="isBufferingStation(st)" class="live-badge buf">缓冲</span>
                       <span v-else-if="isPlayingStation(st) && !isPaused" class="live-badge">LIVE</span>
                     </div>
+                    <label
+                      v-if="mineSelectMode"
+                      class="card-check"
+                      title="选择"
+                      @click.stop
+                    >
+                      <input
+                        type="checkbox"
+                        :checked="selectedMineIds.has(st.id)"
+                        @change="toggleMineSelected(st.id)"
+                      />
+                    </label>
+                    <button
+                      v-if="!mineSelectMode"
+                      type="button"
+                      class="card-fav-btn on"
+                      title="取消收藏"
+                      aria-label="取消收藏"
+                      @click.stop="onUnfavorite(st)"
+                    >
+                      <FavoriteIcon :size="16" :active="true" />
+                    </button>
                   </div>
                   <div class="card-body">
                     <h3 class="card-name" :title="st.name">{{ st.name || '未命名电台' }}</h3>
@@ -508,9 +612,9 @@
                       </template>
                       <span v-else class="tag-chip muted">暂无标签</span>
                     </div>
-                    <div class="card-actions">
-                      <button type="button" class="btn-ghost sm" @click="openEdit(st)">编辑</button>
-                      <button type="button" class="btn-play" @click="onPlay(st)">
+                    <div v-if="!mineSelectMode" class="card-actions">
+                      <button type="button" class="btn-ghost sm" @click.stop="openEdit(st)">编辑</button>
+                      <button type="button" class="btn-play" @click.stop="onPlay(st)">
                         <svg class="icon-play" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M9 5.8v12.4L18.5 12 9 5.8z"/></svg>
                         播放
                       </button>
@@ -538,11 +642,15 @@
                 从 Radio Browser 发现公开频道。按下收藏，或者直接把陌生声音带回你的收音机。
               </p>
               <form class="dir-search" @submit.prevent="onSearch">
-                <input
+                <SearchInput
+                  ref="dirSearchRef"
                   v-model="searchQ"
-                  type="search"
+                  :history-key="SEARCH_HISTORY_KEYS.radioDirectory"
+                  variant="plain"
                   placeholder="搜索台名、风格或地区"
-                  autocomplete="off"
+                  enterkeyhint="search"
+                  input-wrap-class="dir-search-input"
+                  @select="onSearch"
                 />
                 <button type="submit" :disabled="searching">
                   {{ searching ? '搜索中…' : '搜索' }}
@@ -620,7 +728,10 @@
                   <button
                     type="button"
                     class="btn-ghost sm"
+                    :class="{ 'is-saved': isSavedUrl(item.url) }"
                     :disabled="savingUuid === item.stationuuid"
+                    :title="isSavedUrl(item.url) ? '取消收藏' : '收藏到我的电台'"
+                    :aria-label="isSavedUrl(item.url) ? '取消收藏' : '收藏到我的电台'"
                     @click="onSavePublic(item)"
                   >
                     {{ isSavedUrl(item.url) ? '已收藏' : (savingUuid === item.stationuuid ? '…' : '收藏') }}
@@ -654,7 +765,7 @@
       </footer>
     </main>
 
-    <!-- 底部播放坞 -->
+    <!-- 底部播放坞：留在页面内 fixed，避免 Teleport 进 .app 后被手机端 column flex 挤到顶部 -->
     <div class="rx-dock">
       <div class="dock-inner">
         <div class="dock-left">
@@ -870,17 +981,26 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { api } from '../api.js'
+import FavoriteIcon from '../components/FavoriteIcon.vue'
+import SearchInput from '../components/SearchInput.vue'
+import { SEARCH_HISTORY_KEYS } from '../composables/useSearchHistory.js'
+import { appConfirm } from '../stores/appDialog.js'
+import { currentUser } from '../utils/auth.js'
 import { toPlayableCoverUrl } from '../utils/coverDisplay.js'
+import { supportsElementFullscreen } from '../utils/device.js'
 import {
   buildCacheKey,
+  cacheUserPart,
   isCacheFresh,
   readScreenCache,
   runIdle,
   writeScreenCache,
 } from '../utils/screenDataCache.js'
+
+defineOptions({ name: 'Radio' })
 import {
   coverUrl,
   currentPlaying,
@@ -893,6 +1013,7 @@ import {
   playRadioStation,
   resumeOrTogglePause,
   setVolume,
+  unlockAudioFromGesture,
   volume,
 } from '../stores/player.js'
 
@@ -900,9 +1021,18 @@ const router = useRouter()
 
 /** @type {import('vue').Ref<'radio' | 'mine' | 'directory'>} */
 const viewTab = ref('radio')
+const radioPageRef = ref(null)
+/** 网页内铺满视口（盖住侧栏/底栏） */
+const pageFullscreen = ref(false)
+/** 浏览器/系统全屏 API */
+const screenFullscreen = ref(false)
 
 const stations = ref([])
 const loadingStations = ref(true)
+const STATIONS_CACHE_BASE = 'lemon-radio-stations-v1'
+const mineSelectMode = ref(false)
+const selectedMineIds = ref(new Set())
+const mineBatchBusy = ref(false)
 const showAddModal = ref(false)
 const customName = ref('')
 const customUrl = ref('')
@@ -922,6 +1052,7 @@ const editSaving = ref(false)
 const editError = ref('')
 
 const searchQ = ref('')
+const dirSearchRef = ref(null)
 const searching = ref(false)
 const searched = ref(false)
 const results = ref([])
@@ -1007,7 +1138,122 @@ function showToast(text, type = 'ok') {
   toastTimer = setTimeout(() => { toast.value = null }, 3200)
 }
 
+function syncPageFullscreenClass(on) {
+  try {
+    document.documentElement.classList.toggle('radio-page-fullscreen', Boolean(on))
+    document.body.classList.toggle('radio-page-fullscreen', Boolean(on))
+  } catch {}
+}
+
+function setPageFullscreen(on) {
+  pageFullscreen.value = Boolean(on)
+  syncPageFullscreenClass(pageFullscreen.value)
+}
+
+function resetRadioScroll() {
+  const el = radioPageRef.value
+  try {
+    if (el) el.scrollTop = 0
+  } catch {}
+  try {
+    const main = el?.closest?.('.content, .route-view-host, main')
+    if (main) main.scrollTop = 0
+  } catch {}
+  try {
+    window.scrollTo?.(0, 0)
+  } catch {}
+}
+
+function isRadioNativeFullscreen() {
+  const el = radioPageRef.value
+  const fs = document.fullscreenElement || document.webkitFullscreenElement
+  if (!fs) return false
+  return Boolean(el && (fs === el || el.contains(fs) || fs === document.documentElement))
+}
+
+function syncScreenFullscreenState() {
+  const was = screenFullscreen.value
+  screenFullscreen.value = isRadioNativeFullscreen()
+  if (screenFullscreen.value) {
+    setPageFullscreen(true)
+    return
+  }
+  // 系统全屏被 Esc 关掉时，一并退出网页全屏并回到顶部，避免顶栏被滚出视口
+  if (was && pageFullscreen.value) {
+    setPageFullscreen(false)
+    resetRadioScroll()
+  }
+}
+
+async function exitScreenFullscreen() {
+  if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+    screenFullscreen.value = false
+    return
+  }
+  try {
+    if (document.exitFullscreen) await document.exitFullscreen()
+    else if (document.webkitExitFullscreen) await document.webkitExitFullscreen()
+  } catch {}
+  screenFullscreen.value = false
+}
+
+async function enterScreenFullscreen() {
+  const el = radioPageRef.value
+  if (!el) return false
+  unlockAudioFromGesture()
+  setPageFullscreen(true)
+  if (!supportsElementFullscreen()) {
+    showToast('当前环境不支持屏幕全屏，已改为网页全屏')
+    return false
+  }
+  try {
+    if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' })
+    else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen()
+    else if (document.documentElement.requestFullscreen) {
+      await document.documentElement.requestFullscreen()
+    }
+  } catch {
+    showToast('无法进入屏幕全屏，已改为网页全屏')
+  }
+  syncScreenFullscreenState()
+  return screenFullscreen.value
+}
+
+function togglePageFullscreen() {
+  if (pageFullscreen.value) {
+    exitAnyFullscreen().catch(() => {})
+    return
+  }
+  setPageFullscreen(true)
+}
+
+async function toggleScreenFullscreen() {
+  if (screenFullscreen.value) {
+    await exitAnyFullscreen()
+    return
+  }
+  await enterScreenFullscreen()
+}
+
+async function exitAnyFullscreen() {
+  await exitScreenFullscreen()
+  setPageFullscreen(false)
+  screenFullscreen.value = false
+  resetRadioScroll()
+}
+
+function onRadioFullscreenKeydown(e) {
+  if (e.key !== 'Escape') return
+  if (!pageFullscreen.value && !screenFullscreen.value) return
+  e.preventDefault()
+  exitAnyFullscreen().catch(() => {})
+}
+
 function goBack() {
+  if (pageFullscreen.value || screenFullscreen.value) {
+    exitAnyFullscreen().catch(() => {})
+    return
+  }
   if (window.history.length > 1) router.back()
   else router.push('/library')
 }
@@ -1363,14 +1609,35 @@ async function onNext() {
   await onPlay(stations.value[next])
 }
 
-async function loadStations() {
-  loadingStations.value = true
-  error.value = ''
+function stationsCacheKey() {
+  return buildCacheKey(STATIONS_CACHE_BASE, [cacheUserPart(currentUser.value)])
+}
+
+function persistStationsCache() {
+  writeScreenCache(stationsCacheKey(), {
+    list: (stations.value || []).slice(0, 200),
+  })
+}
+
+function hydrateStationsFromCache() {
+  const cached = readScreenCache(stationsCacheKey())
+  if (!Array.isArray(cached?.list) || !cached.list.length) return false
+  stations.value = cached.list
+  loadingStations.value = false
+  return true
+}
+
+async function loadStations({ silent = false } = {}) {
+  const hadCache = stations.value.length > 0 || hydrateStationsFromCache()
+  // 有本地列表先秒开；无缓存才亮「加载中」
+  if (!hadCache && !silent) loadingStations.value = true
+  if (!silent) error.value = ''
   try {
     const res = await api.radio.stations()
     stations.value = Array.isArray(res?.data) ? res.data : []
+    persistStationsCache()
   } catch (e) {
-    error.value = e?.message || '加载电台失败'
+    if (!stations.value.length) error.value = e?.message || '加载电台失败'
   } finally {
     loadingStations.value = false
   }
@@ -1406,17 +1673,100 @@ async function onAddCustom() {
   }
 }
 
-async function onRemove(st) {
+async function onRemove(st, { confirm: needConfirm = true, silent = false } = {}) {
   if (!st?.id) return false
-  if (!window.confirm(`移除电台「${st.name}」？`)) return false
+  if (needConfirm) {
+    const ok = await appConfirm({
+      title: '取消收藏',
+      message: `确定取消收藏「${st.name || '未命名电台'}」？`,
+      confirmText: '取消收藏',
+      danger: true,
+    })
+    if (!ok) return false
+  }
   try {
     await api.radio.removeStation(st.id)
-    showToast('已移除')
+    if (!silent) showToast('已取消收藏')
+    selectedMineIds.value.delete(st.id)
+    selectedMineIds.value = new Set(selectedMineIds.value)
     await loadStations()
     return true
   } catch (e) {
-    error.value = e?.message || '移除失败'
+    error.value = e?.message || '取消收藏失败'
+    if (!silent) showToast(error.value, 'err')
     return false
+  }
+}
+
+async function onUnfavorite(st) {
+  await onRemove(st)
+}
+
+const allMineSelected = computed(() => (
+  stations.value.length > 0
+  && stations.value.every((st) => selectedMineIds.value.has(st.id))
+))
+
+function enterMineSelectMode() {
+  mineSelectMode.value = true
+  selectedMineIds.value = new Set()
+}
+
+function exitMineSelectMode() {
+  mineSelectMode.value = false
+  selectedMineIds.value = new Set()
+  mineBatchBusy.value = false
+}
+
+function toggleMineSelected(id) {
+  if (!id || mineBatchBusy.value) return
+  const next = new Set(selectedMineIds.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  selectedMineIds.value = next
+}
+
+function toggleSelectAllMine() {
+  if (allMineSelected.value) {
+    selectedMineIds.value = new Set()
+    return
+  }
+  selectedMineIds.value = new Set(stations.value.map((st) => st.id).filter(Boolean))
+}
+
+async function batchUnfavorite() {
+  const ids = [...selectedMineIds.value]
+  if (!ids.length || mineBatchBusy.value) return
+  const count = ids.length
+  const confirmed = await appConfirm({
+    title: '批量取消收藏',
+    message: `确定取消收藏选中的 ${count} 个电台？`,
+    confirmText: '取消收藏',
+    danger: true,
+  })
+  if (!confirmed) return
+  mineBatchBusy.value = true
+  error.value = ''
+  let ok = 0
+  let fail = 0
+  try {
+    for (const id of ids) {
+      const st = stations.value.find((s) => s.id === id) || { id, name: id }
+      try {
+        await api.radio.removeStation(id)
+        ok += 1
+        selectedMineIds.value.delete(id)
+      } catch {
+        fail += 1
+      }
+    }
+    selectedMineIds.value = new Set(selectedMineIds.value)
+    await loadStations()
+    if (fail) showToast(`已取消 ${ok} 个，失败 ${fail} 个`, ok ? 'ok' : 'err')
+    else showToast(`已取消收藏 ${ok} 个电台`)
+    if (!selectedMineIds.value.size) exitMineSelectMode()
+  } finally {
+    mineBatchBusy.value = false
   }
 }
 
@@ -1426,6 +1776,7 @@ async function removeEditing() {
 
 async function onPlay(st) {
   error.value = ''
+  unlockAudioFromGesture()
   try {
     const idx = stations.value.findIndex((s) => s.id === st.id)
     if (idx >= 0) tuneIndex.value = idx
@@ -1615,6 +1966,7 @@ async function onSearch() {
     await loadCatalog(catalogScope.value === 'cn' ? 'cn' : 'hot')
     return
   }
+  dirSearchRef.value?.remember?.(q)
   catalogScope.value = 'search'
   searching.value = true
   searched.value = true
@@ -1633,7 +1985,17 @@ async function onSearch() {
 async function onSavePublic(item) {
   if (!item?.url) return
   if (isSavedUrl(item.url)) {
-    showToast('已在收藏中')
+    const saved = stations.value.find((s) => s.url === item.url)
+    if (!saved?.id) {
+      showToast('未找到收藏记录', 'err')
+      return
+    }
+    savingUuid.value = item.stationuuid || item.url
+    try {
+      await onRemove(saved)
+    } finally {
+      savingUuid.value = ''
+    }
     return
   }
   savingUuid.value = item.stationuuid || item.url
@@ -1659,6 +2021,7 @@ async function onSavePublic(item) {
 async function onPlayPublic(item) {
   if (!item?.url) return
   error.value = ''
+  unlockAudioFromGesture()
   try {
     const saved = stations.value.find((s) => s.url === item.url)
     if (saved) {
@@ -1695,7 +2058,13 @@ async function onToggleInfoFavorite() {
         showToast('未找到收藏记录')
         return
       }
-      if (!window.confirm(`移除电台「${saved.name}」？`)) return
+      const ok = await appConfirm({
+        title: '取消收藏',
+        message: `确定取消收藏「${saved.name || '未命名电台'}」？`,
+        confirmText: '取消收藏',
+        danger: true,
+      })
+      if (!ok) return
       await api.radio.removeStation(saved.id)
       showToast('已取消收藏')
       await loadStations()
@@ -1734,13 +2103,24 @@ watch(customCoverUrl, (v) => {
   customCoverPreview.value = u ? coverSrc(u) : ''
 })
 
+function catalogNeedsNetwork(scope) {
+  // 无新鲜缓存才拉网；半 TTL 内不后台刷，避免固定目录每次打开都打 Radio Browser
+  const data = readScreenCache(catalogCacheKey(scope === 'cn' ? 'cn' : 'hot'))
+  if (!Array.isArray(data?.list) || !data.list.length) return true
+  return !isCacheFresh(data.savedAt, CATALOG_CACHE_MAX_AGE_MS)
+}
+
 watch(viewTab, (tab) => {
+  if (tab !== 'mine' && mineSelectMode.value) exitMineSelectMode()
   if (tab !== 'directory') return
   // 进目录时顺带把国内也温热，点「国内」尽量秒开
   prefetchCatalogScopes(['hot', 'cn'], { force: false }).catch(() => {})
   if (results.value.length && searched.value) return
-  if (hydrateCatalogFromCache(catalogScope.value === 'cn' ? 'cn' : 'hot')) {
-    prefetchCatalogScopes([catalogScope.value === 'cn' ? 'cn' : 'hot'], { force: true }).catch(() => {})
+  const scope = catalogScope.value === 'cn' ? 'cn' : 'hot'
+  if (hydrateCatalogFromCache(scope)) {
+    if (catalogNeedsNetwork(scope)) {
+      prefetchCatalogScopes([scope], { force: true }).catch(() => {})
+    }
     return
   }
   if (!searching.value) loadCatalog('hot').catch(() => {})
@@ -1750,18 +2130,37 @@ onMounted(async () => {
   updateClock()
   lcdMeterTimer = window.setInterval(tickLcdMeter, 160)
   clockTimer = window.setInterval(updateClock, 30000)
-  // 热门 / 国内都先读缓存；空闲时并行预载两档
+  document.addEventListener('fullscreenchange', syncScreenFullscreenState)
+  document.addEventListener('webkitfullscreenchange', syncScreenFullscreenState)
+  window.addEventListener('keydown', onRadioFullscreenKeydown)
+  // 热门目录 + 我的电台：先本地缓存秒开，再按需静默刷新
   hydrateCatalogFromCache('hot')
-  await loadStations()
+  hydrateStationsFromCache()
+  await loadStations({ silent: true })
   runIdle(() => {
-    prefetchCatalogScopes(['hot', 'cn'], { force: true }).catch(() => {})
+    prefetchCatalogScopes(['hot', 'cn'], { force: false }).catch(() => {})
   }, 900)
+})
+
+onActivated(() => {
+  // keep-alive 回访：有缓存就不挡 UI，后台轻量对齐
+  if (!stations.value.length) hydrateStationsFromCache()
+  loadStations({ silent: true }).catch(() => {})
+  if (!results.value.length) hydrateCatalogFromCache(catalogScope.value === 'cn' ? 'cn' : 'hot')
+})
+
+onDeactivated(() => {
+  exitAnyFullscreen().catch(() => {})
 })
 
 onUnmounted(() => {
   clearTimeout(toastTimer)
   clearInterval(lcdMeterTimer)
   clearInterval(clockTimer)
+  document.removeEventListener('fullscreenchange', syncScreenFullscreenState)
+  document.removeEventListener('webkitfullscreenchange', syncScreenFullscreenState)
+  window.removeEventListener('keydown', onRadioFullscreenKeydown)
+  exitAnyFullscreen().catch(() => {})
 })
 </script>
 
@@ -1788,16 +2187,19 @@ onUnmounted(() => {
   --rx-serif: var(--serif);
   --rx-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --rx-mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
-  --rx-dock-h: 90px;
+  --rx-dock-h: 96px;
   --rx-mobile-nav: var(--mobile-nav-height, 56px);
 
   position: relative;
   color: var(--rx-ink);
   background: transparent;
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
   width: 100%;
   box-sizing: border-box;
   overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding: 0 0 calc(var(--rx-dock-h) + 24px);
 }
 
@@ -1971,6 +2373,41 @@ html[data-theme="dark"] .signal-pill.buffering { color: #e0b35a; }
   text-transform: uppercase;
   color: var(--rx-muted-soft);
 }
+.fs-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fs-chip {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--rx-line);
+  background: color-mix(in srgb, var(--rx-cream) 88%, transparent);
+  color: var(--rx-ink);
+  line-height: 0;
+  font-size: 0;
+  cursor: pointer;
+  box-shadow: var(--panel-inset, inset 0 1px 0 rgba(255,255,255,0.5));
+}
+.fs-chip:hover { background: var(--rx-cream-deep); }
+.fs-chip.active {
+  border-color: rgba(169, 78, 49, 0.45);
+  background: color-mix(in srgb, var(--rx-accent) 16%, var(--rx-cream));
+  color: var(--rx-accent-deep, #8a3d2e);
+}
+.fs-chip svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
 .back-chip {
   height: 40px;
   padding: 0 14px;
@@ -1984,6 +2421,151 @@ html[data-theme="dark"] .signal-pill.buffering { color: #e0b35a; }
   box-shadow: var(--panel-inset, inset 0 1px 0 rgba(255,255,255,0.5));
 }
 .back-chip:hover { background: var(--rx-cream-deep); }
+
+/* 网页全屏：盖住侧栏 / 移动底栏；主区+播放坞一体铺满，避免中间大块空洞 */
+.radio-page.is-page-fullscreen,
+.radio-page:fullscreen,
+.radio-page:-webkit-full-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 9600;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(ellipse at top, rgba(255, 252, 246, 0.55), transparent 62%),
+    var(--rx-bg, var(--bg));
+  overflow: hidden;
+}
+.radio-page.is-page-fullscreen .rx-main,
+.radio-page:fullscreen .rx-main,
+.radio-page:-webkit-full-screen .rx-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 16px 40px 12px;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  box-sizing: border-box;
+}
+.radio-page.is-page-fullscreen .rx-footer,
+.radio-page:fullscreen .rx-footer,
+.radio-page:-webkit-full-screen .rx-footer {
+  display: none;
+}
+.radio-page.is-page-fullscreen .rx-dock,
+.radio-page:fullscreen .rx-dock,
+.radio-page:-webkit-full-screen .rx-dock {
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 0 40px calc(14px + env(safe-area-inset-bottom, 0px));
+  z-index: 20;
+  box-sizing: border-box;
+}
+.radio-page.is-page-fullscreen .dock-inner,
+.radio-page:fullscreen .dock-inner,
+.radio-page:-webkit-full-screen .dock-inner {
+  max-width: none;
+  margin: 0;
+  border-radius: 18px;
+}
+.radio-page.is-page-fullscreen .hero,
+.radio-page:fullscreen .hero,
+.radio-page:-webkit-full-screen .hero {
+  padding-top: 4px;
+  padding-bottom: 10px;
+}
+/* 全屏精简顶栏：只留电台内 Tab，可继续切换页面 */
+.rx-header.is-fs-compact {
+  flex: 0 0 auto;
+  justify-content: center;
+  padding: calc(10px + env(safe-area-inset-top, 0px)) 72px 8px 20px;
+  max-width: none;
+  width: 100%;
+  box-sizing: border-box;
+  z-index: 30;
+}
+.rx-header.is-fs-compact .brand,
+.rx-header.is-fs-compact .header-meta {
+  display: none !important;
+}
+.rx-header.is-fs-compact .pill-nav {
+  margin: 0;
+}
+.fs-float {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  right: calc(12px + env(safe-area-inset-right, 0px));
+  z-index: 9700;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.fs-float-btn {
+  box-sizing: border-box;
+  width: 40px;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  border-radius: 12px;
+  border: 1px solid rgba(216, 201, 180, 0.28);
+  background: rgba(28, 24, 20, 0.78);
+  color: #f3ebdc;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+  font-size: 0;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.7);
+}
+.fs-float-btn svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.fs-float-btn:hover {
+  background: rgba(58, 49, 40, 0.92);
+}
+.fs-float-btn.active {
+  border-color: rgba(179, 90, 53, 0.55);
+  color: #f0a58a;
+}
+html[data-theme="dark"] .radio-page.is-page-fullscreen,
+html[data-theme="dark"] .radio-page:fullscreen,
+html[data-theme="dark"] .radio-page:-webkit-full-screen {
+  background:
+    radial-gradient(ellipse at top, rgba(58, 49, 40, 0.55), transparent 62%),
+    var(--rx-bg, var(--bg));
+}
+html[data-theme="dark"] .fs-chip {
+  border-color: rgba(216, 201, 180, 0.28);
+  background: rgba(36, 30, 24, 0.92);
+  color: #f3ebdc;
+}
+html[data-theme="dark"] .fs-chip:hover {
+  background: rgba(58, 49, 40, 0.98);
+}
+html[data-theme="dark"] .fs-chip.active {
+  border-color: rgba(179, 90, 53, 0.55);
+  background: rgba(179, 90, 53, 0.18);
+  color: #f0a58a;
+}
 
 .dot {
   display: inline-block;
@@ -2759,7 +3341,7 @@ html[data-theme="dark"] .signal-pill.buffering { color: #e0b35a; }
   height: 34px;
   padding: 0;
   margin: 0;
-  border-radius: 50%;
+  border-radius: 10px;
   border: 1px solid #d5bea8;
   background: #f3e8d8;
   color: #8f7b64;
@@ -2771,11 +3353,6 @@ html[data-theme="dark"] .signal-pill.buffering { color: #e0b35a; }
 }
 .info-fav-btn .info-fav-icon {
   display: block;
-  width: 18px;
-  height: 18px;
-  /* 尖端偏下造成视觉上浮，略下移；左右已对称无需水平偏移 */
-  transform: translateY(1px);
-  overflow: visible;
 }
 .info-fav-btn:hover:not(:disabled) {
   background: #efe2d1;
@@ -2848,34 +3425,54 @@ html[data-theme="dark"] .signal-pill.buffering { color: #e0b35a; }
 .tag-row.one-line {
   display: block;
   margin-top: 8px;
-  min-height: 28px;
-  line-height: 28px;
+  min-height: 0;
+  line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .tag-chip {
-  border-radius: 6px;
-  border: 1px solid #d6c8b5;
-  background: #f4ebde;
-  padding: 5px 9px;
-  font-size: 10px;
-  letter-spacing: 0.05em;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(130, 109, 86, 0.12);
+  padding: 2px 7px;
+  font-size: 9px;
+  letter-spacing: 0.02em;
+  line-height: 1.35;
   color: #826d56;
 }
 .tag-row.one-line .tag-chip {
   display: inline-block;
   vertical-align: middle;
   margin-right: 6px;
-  max-width: 7.5em;
+  max-width: 6.5em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .tag-row.one-line .tag-chip:last-child { margin-right: 0; }
 .tag-chip.muted {
+  opacity: 0.55;
+  background: transparent;
+  padding-left: 0;
+  padding-right: 0;
+}
+/* 信息面板等非卡片区域仍可用稍大的标签行间距 */
+.info-panel .tag-chip,
+.signal-card .tag-chip {
+  border-radius: 6px;
+  border: 1px solid #d6c8b5;
+  background: #f4ebde;
+  padding: 5px 9px;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+}
+.info-panel .tag-chip.muted,
+.signal-card .tag-chip.muted {
   opacity: 0.7;
   border-style: dashed;
+  background: #f4ebde;
+  padding: 5px 9px;
 }
 .homepage-link {
   display: inline-block;
@@ -3237,6 +3834,26 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
   padding: 10px 14px;
   font-size: 11px;
 }
+.btn-ghost.sm.is-saved {
+  border-color: rgba(108, 88, 68, 0.55);
+  background: #3d342c;
+  color: #f4ebe0;
+}
+.btn-ghost.sm.is-saved:hover:not(:disabled) {
+  border-color: rgba(169, 78, 49, 0.55);
+  background: rgba(169, 78, 49, 0.16);
+  color: #8a3d2e;
+}
+.btn-ghost.danger {
+  color: #9a4a3a;
+  border-color: rgba(169, 78, 49, 0.45);
+  background: rgba(169, 78, 49, 0.08);
+}
+.btn-ghost.danger:hover:not(:disabled) {
+  background: rgba(169, 78, 49, 0.16);
+  border-color: rgba(169, 78, 49, 0.65);
+  color: #8a3d2e;
+}
 .btn-ghost:hover { background: #f2e7d8; border-color: #b9a488; }
 .btn-accent {
   border: 1px solid #9d4328;
@@ -3326,12 +3943,91 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
   margin-bottom: 16px;
   padding-bottom: 14px;
   border-bottom: 1px solid #dfd2c0;
+  flex-wrap: wrap;
+}
+.panel-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.btn-ghost.sm.danger {
+  color: #a34e31;
+  border-color: rgba(163, 78, 49, 0.45);
+  background: rgba(163, 78, 49, 0.08);
+}
+.btn-ghost.sm.danger:hover:not(:disabled) {
+  color: #8f3f26;
+  border-color: rgba(163, 78, 49, 0.7);
+  background: rgba(163, 78, 49, 0.14);
 }
 
 .station-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 16px;
+}
+.station-grid.selecting .station-card {
+  cursor: pointer;
+}
+.station-card.selected {
+  border-color: rgba(169, 78, 49, 0.55);
+  box-shadow: 0 0 0 1px rgba(169, 78, 49, 0.28);
+}
+.card-check {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: rgba(32, 24, 16, 0.62);
+  border: 1px solid rgba(255, 247, 233, 0.5);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+}
+.card-check input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--rx-accent, #b35a35);
+  cursor: pointer;
+}
+.card-fav-btn {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 3;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid rgba(243, 235, 220, 0.22);
+  background: rgba(58, 49, 40, 0.88);
+  color: #f3ebdc;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transition: transform 0.12s ease, background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.card-fav-btn :deep(.favorite-icon) {
+  display: block;
+}
+.card-fav-btn.on {
+  color: #f3ebdc;
+  border-color: rgba(243, 235, 220, 0.28);
+  background: rgba(58, 49, 40, 0.92);
+}
+.card-fav-btn:hover {
+  transform: scale(1.05);
+  background: rgba(74, 63, 50, 0.95);
+  border-color: rgba(243, 235, 220, 0.4);
 }
 .station-card {
   display: flex;
@@ -3511,15 +4207,24 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
 /* Directory */
 .dir-hero {
   position: relative;
-  overflow: hidden;
+  /* 允许搜索历史下拉溢出，否则会被裁切并与下方「热门/国内」叠在一起 */
+  overflow: visible;
   border-radius: 32px;
   background: var(--rx-dark);
   color: #f2eadb;
   padding: 28px 32px;
   box-shadow: 0 30px 60px -38px rgba(37, 43, 33, 0.95);
+  z-index: 8;
 }
 .dir-hero-rings {
   pointer-events: none;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.dir-hero-rings::before {
+  content: '';
   position: absolute;
   right: -100px;
   top: -120px;
@@ -3529,7 +4234,7 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
   border: 1px solid rgba(229, 216, 192, 0.1);
   box-shadow: 0 0 0 70px rgba(229, 216, 192, 0.05);
 }
-.dir-hero-grid { position: relative; }
+.dir-hero-grid { position: relative; z-index: 1; }
 .dir-hero-lead {
   margin: 16px 0 0;
   max-width: 560px;
@@ -3548,8 +4253,23 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
   background: #f8f1e5;
   padding: 6px;
   box-shadow: 0 15px 30px -24px rgba(0, 0, 0, 0.7);
+  position: relative;
+  z-index: 12;
 }
-.dir-search input {
+.dir-search :deep(.search-input) {
+  flex: 1;
+  min-width: 0;
+  /* 让历史面板相对整个搜索框定位，盖住下方筛选条 */
+  position: static;
+}
+.dir-search :deep(.dir-search-input),
+.dir-search :deep(.clearable-input) {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.dir-search :deep(input) {
   flex: 1;
   min-width: 0;
   height: 42px;
@@ -3560,7 +4280,40 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
   color: #44362a;
   outline: none;
 }
-.dir-search button {
+.dir-search :deep(.search-history-panel) {
+  left: 0;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 80;
+  border-radius: 14px;
+  border: 1px solid rgba(232, 221, 200, 0.22);
+  background: #2a241c;
+  box-shadow: 0 22px 48px -18px rgba(0, 0, 0, 0.78);
+  color: #e8dcc8;
+}
+.dir-search :deep(.search-history-head),
+.dir-search :deep(.search-history-title) {
+  background: #2a241c;
+  color: #c9b89f;
+}
+.dir-search :deep(.search-history-clear-all) {
+  border-color: rgba(232, 221, 200, 0.22);
+  background: rgba(58, 49, 40, 0.95);
+  color: #e8dcc8;
+}
+.dir-search :deep(.search-history-pick) {
+  background: rgba(74, 63, 50, 0.95);
+  color: #f3ebdc;
+}
+.dir-search :deep(.search-history-pick:hover) {
+  background: rgba(94, 78, 60, 0.98);
+}
+.dir-search :deep(.search-history-remove) {
+  background: #1c1814;
+  color: #e8dcc8;
+  box-shadow: 0 0 0 1px rgba(232, 221, 200, 0.28);
+}
+.dir-search > button[type="submit"] {
   border: 0;
   border-radius: 12px;
   background: var(--rx-accent-deep);
@@ -3570,8 +4323,9 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
   font-weight: 600;
   letter-spacing: 0.04em;
   cursor: pointer;
+  flex-shrink: 0;
 }
-.dir-search button:disabled { opacity: 0.6; cursor: not-allowed; }
+.dir-search > button[type="submit"]:disabled { opacity: 0.6; cursor: not-allowed; }
 .dir-meta {
   margin-top: 18px;
   display: flex;
@@ -3583,7 +4337,7 @@ html[data-theme="light"] .dir-footer-cta .eyebrow-sm {
 }
 .dir-meta span { display: inline-flex; align-items: center; gap: 8px; }
 
-.dir-section { margin-top: 22px; }
+.dir-section { margin-top: 22px; position: relative; z-index: 1; }
 .dir-toolbar {
   display: flex;
   align-items: center;
@@ -3704,15 +4458,17 @@ html[data-theme="dark"] .filter-chip.refresh:hover:not(:disabled) {
 }
 .rx-footer p { margin: 0; }
 
-/* —— Dock —— */
+/* —— Dock（与全局 PlayerBar 同策略：fixed + 避让侧栏/手机底栏） —— */
 .rx-dock {
   position: fixed;
-  left: 0;
+  left: var(--sidebar-width, 0px);
   right: 0;
   bottom: 0;
-  z-index: 40;
+  z-index: 115;
   padding: 0 12px calc(10px + env(safe-area-inset-bottom, 0px));
   pointer-events: none;
+  transition: left 0.22s ease;
+  box-sizing: border-box;
 }
 .dock-inner {
   pointer-events: auto;
@@ -3727,6 +4483,7 @@ html[data-theme="dark"] .filter-chip.refresh:hover:not(:disabled) {
   padding: 12px 14px;
   box-shadow: 0 18px 50px -20px rgba(50, 37, 25, 0.58), inset 0 1px 0 #fff;
   backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
 .dock-left {
   display: flex;
@@ -4041,16 +4798,42 @@ html[data-theme="dark"] .edit-foot { border-top-color: var(--rx-line); }
 
 @media (max-width: 768px) {
   .radio-page {
-    --rx-dock-h: 72px;
-    padding-bottom: calc(var(--rx-dock-h) + var(--rx-mobile-nav) + env(safe-area-inset-bottom, 0px) + 8px);
+    --rx-dock-h: 78px;
+    /* 顶栏由 App 预留；底栏为播放坞 + 手机 Tab */
+    height: auto;
+    min-height: 100%;
+    max-height: none;
+    padding-bottom: calc(var(--rx-dock-h) + var(--mobile-nav-height, 56px) + env(safe-area-inset-bottom, 0px) + 12px);
+  }
+  .radio-page.is-page-fullscreen,
+  .radio-page:fullscreen,
+  .radio-page:-webkit-full-screen {
+    height: 100dvh;
+    max-height: 100dvh;
+    padding-bottom: 0;
+  }
+  .radio-page.is-page-fullscreen .rx-main,
+  .radio-page:fullscreen .rx-main,
+  .radio-page:-webkit-full-screen .rx-main {
+    padding: 10px 12px 8px;
+  }
+  .radio-page.is-page-fullscreen .rx-dock,
+  .radio-page:fullscreen .rx-dock,
+  .radio-page:-webkit-full-screen .rx-dock {
+    bottom: auto;
+    padding: 0 12px calc(10px + env(safe-area-inset-bottom, 0px));
   }
   .clock-block,
   .brand-en,
   .hero .eyebrow,
   .hero-lead { display: none; }
   .rx-dock {
-    bottom: calc(var(--rx-mobile-nav) + env(safe-area-inset-bottom, 0px));
+    left: 0;
+    right: 0;
+    /* 用全局 token，避免依赖仅在 .radio-page 上的 --rx-mobile-nav */
+    bottom: calc(var(--mobile-nav-height, 56px) + env(safe-area-inset-bottom, 0px));
     padding: 0 10px 8px;
+    z-index: 115;
   }
   .desktop-only { display: none !important; }
   .rx-header {
@@ -4064,6 +4847,18 @@ html[data-theme="dark"] .edit-foot { border-top-color: var(--rx-line); }
     gap: 8px;
     background: color-mix(in srgb, var(--rx-bg) 92%, transparent);
     backdrop-filter: blur(12px);
+  }
+  .rx-header.is-fs-compact {
+    display: flex;
+    justify-content: center;
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 56px 6px 12px;
+    background: color-mix(in srgb, var(--rx-bg) 92%, transparent);
+  }
+  .rx-header.is-fs-compact .pill-nav {
+    order: 0;
+    grid-column: auto;
+    width: 100%;
+    max-width: 420px;
   }
   .header-meta { margin-left: 0; }
   .brand { min-width: 0; }
@@ -4091,6 +4886,11 @@ html[data-theme="dark"] .edit-foot { border-top-color: var(--rx-line); }
     letter-spacing: 0;
   }
   .back-chip { height: 36px; padding: 0 12px; font-size: 13px; }
+  .fs-chip {
+    width: 36px;
+    height: 36px;
+  }
+  .fs-actions { gap: 4px; }
   .rx-main { padding: 0 12px 16px; }
   .hero { padding: 6px 0 12px; gap: 12px; }
   .hero-title, .tab-title { margin-top: 0; font-size: 26px; }
@@ -4140,9 +4940,21 @@ html[data-theme="dark"] .edit-foot { border-top-color: var(--rx-line); }
   .mine-layout { display: block; }
   .station-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .card-art { height: 112px; }
+  .card-body { padding: 10px 10px 12px; }
+  .card-name { font-size: 13px; }
+  .card-category { margin-top: 4px; font-size: 11px; }
+  .station-card .tag-row.one-line { margin-top: 6px; }
   .card-actions { gap: 6px; padding-top: 8px; }
   .card-actions .btn-ghost.sm,
   .card-actions .btn-play { padding: 8px 6px; font-size: 12px; }
+  .panel-toolbar-actions {
+    width: 100%;
+    justify-content: stretch;
+  }
+  .panel-toolbar-actions .btn-ghost.sm {
+    flex: 1;
+    min-height: 40px;
+  }
   .rx-footer {
     flex-direction: column;
     align-items: flex-start;
@@ -4292,9 +5104,9 @@ html[data-theme="dark"] .info-cell { border-bottom-color: var(--rx-line-soft); }
 html[data-theme="dark"] .info-cell .k { color: var(--rx-muted-soft); }
 html[data-theme="dark"] .info-cell .v { color: var(--rx-ink); }
 html[data-theme="dark"] .tag-chip {
-  border-color: var(--rx-line);
-  background: var(--rx-cream-deep);
-  color: var(--rx-muted);
+  border: 0;
+  background: rgba(216, 201, 180, 0.12);
+  color: #c9b89f;
 }
 html[data-theme="dark"] .signal-card {
   border-color: var(--rx-line);
@@ -4350,11 +5162,29 @@ html[data-theme="dark"] .dock-btn:hover:not(:disabled) {
   background: var(--bg-hover);
   border-color: var(--rx-line);
 }
+/* 暗色通用 .dock-btn 特异性更高，需单独保住播放键琥珀填充 */
+html[data-theme="dark"] .dock-btn.play {
+  border-color: #9e4328;
+  background: linear-gradient(180deg, #c96b46, #a74a2d);
+  color: #fff7e9;
+  box-shadow: 0 5px 12px -5px rgba(137, 57, 33, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+html[data-theme="dark"] .dock-btn.play:hover:not(:disabled) {
+  background: linear-gradient(180deg, #d07450, #b35333);
+  border-color: #9e4328;
+  transform: translateY(-1px);
+}
 html[data-theme="dark"] .dock-signal { color: var(--rx-muted-soft); }
+html[data-theme="dark"] .dock-signal .signal-bars.sm i {
+  background: rgba(179, 90, 53, 0.75);
+}
 html[data-theme="dark"] .dock-onair {
   border-left-color: var(--rx-line);
   color: var(--rx-muted);
 }
+html[data-theme="dark"] .dock-onair.on { color: var(--rx-accent-hot); }
+html[data-theme="dark"] .dock-onair.on .dot { background: var(--rx-accent); }
+html[data-theme="dark"] .dock-status .dot.on { background: var(--rx-accent); }
 
 /* 暗黑：电台卡片正文 / 标签 / 按钮对比度 */
 html[data-theme="dark"] .station-card {
@@ -4375,9 +5205,23 @@ html[data-theme="dark"] .pulse-dot {
   background: #7a6a55;
 }
 html[data-theme="dark"] .tag-chip {
-  border-color: rgba(216, 201, 180, 0.28);
+  border: 0;
+  background: rgba(216, 201, 180, 0.12);
+  color: #c9b89f;
+}
+html[data-theme="dark"] .tag-chip.muted {
+  background: transparent;
+}
+html[data-theme="dark"] .info-panel .tag-chip,
+html[data-theme="dark"] .signal-card .tag-chip {
+  border: 1px solid rgba(216, 201, 180, 0.28);
   background: rgba(58, 49, 40, 0.9);
   color: #d8c9b4;
+}
+html[data-theme="dark"] .info-panel .tag-chip.muted,
+html[data-theme="dark"] .signal-card .tag-chip.muted {
+  border-style: dashed;
+  background: rgba(58, 49, 40, 0.9);
 }
 html[data-theme="dark"] .btn-ghost,
 html[data-theme="dark"] .btn-ghost.sm {
@@ -4389,6 +5233,43 @@ html[data-theme="dark"] .btn-ghost:hover,
 html[data-theme="dark"] .btn-ghost.sm:hover {
   background: rgba(74, 63, 50, 0.98);
   border-color: rgba(216, 201, 180, 0.48);
+}
+html[data-theme="dark"] .btn-ghost.sm.is-saved {
+  border-color: rgba(232, 220, 200, 0.55);
+  background: rgba(32, 27, 22, 0.95);
+  color: #f4ebe0;
+}
+html[data-theme="dark"] .btn-ghost.sm.is-saved:hover:not(:disabled) {
+  border-color: rgba(179, 90, 53, 0.7);
+  background: rgba(179, 90, 53, 0.18);
+  color: #f0a58a;
+}
+html[data-theme="dark"] .btn-ghost.sm.danger {
+  color: #e08a6a;
+  border-color: rgba(179, 90, 53, 0.55);
+  background: rgba(179, 90, 53, 0.14);
+}
+html[data-theme="dark"] .btn-ghost.sm.danger:hover:not(:disabled) {
+  color: #f0a58a;
+  border-color: rgba(179, 90, 53, 0.75);
+  background: rgba(179, 90, 53, 0.22);
+}
+html[data-theme="dark"] .station-card.selected {
+  border-color: rgba(179, 90, 53, 0.65);
+  box-shadow: 0 0 0 1px rgba(179, 90, 53, 0.35);
+}
+html[data-theme="dark"] .card-check {
+  background: rgba(12, 8, 4, 0.72);
+  border-color: rgba(243, 235, 220, 0.35);
+}
+html[data-theme="dark"] .card-fav-btn {
+  background: rgba(58, 49, 40, 0.92);
+  border-color: rgba(243, 235, 220, 0.22);
+  color: #f3ebdc;
+}
+html[data-theme="dark"] .card-fav-btn.on {
+  color: #f3ebdc;
+  border-color: rgba(243, 235, 220, 0.28);
 }
 html[data-theme="dark"] .btn-play {
   color: #fff7e9;

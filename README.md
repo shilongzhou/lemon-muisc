@@ -46,7 +46,7 @@
 | **搜索** | `search2` / `search3`：有关键词时本地优先，再用已启用音源的网络结果填满名额 |
 | **播客** | 对齐 **OpenSubsonic 官方播客协议**（`getPodcasts` / `getPodcastEpisode` / 续听等），数据来自 Web 播客订阅 |
 | **情绪地图** | 柠檬扩展 `moodMap`：`getMoodMap`（分类/标签+歌曲数）、`getMoodSongs`（按分类或标签分页取曲） |
-| **歌曲发现（自定义）** | 扩展 `songLists` / `dailyMix`：`getNewestSongs`、`getRecentSongs`、`getDailyMix`（非 OpenSubsonic 标准，需客户端主动对接） |
+| **歌曲发现（自定义）** | 扩展 `songLists` / `playHistory` / `playRank` / `dailyMix`：最近播放歌曲/歌手、播放最多、每日推荐（专辑级 recent/frequent 走标准 `getAlbumList2`；需客户端主动对接自定义扩展） |
 | **转码** | APE / DSD 等难播格式尽量转 MP3；客户端可传 `maxBitRate` / `format=mp3`（需主机 ffmpeg） |
 | **统计** | 走 `/rest` 即计入 Subsonic 用户数，无需 `X-Lemon-Client` |
 
@@ -54,7 +54,7 @@
 
 ### 适配箭头音乐
 
-[箭头音乐（Amcfy）](https://github.com/amcfy-music/amcfy-music) 可按 Subsonic 连接柠檬听曲库与播客；播客请走 **OpenSubsonic 播客协议**（见上）。歌词 / 封面 / 艺人头像 / 简介还可在箭头里用 `amcfy://app/api` 深链挂自定义来源，柠檬侧填法见 [docs/subsonic.md#media-apis](docs/subsonic.md#media-apis)。
+[箭头音乐（Amcfy Music Player）](https://www.amcfy.com/) 是面向 NAS 的全平台播放器，覆盖 **iOS、Android、TV、车机、Windows、macOS、鸿蒙、Linux**。用 **Subsonic / OpenSubsonic** 接入柠檬即可听本机曲库与播客（播客走官方 OpenSubsonic 协议，见上）。官网：[amcfy.com](https://www.amcfy.com/) · 仓库：[amcfy-music/amcfy-music](https://github.com/amcfy-music/amcfy-music)。歌词 / 封面 / 艺人头像 / 简介还可在箭头里用 `amcfy://app/api` 深链挂自定义来源，柠檬侧填法见 [docs/subsonic.md#media-apis](docs/subsonic.md#media-apis)。
 
 QQ 互动群「飞牛柠檬🍋muisc」（2群号 **1104393408**）  
 ![2群](docs/screenshots/QQ2.PNG)
@@ -134,7 +134,7 @@ QQ 互动群「飞牛柠檬🍋muisc」（2群号 **1104393408**）
 - Web **播客**页：订阅 RSS、浏览频道与单集、独立播客试听队列（与歌曲 / 心情队列互不混用）
 - 播放进度服务端保存，Web 与 Subsonic 客户端可**跨端续听**
 - 第三方客户端通过 **OpenSubsonic 播客协议**读取同一套订阅（`getPodcasts` / `getPodcastEpisode` 等），说明见 [docs/subsonic.md#podcast-api](docs/subsonic.md#podcast-api)
-- 与 [箭头音乐](https://github.com/amcfy-music/amcfy-music) 已按官方播客协议对接；实验性 Audiobookshelf 兼容层一般不必再开
+- 与 [箭头音乐](https://www.amcfy.com/) 已按官方播客协议对接；实验性 Audiobookshelf 兼容层一般不必再开
 
 ### 网络电台
 
@@ -387,10 +387,10 @@ https://github.com/jia070310/lemon-muisc
 
 - 音源脚本需自行准备，**本仓库不内置任何第三方平台音源**。
 - 项目定位为 NAS / 自托管上的个人音乐整理与播放工具；基于落雪音乐修改，无官方从属关系。
-- 感谢 **[箭头音乐](https://github.com/amcfy-music/amcfy-music) 作者** 完成对柠檬的 **OpenSubsonic 播客适配**，让箭头端可直接听柠檬订阅的播客并续听进度。
+- 感谢 **[箭头音乐](https://www.amcfy.com/) 作者** 完成对柠檬的 **OpenSubsonic 播客适配**，让箭头端可直接听柠檬订阅的播客并续听进度。
 - 感谢老朋友 **狗哥**（QQ `390517840`）作为群管的热心肠，促成了柠檬与箭头之间的播客适配落地。
 - 感谢所有提交建议、反馈 Bug、以及提交 PR 的朋友——篇幅所限，这里就不一一列举了；你们的反馈与贡献让柠檬越来越好。
-- 社区客户端：iOS [@liangddyy/lemon-music-ios](https://github.com/liangddyy/lemon-music-ios)、Android [@zyhub/LMplayer](https://github.com/zyhub/LMplayer)；代码贡献致谢 [@theroad](https://github.com/theroad)（[#18](https://github.com/jia070310/lemon-muisc/pull/18)）等。
+- 社区客户端：iOS [@liangddyy/lemon-music-ios](https://github.com/liangddyy/lemon-music-ios)、Android [@zyhub/LMplayer](https://github.com/zyhub/LMplayer)；全平台 Subsonic 客户端 [箭头音乐](https://www.amcfy.com/)；代码贡献致谢 [@theroad](https://github.com/theroad)（[#18](https://github.com/jia070310/lemon-muisc/pull/18)）等。
 - 仅供个人合法使用。请确保你对所管理的音乐拥有相应权利，并遵守当地法律与各平台条款。
 
 ### 赞赏支持

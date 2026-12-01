@@ -16,37 +16,49 @@
         </div>
         <p v-if="feed.description" class="hero-desc">{{ feed.description }}</p>
         <div class="hero-actions">
-          <button class="btn-primary btn-sm play-btn" type="button" :disabled="!tracks.length" @click="playAll">
-            <span class="play-label-full">从最新播放</span>
-            <span class="play-label-short">播放</span>
-          </button>
-          <button
-            class="btn-ghost btn-sm"
-            type="button"
-            :disabled="favBusy"
-            @click="toggleFeedFavorite"
-          >
-            <span class="act-full">{{ feed.favorited ? '★ 已收藏频道' : '☆ 收藏频道' }}</span>
-            <span class="act-short">{{ feed.favorited ? '★ 已藏' : '☆ 收藏' }}</span>
-          </button>
-          <button class="btn-ghost btn-sm" type="button" @click="openEdit">
-            <span class="act-full">编辑订阅</span>
-            <span class="act-short">编辑</span>
-          </button>
-          <button
-            class="btn-ghost btn-sm"
-            type="button"
-            :disabled="refreshing"
-            title="重新请求 RSS，拉取最新节目"
-            @click="onRefresh"
-          >
-            <span class="act-full">{{ refreshing ? '拉取中…' : '拉取最新' }}</span>
-            <span class="act-short">{{ refreshing ? '拉取中' : '刷新' }}</span>
-          </button>
-          <button class="btn-ghost btn-sm" type="button" @click="onUnsubscribe">
-            <span class="act-full">取消订阅</span>
-            <span class="act-short">退订</span>
-          </button>
+          <div class="hero-actions-main">
+            <button class="btn-primary btn-sm play-btn" type="button" :disabled="!tracks.length" @click="playAll">
+              <span class="play-label-full">从最新播放</span>
+              <span class="play-label-short">播放</span>
+            </button>
+            <button
+              class="btn-ghost btn-sm"
+              type="button"
+              :disabled="favBusy"
+              @click="toggleFeedFavorite"
+            >
+              <span class="act-full">{{ feed.favorited ? '★ 已收藏频道' : '☆ 收藏频道' }}</span>
+              <span class="act-short">{{ feed.favorited ? '★ 已藏' : '☆ 收藏' }}</span>
+            </button>
+            <button
+              class="btn-ghost btn-sm hero-more-btn"
+              type="button"
+              :aria-expanded="heroMoreOpen"
+              @click="heroMoreOpen = !heroMoreOpen"
+            >
+              {{ heroMoreOpen ? '收起' : '更多' }}
+            </button>
+          </div>
+          <div class="hero-actions-more" :class="{ open: heroMoreOpen }">
+            <button class="btn-ghost btn-sm" type="button" @click="openEdit">
+              <span class="act-full">编辑订阅</span>
+              <span class="act-short">编辑</span>
+            </button>
+            <button
+              class="btn-ghost btn-sm"
+              type="button"
+              :disabled="refreshing"
+              title="重新请求 RSS，拉取最新节目"
+              @click="onRefresh"
+            >
+              <span class="act-full">{{ refreshing ? '拉取中…' : '拉取最新' }}</span>
+              <span class="act-short">{{ refreshing ? '拉取中' : '刷新' }}</span>
+            </button>
+            <button class="btn-ghost btn-sm" type="button" @click="onUnsubscribe">
+              <span class="act-full">取消订阅</span>
+              <span class="act-short">退订</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -57,19 +69,6 @@
     <div v-if="loading && !episodes.length" class="empty card">正在读取节目…</div>
     <div v-else-if="!episodes.length" class="empty card">没有可播放的音频节目</div>
     <template v-else>
-      <div class="ep-toolbar">
-        <span class="ep-range">{{ pageRangeText }}</span>
-        <ListPager
-          :page="page"
-          :page-size="PAGE_SIZE"
-          :total="total"
-          :show-size="false"
-          :show-ends="true"
-          :show-jump="true"
-          aria-label="播客节目分页"
-          @change-page="onPageChange"
-        />
-      </div>
       <div class="ep-list" :class="{ 'is-loading': loading }">
         <div
           v-for="(ep, i) in episodes"
@@ -181,6 +180,8 @@ import { appConfirm } from '../stores/appDialog.js'
 import { startPlayTracks } from '../stores/player.js'
 import { toPlayableCoverUrl } from '../utils/coverDisplay.js'
 
+defineOptions({ name: 'PodcastFeed' })
+
 const PAGE_SIZE = 20
 const route = useRoute()
 const router = useRouter()
@@ -196,6 +197,7 @@ const jumpBusy = ref(false)
 const canScrollUp = ref(false)
 const canScrollDown = ref(false)
 const editOpen = ref(false)
+const heroMoreOpen = ref(false)
 const error = ref('')
 const toast = ref('')
 let scrollTarget = null
@@ -499,7 +501,10 @@ async function onUnsubscribe() {
   }
 }
 
-watch(() => route.params.id, () => { loadPage(1) })
+watch(() => route.params.id, () => {
+  heroMoreOpen.value = false
+  loadPage(1)
+})
 watch([episodes, page, total], () => {
   nextTick(() => {
     bindScrollTarget()
@@ -662,6 +667,12 @@ onUnmounted(() => {
   gap: 8px;
   align-items: center;
 }
+/* 大屏：子项摊平到同一行，全部操作直接展示 */
+.hero-actions-main,
+.hero-actions-more {
+  display: contents;
+}
+.hero-more-btn { display: none; }
 .play-btn { min-width: 88px; }
 .play-label-short { display: none; }
 .act-short { display: none; }
@@ -760,33 +771,44 @@ onUnmounted(() => {
     line-height: 1.45;
   }
   .hero-actions {
+    flex-direction: column;
+    align-items: stretch;
+    flex-wrap: nowrap;
+  }
+  .hero-actions-main,
+  .hero-actions-more.open {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
     gap: 8px;
   }
-  .hero-actions .btn-sm {
+  .hero-actions-more { display: none; }
+  .hero-more-btn { display: inline-flex; }
+  .hero-actions-main .btn-sm,
+  .hero-actions-more .btn-sm {
     width: 100%;
+    min-width: 0;
     height: 36px;
     padding: 0 8px;
     font-size: 13px;
-    min-width: 0;
+    justify-content: center;
   }
   .play-btn { min-width: 0; }
   .play-label-full { display: none; }
   .play-label-short { display: inline; }
   .act-full { display: none; }
   .act-short { display: inline; }
-  .ep-toolbar {
+  .ep-toolbar-bottom {
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
-    margin: 2px 0 8px;
+    margin: 10px 0 4px;
   }
-  .ep-toolbar :deep(.list-pager) {
+  .ep-toolbar-bottom :deep(.list-pager) {
     justify-content: center;
     width: 100%;
   }
-  .ep-toolbar :deep(.list-pager-jump) {
+  .ep-toolbar-bottom :deep(.list-pager-jump) {
     width: 100%;
     justify-content: center;
   }

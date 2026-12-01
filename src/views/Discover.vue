@@ -1891,10 +1891,10 @@ function showToast(text, type = 'info') {
   .song-list-body :deep(.song-time) { display: none; }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 1100px) {
   .playlist-song-grid {
     grid-template-columns: 1fr;
-    gap: 2px;
+    gap: 4px;
     padding: 6px 8px 10px;
   }
 }

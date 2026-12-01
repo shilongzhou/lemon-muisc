@@ -254,7 +254,14 @@
       </div>
     </div>
 
-    <main class="content" :class="{ 'content-fixed': isTagPage || isMoodPage || isSettingsPage || isRadioPage, 'content-navigating': isRouteLoading }">
+    <main
+      class="content"
+      :class="{
+        'content-fixed': isTagPage || isMoodPage || isSettingsPage || isRadioPage,
+        'content-navigating': isRouteLoading,
+        'has-route-skeleton': showRouteSkeleton,
+      }"
+    >
       <div v-if="isRouteLoading" class="route-loading-bar" aria-hidden="true" />
       <div class="route-view-host">
         <router-view v-slot="{ Component }">
@@ -513,35 +520,36 @@
         <span>音乐库</span>
       </router-link>
       <router-link
-        to="/library/mood"
+        to="/podcasts"
         class="tab-item"
-        :class="{ active: isMoodPage, pending: navPending('/library/mood') }"
-        @click="onNavIntent('/library/mood')"
-        @touchstart.passive="onTabPrefetch('/library/mood')"
-        @mousedown="onTabPrefetch('/library/mood')"
+        :class="{ active: isPodcastNav, pending: navPending('/podcasts') }"
+        @click="onNavIntent('/podcasts')"
+        @touchstart.passive="onTabPrefetch('/podcasts')"
+        @mousedown="onTabPrefetch('/podcasts')"
       >
-        <svg class="mood-map-icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path fill="#E53935" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
-          <path fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M4.8 12h3.2l1.35-3.3 2.15 6.6 1.4-3.3h6.3"/>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/>
+          <circle cx="12" cy="12" r="5.4" fill="none" stroke="currentColor" stroke-width="2"/>
+          <circle cx="12" cy="10" r="1.85" fill="currentColor"/>
+          <path fill="currentColor" d="M8.55 18.9c.55-2.35 1.85-3.55 3.45-3.55s2.9 1.2 3.45 3.55C14.35 20.25 13.3 21 12 21s-2.35-.75-3.45-2.1z"/>
         </svg>
-        <span>情绪</span>
+        <span>播客</span>
       </router-link>
       <router-link
-        v-if="canUseDownload"
-        to="/download"
+        to="/radio"
         class="tab-item"
-        active-class="active"
-        :class="{ pending: navPending('/download') }"
-        :title="downloadNavTitle"
-        @click="onNavIntent('/download')"
-        @touchstart.passive="onTabPrefetch('/download')"
-        @mousedown="onTabPrefetch('/download')"
+        :class="{ active: isRadioNav, pending: navPending('/radio') }"
+        @click="onNavIntent('/radio')"
+        @touchstart.passive="onTabPrefetch('/radio')"
+        @mousedown="onTabPrefetch('/radio')"
       >
-        <span class="tab-icon-wrap">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          <span v-if="activeDownloadBadgeText" class="tab-count-badge">{{ activeDownloadBadgeText }}</span>
-        </span>
-        <span>下载</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 8.5 12.5 4l1.8 3.2"/>
+          <rect x="2.5" y="9" width="19" height="11.5" rx="2.2"/>
+          <circle cx="8.2" cy="14.8" r="2.4"/>
+          <path d="M13.5 12.5h5M13.5 15h5M13.5 17.5h3.5"/>
+        </svg>
+        <span>电台</span>
       </router-link>
       <div class="tab-more-wrap" ref="mobileMoreRef">
         <button
@@ -576,36 +584,34 @@
             </span>
           </router-link>
           <router-link
-            to="/podcasts"
+            to="/library/mood"
             class="mobile-more-item"
-            :class="{ active: isPodcastNav }"
+            :class="{ active: isMoodPage }"
             role="menuitem"
-            @click="onNavIntent('/podcasts'); closeMobileMore()"
-            @touchstart.passive="onTabPrefetch('/podcasts')"
+            @click="onNavIntent('/library/mood'); closeMobileMore()"
+            @touchstart.passive="onTabPrefetch('/library/mood')"
           >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/>
-              <circle cx="12" cy="12" r="5.4" fill="none" stroke="currentColor" stroke-width="2"/>
-              <circle cx="12" cy="10" r="1.85" fill="currentColor"/>
-              <path fill="currentColor" d="M8.55 18.9c.55-2.35 1.85-3.55 3.45-3.55s2.9 1.2 3.45 3.55C14.35 20.25 13.3 21 12 21s-2.35-.75-3.45-2.1z"/>
+            <svg class="mood-map-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#E53935" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
+              <path fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M4.8 12h3.2l1.35-3.3 2.15 6.6 1.4-3.3h6.3"/>
             </svg>
-            <span>播客</span>
+            <span>情绪</span>
           </router-link>
           <router-link
-            to="/radio"
+            v-if="canUseDownload"
+            to="/download"
             class="mobile-more-item"
-            :class="{ active: isRadioNav }"
+            active-class="active"
             role="menuitem"
-            @click="onNavIntent('/radio'); closeMobileMore()"
-            @touchstart.passive="onTabPrefetch('/radio')"
+            :title="downloadNavTitle"
+            @click="onNavIntent('/download'); closeMobileMore()"
+            @touchstart.passive="onTabPrefetch('/download')"
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M5 8.5 12.5 4l1.8 3.2"/>
-              <rect x="2.5" y="9" width="19" height="11.5" rx="2.2"/>
-              <circle cx="8.2" cy="14.8" r="2.4"/>
-              <path d="M13.5 12.5h5M13.5 15h5M13.5 17.5h3.5"/>
-            </svg>
-            <span>网络电台</span>
+            <span class="tab-icon-wrap">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span v-if="activeDownloadBadgeText" class="tab-count-badge">{{ activeDownloadBadgeText }}</span>
+            </span>
+            <span>下载</span>
           </router-link>
           <router-link
             to="/file-manager"
@@ -698,7 +704,7 @@ import {
   isAuthenticated, needsSetup,
 } from './utils/auth.js'
 import { useRouter } from 'vue-router'
-import { applyTheme, theme, THEME_KEY, COLOR_SCHEME_KEY, CUSTOM_COLOR_KEY } from './utils/theme.js'
+import { applyTheme, theme, THEME_KEY, COLOR_SCHEME_KEY, CUSTOM_COLOR_KEY, colorScheme } from './utils/theme.js'
 import {
   applyLyricColors,
   LYRIC_PRESET_KEY,
@@ -710,7 +716,7 @@ import {
   playlistPickTarget, stopPlaylistPick,
   initLibraryHotReload, initLibraryUserData, resetLibraryUserData, libraryHotNotice, clearLibraryHotNotice,
   loadLibrarySongColumns, loadLibraryHotUpdateSetting, libraryTrackTotal,
-  refreshLibraryTrackTotal, hydrateLibrarySnapshot,
+  refreshLibraryTrackTotal,
 } from './stores/library.js'
 import {
   tagMatchRunning, tagMatchProgress, tagMatchResult, clearTagMatchResult,
@@ -747,8 +753,8 @@ import {
   clearDownloadForbiddenPrompt,
 } from './stores/downloadGuard.js'
 import {
-  isRouteLoading, pendingRoutePage, MAIN_TAB_NAMES,
-  prefetchRoute, startRouteLoading,
+  isRouteLoading, showRouteSkeletonOverlay, pendingRoutePage, MAIN_TAB_NAMES,
+  prefetchRoute, prefetchMainTabs, startRouteLoading,
 } from './stores/navigation.js'
 import {
   activeDownloadCount,
@@ -772,11 +778,14 @@ function toggleSidebar() {
   try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, sidebarCollapsed.value ? '1' : '0') } catch {}
 }
 const isPublicPage = computed(() => ['Login', 'ChangeDefaultAccount', 'AuthCallback'].includes(route.name))
+/** 本地已有 token 时先出壳+骨架，不等 /api/auth 回来再闪一下空白 */
 const showAppShell = computed(() => (
-  isAuthReady.value
-  && !isPublicPage.value
+  !isPublicPage.value
   && !needsSetup.value
-  && isAuthenticated.value
+  && (
+    (isAuthReady.value && isAuthenticated.value)
+    || (!isAuthReady.value && Boolean(getToken()))
+  )
 ))
 const showAuthSplash = computed(() => !isPublicPage.value && !showAppShell.value)
 const isFileManagerNav = computed(() => (
@@ -800,8 +809,8 @@ const isPodcastNav = computed(() => route.path === '/podcasts' || route.path.sta
 const isRadioNav = computed(() => route.path === '/radio' || route.path.startsWith('/radio/'))
 const isMobileMoreNav = computed(() => (
   isFileManagerNav.value
-  || isPodcastNav.value
-  || isRadioNav.value
+  || isMoodPage.value
+  || route.path === '/download'
   || route.path === '/settings'
   || route.path === '/about'
 ))
@@ -810,7 +819,7 @@ const downloadNavTitle = computed(() => (
     ? `下载（进行中 ${activeDownloadCount.value}）`
     : '下载'
 ))
-const showRouteSkeleton = computed(() => isRouteLoading.value)
+const showRouteSkeleton = computed(() => showRouteSkeletonOverlay.value)
 const showMobileMore = ref(false)
 const mobileMoreRef = ref(null)
 const pendingNavPath = ref('')
@@ -864,17 +873,11 @@ function onNavIntent(path) {
   if (dest === cur) return
   pendingNavPath.value = dest
   startRouteLoading(path)
-  if (dest === '/library' || dest.startsWith('/library/')) {
-    try { hydrateLibrarySnapshot() } catch {}
-  }
 }
 
 function onTabPrefetch(path) {
   if (route.path === path) return
   prefetchRoute(path)
-  if (path === '/library' || String(path).startsWith('/library/')) {
-    try { hydrateLibrarySnapshot() } catch {}
-  }
 }
 
 const hasAppNotices = computed(() => Boolean(
@@ -1414,6 +1417,7 @@ watch(
 
 onMounted(() => {
   initPlayer()
+  prefetchMainTabs()
   offLibraryHotReload = initLibraryHotReload(api, { onWS })
   initDownloadBadge()
   checkForUpdate()
@@ -1484,10 +1488,18 @@ onMounted(() => {
   }).catch(() => {})
   api.settings.get().then((s) => {
     if (s?.[THEME_KEY] || s?.[COLOR_SCHEME_KEY] || s?.[CUSTOM_COLOR_KEY]) {
-      applyTheme(s?.[THEME_KEY] || theme.value, {
-        color: s?.[COLOR_SCHEME_KEY],
-        customHex: s?.[CUSTOM_COLOR_KEY],
-      })
+      const nextTheme = s?.[THEME_KEY] || theme.value
+      const nextColor = s?.[COLOR_SCHEME_KEY]
+      const nextCustom = s?.[CUSTOM_COLOR_KEY]
+      // 与本地已应用主题一致时不重复写 DOM，避免开页闪一下
+      const sameTheme = !s?.[THEME_KEY] || nextTheme === theme.value
+      const sameColor = nextColor == null || nextColor === '' || String(nextColor) === String(colorScheme.value || '')
+      if (!(sameTheme && sameColor)) {
+        applyTheme(nextTheme, {
+          color: nextColor,
+          customHex: nextCustom,
+        })
+      }
     }
     if (s?.[LYRIC_PRESET_KEY] || s?.[LYRIC_TEXT_KEY] || s?.[LYRIC_HIGHLIGHT_KEY]) {
       applyLyricColors({
@@ -1979,6 +1991,11 @@ html:not([data-theme="light"]) .nav-item.pending svg:not(.mood-map-icon) { color
   background: var(--bg, var(--bg-page, #1f1a14));
   pointer-events: auto;
 }
+/* 仅冷启动有骨架时压住未就绪内容，避免半截样式闪一下；暖页回访不藏内容 */
+.content-navigating.has-route-skeleton .route-view-host > :first-child {
+  opacity: 0.01;
+  pointer-events: none;
+}
 @keyframes route-bar-slide {
   0% { transform: translateX(-100%); opacity: 0.4; }
   50% { opacity: 1; }
@@ -2002,6 +2019,13 @@ html:not([data-theme="light"]) .nav-item.pending svg:not(.mood-map-icon) { color
   }
   .content-fixed:has(.radio-page) {
     padding: 0;
+    /* 电台页内部滚动，避免矮窗口把底部播放坞裁掉 */
+    overflow: hidden;
+  }
+  .content-fixed:has(.radio-page) > .route-view-host,
+  .content-fixed:has(.radio-page) > .route-view-host > .radio-page {
+    min-height: 0;
+    height: 100%;
   }
 }
 @media (max-width: 768px) {
@@ -2009,6 +2033,12 @@ html:not([data-theme="light"]) .nav-item.pending svg:not(.mood-map-icon) { color
     /* 顶栏留给页面自管；底栏用电台坞 + 手机 Tab，不再预留全局播放栏 */
     padding: calc(52px + env(safe-area-inset-top, 0px)) 0 0;
     min-height: calc(100dvh - var(--mobile-nav-height, 56px));
+    overflow: visible;
+  }
+  .content-fixed:has(.radio-page) > .route-view-host,
+  .content-fixed:has(.radio-page) > .route-view-host > .radio-page {
+    height: auto;
+    min-height: 0;
   }
 }
 

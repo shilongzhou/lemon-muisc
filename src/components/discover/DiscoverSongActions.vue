@@ -41,18 +41,7 @@
         :title="favorited ? '取消收藏' : '加入收藏'"
         @click="onFavorite"
       >
-        <svg
-          viewBox="0 0 24 24"
-          width="16"
-          height="16"
-          :fill="favorited ? 'currentColor' : 'none'"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
-        </svg>
+        <FavoriteIcon :size="16" :active="favorited" />
       </button>
 
       <button
@@ -112,6 +101,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import MobileRowActions from '../MobileRowActions.vue'
 import PickPlaylistModal from '../PickPlaylistModal.vue'
 import CastIcon from '../CastIcon.vue'
+import FavoriteIcon from '../FavoriteIcon.vue'
 import { api } from '../../api.js'
 import { assertActiveSourceForDownload } from '../../stores/downloadGuard.js'
 import {

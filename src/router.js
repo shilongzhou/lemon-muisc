@@ -7,7 +7,7 @@ import {
   currentUser,
   canUseDownload,
 } from './utils/auth.js'
-import { finishRouteLoading, getRouteLoadingToken, startRouteLoading } from './stores/navigation.js'
+import { finishRouteLoading, finishRouteLoadingAfterPaint, getRouteLoadingToken, startRouteLoading } from './stores/navigation.js'
 import Login from './views/Login.vue'
 
 const routes = [
@@ -101,7 +101,9 @@ router.afterEach((to, from) => {
   const token = getRouteLoadingToken()
   nextTick(() => {
     requestAnimationFrame(() => {
-      requestAnimationFrame(() => finishRouteLoading(token))
+      requestAnimationFrame(() => {
+        finishRouteLoadingAfterPaint(token)
+      })
     })
   })
 })

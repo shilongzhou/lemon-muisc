@@ -1481,6 +1481,61 @@ function pushArtistMatchFilter(clauses, params, artist) {
 }
 
 /**
+ * 按歌手名批量取本地曲数/专辑数（一次扫库，供收藏列表等）
+ * @param {string[]} names
+ * @param {{ dirs?: string[] }} [opts]
+ * @returns {Record<string, { trackCount: number, albumCount: number }>}
+ */
+export function queryArtistStatsByNames(names = [], opts = {}) {
+  ensureLibraryCacheTable()
+  const db = getDB()
+  const want = new Map()
+  for (const raw of names || []) {
+    const name = String(raw || '').trim()
+    if (!name) continue
+    const key = name.toLowerCase()
+    if (!want.has(key)) want.set(key, name)
+  }
+  const empty = {}
+  if (!db || !want.size) return empty
+
+  const dirs = (Array.isArray(opts.dirs) ? opts.dirs : getAllMusicScanRoots()).filter(Boolean)
+  const filter = buildDirSqlFilter(dirs)
+  if (!filter) return empty
+
+  const rows = db.prepare(`
+    SELECT artist, album
+    FROM library_index
+    WHERE ${filter.where}
+  `).all(...filter.params)
+
+  const agg = new Map()
+  for (const row of rows) {
+    const parts = artistNamesForIndex(row.artist)
+    for (const name of parts) {
+      const key = String(name || '').toLowerCase()
+      if (!want.has(key)) continue
+      if (!agg.has(key)) {
+        agg.set(key, { trackCount: 0, albumSet: new Set() })
+      }
+      const entry = agg.get(key)
+      entry.trackCount += 1
+      if (row.album) entry.albumSet.add(row.album)
+    }
+  }
+
+  const out = {}
+  for (const [key, displayName] of want) {
+    const hit = agg.get(key)
+    out[displayName] = {
+      trackCount: hit?.trackCount || 0,
+      albumCount: hit?.albumSet?.size || 0,
+    }
+  }
+  return out
+}
+
+/**
  * 歌手聚合（服务端）；多歌手归「群星」，同时每位歌手下独立出现
  */
 export function queryArtists(opts = {}) {
@@ -1538,6 +1593,18 @@ export function queryArtists(opts = {}) {
   items.sort((a, b) => {
     if (a.name === VARIOUS_ARTISTS_NAME && b.name !== VARIOUS_ARTISTS_NAME) return -1
     if (b.name === VARIOUS_ARTISTS_NAME && a.name !== VARIOUS_ARTISTS_NAME) return 1
+    if (sort === 'relevance' && q) {
+      const an = String(a.name || '').toLowerCase()
+      const bn = String(b.name || '').toLowerCase()
+      const ae = an === q ? 0 : 1
+      const be = bn === q ? 0 : 1
+      if (ae !== be) return ae - be
+      const as = an.startsWith(q) ? 0 : 1
+      const bs = bn.startsWith(q) ? 0 : 1
+      if (as !== bs) return as - bs
+      if ((b.trackCount || 0) !== (a.trackCount || 0)) return (b.trackCount || 0) - (a.trackCount || 0)
+      return an.localeCompare(bn, 'zh-CN')
+    }
     if (sort === 'name') return a.name.localeCompare(b.name, 'zh-CN')
     if (sort === 'recent') return (b.latestMtime || 0) - (a.latestMtime || 0)
     return b.trackCount - a.trackCount || (b.latestMtime || 0) - (a.latestMtime || 0)

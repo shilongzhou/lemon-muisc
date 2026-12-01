@@ -19,7 +19,7 @@
         <div class="artist-hero-info">
           <p class="artist-hero-label">歌手</p>
           <h1 class="artist-hero-title">{{ artist.name }}</h1>
-          <p class="artist-hero-meta">{{ artistTrackTotal }} 首 · {{ artist.albumCount }} 张专辑</p>
+          <p class="artist-hero-meta">{{ artistTrackTotal }} 首 · {{ albumTotal }} 张专辑</p>
           <p
             v-if="artist.desc"
             class="artist-hero-desc"
@@ -33,9 +33,9 @@
           >{{ descExpanded ? '收起简介' : '展开简介' }}</button>
           <p v-else-if="bioLoading" class="artist-hero-desc muted">正在获取歌手简介…</p>
           <div class="artist-hero-actions">
-            <button class="btn-primary btn-sm" :disabled="!artist.tracks.length" @click="playAll">播放全部</button>
-            <button class="btn-ghost btn-sm" :disabled="!artist.tracks.length" @click="shufflePlay">随机播放</button>
-            <button class="btn-ghost btn-sm" :disabled="!artist.tracks.length" @click="queueAll">加入试听列表</button>
+            <button class="btn-primary btn-sm" :disabled="!displayTracks.length" @click="playAll">播放全部</button>
+            <button class="btn-ghost btn-sm" :disabled="!displayTracks.length" @click="shufflePlay">随机播放</button>
+            <button class="btn-ghost btn-sm" :disabled="!displayTracks.length" @click="queueAll">加入试听列表</button>
             <button
               v-if="hasDlnaCastActivity"
               class="btn-ghost btn-sm"
@@ -56,9 +56,56 @@
       </section>
 
       <section class="tracks-panel card">
-        <h2 class="section-title">歌曲</h2>
-        <div v-if="!artist.tracks.length" class="detail-empty">该歌手暂无歌曲</div>
-        <template v-else>
+        <div class="content-tabs">
+          <button
+            type="button"
+            class="content-tab"
+            :class="{ active: contentTab === 'songs' }"
+            @click="contentTab = 'songs'"
+          >歌曲 {{ artistTrackTotal }}</button>
+          <button
+            type="button"
+            class="content-tab"
+            :class="{ active: contentTab === 'albums' }"
+            @click="contentTab = 'albums'"
+          >专辑 {{ albumTotal }}</button>
+        </div>
+        <p v-if="networkLoading && contentTab === 'albums'" class="detail-hint">正在拉取专辑…</p>
+
+        <template v-if="contentTab === 'albums'">
+          <div v-if="!displayAlbums.length && !networkLoading" class="detail-empty">该歌手暂无专辑</div>
+          <template v-else>
+            <div ref="albumGridEl" class="album-grid">
+              <button
+                v-for="album in pagedAlbums"
+                :key="albumKey(album)"
+                type="button"
+                class="album-card"
+                @click="openAlbum(album)"
+              >
+                <div class="album-card-cover">
+                  <CoverArt v-if="album.cover || album.img || album.picUrl" :src="album.cover || album.img || album.picUrl" />
+                  <div v-else class="album-cover-fallback">专</div>
+                  <span v-if="album.isLocal" class="album-local-badge">本地</span>
+                </div>
+                <div class="album-card-name" :title="album.name">{{ album.name }}</div>
+                <div class="album-card-meta">{{ album.trackCount || album.songCount || 0 }} 首</div>
+              </button>
+            </div>
+            <ListPager
+              v-model:page="albumPage"
+              :page-size="albumPageSize"
+              :total="albumTotal"
+              :show-size="false"
+              :show-ends="true"
+              :show-jump="true"
+              aria-label="专辑分页"
+            />
+          </template>
+        </template>
+
+        <div v-else-if="!displayTracks.length" class="detail-empty">该歌手暂无本地歌曲</div>
+        <template v-else-if="contentTab === 'songs' && displayTracks.length">
           <div class="track-toolbar">
             <label class="track-select-all">
               <input
@@ -80,26 +127,28 @@
           <div class="track-list">
             <div
               v-for="(song, i) in pagedTracks"
-              :key="song.key"
+              :key="trackRowKey(song, listStart + i)"
               class="track-row"
-              :class="{ active: isPlayingSong(song), hovered: hoverKey === song.key }"
-              @mouseenter="hoverKey = song.key"
+              :class="{ active: isPlayingSong(song), hovered: hoverKey === trackRowKey(song, listStart + i) }"
+              @mouseenter="hoverKey = trackRowKey(song, listStart + i)"
               @mouseleave="hoverKey = ''"
               @dblclick="playOne(song)"
             >
-              <label class="track-check" @click.stop>
-                <input
-                  type="checkbox"
-                  :checked="selectedMap.has(song.key)"
-                  @change="toggleSelect(song)"
-                />
-              </label>
-              <span class="track-index">{{ listStart + i + 1 }}</span>
+              <div class="track-lead">
+                <label class="track-check" @click.stop>
+                  <input
+                    type="checkbox"
+                    :checked="selectedMap.has(trackRowKey(song, listStart + i))"
+                    @change="toggleSelect(song, listStart + i)"
+                  />
+                </label>
+                <span class="track-index">{{ listStart + i + 1 }}</span>
+              </div>
               <button
                 type="button"
                 class="song-cover-btn"
-                :class="{ rippling: tappingSongKey === song.key }"
-                @click="onTrackCoverClick(song)"
+                :class="{ rippling: tappingSongKey === trackRowKey(song, listStart + i) }"
+                @click="onTrackCoverClick(song, listStart + i)"
               >
                 <div class="song-cover-media">
                   <CoverArt :src="song.picUrl" />
@@ -107,9 +156,9 @@
                 <span class="song-cover-ripple" aria-hidden="true" />
                 <span
                   class="song-play-overlay"
-                  v-if="showCoverOverlay(song)"
+                  v-if="showCoverOverlay(song, listStart + i)"
                 >
-                  <svg v-if="isCoverPauseIcon(song)" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                  <svg v-if="isCoverPauseIcon(song, listStart + i)" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
                     <rect x="6" y="5" width="4" height="14" rx="1"/>
                     <rect x="14" y="5" width="4" height="14" rx="1"/>
                   </svg>
@@ -119,18 +168,22 @@
                 </span>
               </button>
               <div class="track-meta">
-                <div class="track-name">{{ song.name }}</div>
+                <div class="track-name" :title="song.name">{{ song.name }}</div>
                 <TrackMetaLinks
                   class="track-artist"
                   :singer="song.singer"
                   :album="song.album"
                 />
-                <div class="track-path" :title="trackPath(song)">{{ trackPath(song) }}</div>
-                <div class="track-tags">{{ formatTrackTags({ ...song, album: '' }, { audioSpec: true }) }}</div>
+                <div
+                  v-if="formatTrackTags({ ...song, album: '' }, { audioSpec: true })"
+                  class="track-tags"
+                  :title="formatTrackTags({ ...song, album: '' }, { audioSpec: true })"
+                >{{ formatTrackTags({ ...song, album: '' }, { audioSpec: true }) }}</div>
+                <div v-if="song.isLocal && trackPath(song)" class="track-path" :title="trackPath(song)">{{ trackPath(song) }}</div>
               </div>
               <MobileRowActions
-                :open="actionsOpenKey === song.key"
-                @toggle="toggleRowActions(song.key)"
+                :open="actionsOpenKey === trackRowKey(song, listStart + i)"
+                @toggle="toggleRowActions(trackRowKey(song, listStart + i))"
                 @close="actionsOpenKey = ''"
               >
                 <button type="button" class="icon-action-btn" title="加入试听列表" @click.stop="queueOne(song)">
@@ -157,9 +210,10 @@
                   :title="isFavorite(song) ? '取消收藏' : '收藏'"
                   @click.stop="toggleFavorite(song)"
                 >
-                  <svg viewBox="0 0 24 24" width="16" height="16" :fill="isFavorite(song) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                  <FavoriteIcon :size="16" :active="isFavorite(song)" />
                 </button>
                 <button
+                  v-if="song.isLocal && trackPath(song)"
                   type="button"
                   class="icon-action-btn danger"
                   title="删除"
@@ -185,7 +239,7 @@
     <PickPlaylistModal
       v-if="pickPlaylistTrack"
       :track="pickPlaylistTrack"
-      source="local"
+      :source="pickPlaylistTrack._playSource || 'local'"
       @close="pickPlaylistTrack = null"
       @added="onAddedToPlaylist"
     />
@@ -193,16 +247,18 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { api } from '../api.js'
 import PickPlaylistModal from '../components/PickPlaylistModal.vue'
 import CoverArt from '../components/CoverArt.vue'
+import FavoriteIcon from '../components/FavoriteIcon.vue'
 import MobileRowActions from '../components/MobileRowActions.vue'
 import CastIcon from '../components/CastIcon.vue'
 import ListPager from '../components/ListPager.vue'
 import TrackMetaLinks from '../components/TrackMetaLinks.vue'
 import { useListPageSize, resolveLoadedTotal } from '../composables/useListPageSize.js'
+import { countAutoFillColumns } from '../utils/grid.js'
 import { formatTrackTags } from '../utils/format.js'
 import { confirmDeleteLibraryTrack } from '../utils/deleteLibraryFile.js'
 import {
@@ -212,6 +268,7 @@ import {
 import {
   libraryScanned,
   artistFromId,
+  artistToId,
   scanLibrary,
   isFavorite,
   toggleFavorite,
@@ -223,15 +280,30 @@ import {
   fetchAllLibraryTracks,
   localCoverUrl,
 } from '../stores/library.js'
+import { loadSearchSources, searchState } from '../stores/search.js'
+import { encodeAlbumId } from '../utils/albumId.js'
 
 const route = useRoute()
+const router = useRouter()
 const artistId = ref('')
 const artist = ref(null)
 const loading = ref(false)
+const networkLoading = ref(false)
 const bioLoading = ref(false)
 const descExpanded = ref(false)
+const contentTab = ref('songs')
 const page = ref(1)
+const albumPage = ref(1)
+const networkAlbums = ref([])
+const localAlbums = ref([])
+const albumGridEl = ref(null)
+const albumCols = ref(6)
+const ALBUM_GRID_ROWS = 8
+const ALBUM_CARD_MIN = 132
+const ALBUM_GRID_GAP = 14
 let bioSeq = 0
+let networkSeq = 0
+let albumGridRo = null
 const { pageSize } = useListPageSize()
 const hoverKey = ref('')
 const actionsOpenKey = ref('')
@@ -251,38 +323,117 @@ const selectedMap = ref(new Map())
 let narrowMq = null
 
 const artistFavorited = computed(() => (artist.value ? isFavoriteArtist(artist.value) : false))
-const artistTrackTotal = computed(() => artist.value?.trackCount || 0)
+const displayTracks = computed(() => (
+  (artist.value?.tracks || []).map((t) => ({ ...t, isLocal: true, source: 'local' }))
+))
+const displayAlbums = computed(() => {
+  const seen = new Set()
+  const out = []
+  for (const album of [...localAlbums.value, ...networkAlbums.value]) {
+    const key = albumKey(album)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    out.push(album)
+  }
+  return out
+})
+/** 收藏/本地歌手页：歌曲数只认本地；专辑数用搜索歌手字段，列表仍拉全网专辑 */
+const artistTrackTotal = computed(() => Number(artist.value?.trackCount) || displayTracks.value.length || 0)
+const albumTotal = computed(() => {
+  const declared = Number(artist.value?.albumCount) || 0
+  if (declared > 0) return declared
+  return displayAlbums.value.length || 0
+})
+const albumPageSize = computed(() => Math.max(ALBUM_GRID_ROWS, albumCols.value * ALBUM_GRID_ROWS))
+const albumTotalPages = computed(() => Math.max(1, Math.ceil((albumTotal.value || 0) / albumPageSize.value)))
+const pagedAlbums = computed(() => {
+  const list = displayAlbums.value
+  const size = albumPageSize.value
+  const start = (Math.min(albumPage.value, albumTotalPages.value) - 1) * size
+  return list.slice(start, start + size)
+})
 const listStart = computed(() => (page.value - 1) * pageSize.value)
 const pagedTracks = computed(() => {
-  const tracks = artist.value?.tracks || []
+  const tracks = displayTracks.value
   const size = Math.max(1, Number(pageSize.value) || 20)
   if (tracks.length <= size) return tracks
   const start = (page.value - 1) * size
   return tracks.slice(start, start + size)
 })
+
+function updateAlbumCols() {
+  if (isNarrow.value) {
+    albumCols.value = 2
+    return
+  }
+  const w = albumGridEl.value?.clientWidth || 0
+  albumCols.value = countAutoFillColumns(w, { minSize: ALBUM_CARD_MIN, gap: ALBUM_GRID_GAP })
+}
+
+function bindAlbumGridObserver() {
+  const el = albumGridEl.value
+  if (!el) {
+    updateAlbumCols()
+    return
+  }
+  if (typeof ResizeObserver === 'undefined') {
+    updateAlbumCols()
+    return
+  }
+  if (!albumGridRo) {
+    albumGridRo = new ResizeObserver(() => updateAlbumCols())
+  }
+  albumGridRo.disconnect()
+  albumGridRo.observe(el)
+  updateAlbumCols()
+}
+
+function clampAlbumPage() {
+  const max = albumTotalPages.value
+  if (albumPage.value > max) albumPage.value = max
+  if (albumPage.value < 1) albumPage.value = 1
+}
 const selectedCount = computed(() => selectedMap.value.size)
 const castBatchCount = computed(() => selectedCount.value || artistTrackTotal.value || pagedTracks.value.length)
 const pageAllSelected = computed(() => (
-  pagedTracks.value.length > 0 && pagedTracks.value.every((s) => selectedMap.value.has(s.key))
+  pagedTracks.value.length > 0
+  && pagedTracks.value.every((s, i) => selectedMap.value.has(trackRowKey(s, listStart.value + i)))
 ))
 const pageSomeSelected = computed(() => (
-  pagedTracks.value.some((s) => selectedMap.value.has(s.key))
+  pagedTracks.value.some((s, i) => selectedMap.value.has(trackRowKey(s, listStart.value + i)))
 ))
 
-function toggleSelect(song) {
-  if (!song?.key) return
+function trackRowKey(song, index = 0) {
+  const explicit = String(song?.key || '').trim()
+  if (explicit) return explicit
+  const filePath = String(song?.localPath || song?.filePath || song?._libraryPath || '').trim()
+  if (filePath) return `local:${filePath}`
+  const source = String(song?.source || '').trim()
+  const id = String(song?.id || song?.songmid || '').trim()
+  if (source && id) return `${source}:${id}`
+  const name = String(song?.name || '').trim()
+  const album = String(song?.album || '').trim()
+  return `row:${index}:${name}:${album}`
+}
+
+function toggleSelect(song, index = 0) {
+  const key = trackRowKey(song, index)
+  if (!key) return
   const next = new Map(selectedMap.value)
-  if (next.has(song.key)) next.delete(song.key)
-  else next.set(song.key, song)
+  if (next.has(key)) next.delete(key)
+  else next.set(key, { ...song, key })
   selectedMap.value = next
 }
 
 function toggleSelectPage() {
   const next = new Map(selectedMap.value)
   if (pageAllSelected.value) {
-    for (const s of pagedTracks.value) next.delete(s.key)
+    pagedTracks.value.forEach((s, i) => next.delete(trackRowKey(s, listStart.value + i)))
   } else {
-    for (const s of pagedTracks.value) next.set(s.key, s)
+    pagedTracks.value.forEach((s, i) => {
+      const key = trackRowKey(s, listStart.value + i)
+      next.set(key, { ...s, key })
+    })
   }
   selectedMap.value = next
 }
@@ -311,6 +462,10 @@ async function loadArtistBio(name) {
       ...artist.value,
       desc: desc || artist.value.desc || '',
       cover: artist.value.cover || img || '',
+      albumCount: Math.max(
+        Number(artist.value.albumCount) || 0,
+        Number(info.albumCount) || 0,
+      ),
     }
   } catch {
     // 简介失败不阻断曲目列表
@@ -319,14 +474,150 @@ async function loadArtistBio(name) {
   }
 }
 
+function albumKey(album) {
+  if (!album) return ''
+  if (album.isLocal && album.id) return `local:${album.id}`
+  const source = String(album.source || '').trim()
+  const id = String(album.id || album.albumId || '').trim()
+  if (source && id) return `${source}:${id}`
+  return `name:${album.name || ''}|${album.artist || ''}`
+}
+
+function pickArtistSource() {
+  const keys = Object.keys(searchState.sources || {})
+  if (!keys.length) return ''
+  if (keys.includes(searchState.activeSource)) return searchState.activeSource
+  return keys[0]
+}
+
+function mapNetworkAlbum(a, source, artistName) {
+  return {
+    ...a,
+    id: a.id || a.albumId,
+    albumId: a.albumId || a.id,
+    source: a.source || source,
+    name: a.name || a.title || '',
+    artist: a.artist || a.author || artistName,
+    cover: a.img || a.cover || a.picUrl || '',
+    img: a.img || a.cover || a.picUrl || '',
+    trackCount: Number(a.songCount || a.trackCount || 0) || 0,
+    isLocal: false,
+  }
+}
+
+function albumMatchesArtist(album, artistName) {
+  const n = String(artistName || '').trim()
+  if (!n) return true
+  const artist = String(album?.artist || album?.author || '').trim()
+  return !artist || artist.includes(n) || n.includes(artist)
+}
+
+/** 只拉网络专辑（歌曲始终用本地库）；翻页拉全，不截断第一页 */
+async function loadNetworkAlbums(name) {
+  const seq = ++networkSeq
+  networkLoading.value = true
+  try {
+    await loadSearchSources(api)
+    if (seq !== networkSeq) return
+    const source = pickArtistSource()
+    if (!source) return
+
+    const collected = []
+    const seen = new Set()
+    let pageNo = 1
+    let totalPages = 1
+    const maxPages = 40
+    let prevSig = ''
+
+    const publish = () => {
+      networkAlbums.value = [...collected]
+      // 专辑数以搜索歌手字段为准；此处只填充列表，不覆盖已有 albumCount
+      if (artist.value && !(Number(artist.value.albumCount) > 0)) {
+        artist.value = {
+          ...artist.value,
+          albumCount: Math.max(collected.length, localAlbums.value.length),
+        }
+      }
+    }
+
+    while (pageNo <= totalPages && pageNo <= maxPages) {
+      const albumSearch = await api.search.searchAlbums(name, source, pageNo).catch(() => null)
+      if (seq !== networkSeq) return
+      const data = albumSearch?.data || albumSearch || {}
+      const albumRaw = data.list || (Array.isArray(data) ? data : [])
+      const list = Array.isArray(albumRaw) ? albumRaw : []
+      const reported = Math.max(1, Number(data.allPage || data.totalPage || 1) || 1)
+      if (pageNo === 1) totalPages = reported
+      else if (reported > totalPages) totalPages = reported
+
+      if (!list.length) break
+      const sig = list.map((a) => `${a?.source || source}:${a?.id || a?.albumId || a?.name || ''}`).join('|')
+      if (pageNo > 1 && sig && sig === prevSig) break
+      prevSig = sig
+
+      let added = 0
+      for (const a of list) {
+        if (!albumMatchesArtist(a, name)) continue
+        const id = String(a.id || a.albumId || '').trim()
+        const key = `${a.source || source}:${id || a.name || a.title || ''}`
+        if (!key || seen.has(key)) continue
+        seen.add(key)
+        collected.push(mapNetworkAlbum(a, source, name))
+        added += 1
+      }
+      publish()
+
+      // 满页或未到总页：继续（部分音源中途会返回不足一页但仍有后续）
+      if (list.length >= 30 || pageNo < totalPages) {
+        pageNo += 1
+        continue
+      }
+      break
+    }
+
+    publish()
+  } catch {
+    // 网络专辑失败不影响本地歌曲
+  } finally {
+    if (seq === networkSeq) networkLoading.value = false
+  }
+}
+
+async function loadLocalTracks(name) {
+  const tracksRes = await fetchLibraryTracksPage(api, {
+    page: page.value,
+    limit: pageSize.value,
+    artist: name,
+    sort: 'album',
+    replace: false,
+    syncNavBadge: false,
+  })
+  if (!artist.value || artist.value.name !== name) return tracksRes
+  artist.value = {
+    ...artist.value,
+    trackCount: Math.max(
+      resolveLoadedTotal(tracksRes.total, page.value, pageSize.value, tracksRes.items.length),
+      Number(artist.value.trackCount) || 0,
+    ),
+    tracks: (tracksRes.items || []).map((t) => ({ ...t, isLocal: true, source: 'local' })),
+    cover: artist.value.cover
+      || tracksRes.items.find((t) => t.picUrl)?.picUrl
+      || (tracksRes.items[0]?.filePath ? localCoverUrl(tracksRes.items[0].filePath) : ''),
+  }
+  return tracksRes
+}
+
 async function loadArtist() {
   const name = artistFromId(artistId.value)
   if (!name) {
     artist.value = null
+    networkAlbums.value = []
+    localAlbums.value = []
     return
   }
   loading.value = true
   descExpanded.value = false
+  networkAlbums.value = []
   try {
     const [tracksRes, albumsRes, artistsRes] = await Promise.all([
       fetchLibraryTracksPage(api, {
@@ -337,45 +628,133 @@ async function loadArtist() {
         replace: false,
         syncNavBadge: false,
       }),
-      fetchLibraryAlbums(api, { page: 1, limit: 1, artist: name }),
+      fetchLibraryAlbums(api, { page: 1, limit: 100, artist: name }),
       fetchLibraryArtists(api, { page: 1, limit: 20, q: name, sort: 'count' }),
     ])
     const meta = artistsRes.items.find((a) => a.name === name || a.id === artistId.value)
       || artistsRes.items[0]
     const cover = tracksRes.items.find((t) => t.picUrl)?.picUrl
       || (tracksRes.items[0]?.filePath ? localCoverUrl(tracksRes.items[0].filePath) : '')
+    localAlbums.value = (albumsRes.items || []).map((a) => ({
+      ...a,
+      isLocal: true,
+      cover: a.cover || a.picUrl || a.img || '',
+      trackCount: Number(a.trackCount || a.songCount || 0) || 0,
+    }))
+    const localTrackCount = Math.max(
+      resolveLoadedTotal(tracksRes.total, page.value, pageSize.value, tracksRes.items.length),
+      Number(meta?.trackCount) || 0,
+    )
+    let netAlbumCount = Math.max(albumsRes.total || 0, localAlbums.value.length)
+    try {
+      const metaRes = await api.library.artistMeta([name], { ensure: true })
+      const hit = metaRes?.data?.[name] || metaRes?.[name]
+      if (Number(hit?.albumCount) > netAlbumCount) netAlbumCount = Number(hit.albumCount) || 0
+    } catch { /* 索引失败不影响本地曲 */ }
     artist.value = {
-      id: artistId.value,
+      id: artistId.value || artistToId(name),
       name,
       cover,
       desc: '',
-      trackCount: Math.max(
-        resolveLoadedTotal(tracksRes.total, page.value, pageSize.value, tracksRes.items.length),
-        Number(meta?.trackCount) || 0,
-      ),
-      albumCount: albumsRes.total,
-      tracks: tracksRes.items,
+      trackCount: localTrackCount,
+      albumCount: netAlbumCount,
+      tracks: (tracksRes.items || []).map((t) => ({ ...t, isLocal: true, source: 'local' })),
     }
     loadArtistBio(name)
+    void loadNetworkAlbums(name)
   } catch {
-    artist.value = null
+    artist.value = {
+      id: artistId.value || artistToId(name),
+      name,
+      cover: '',
+      desc: '',
+      trackCount: 0,
+      albumCount: 0,
+      tracks: [],
+    }
+    loadArtistBio(name)
+    void loadNetworkAlbums(name)
   } finally {
     loading.value = false
   }
 }
 
+function openAlbum(album) {
+  if (!album) return
+  if (album.isLocal && album.id) {
+    router.push({ path: '/library/album', query: { id: album.id } })
+    return
+  }
+  // 网络专辑进音乐库专辑页（与收藏专辑一致），不再跳搜索页
+  const artistName = String(album.artist || artist.value?.name || '').trim()
+  const name = String(album.name || '').trim()
+  const fromName = name ? encodeAlbumId(artistName || '未知艺术家', name) : ''
+  const source = String(album.source || '').trim()
+  const netId = String(album.id || album.albumId || '').trim()
+  const query = { id: fromName || netId }
+  if (source && netId) {
+    query.source = source
+    query.netId = netId
+  }
+  if (!query.id) return
+  router.push({ path: '/library/album', query })
+}
+
 watch(() => route.query.id, (id) => {
   artistId.value = id ? String(id) : ''
   page.value = 1
+  albumPage.value = 1
+  contentTab.value = 'songs'
   selectedMap.value = new Map()
 })
 
-watch([artistId, page, pageSize], () => {
-  if (artistId.value) loadArtist()
+watch(artistId, (id) => {
+  if (!id) return
+  albumPage.value = 1
+  selectedMap.value = new Map()
+  loadArtist()
+})
+
+watch([page, pageSize], () => {
+  const name = artist.value?.name || artistFromId(artistId.value)
+  if (!name || !artistId.value) return
+  selectedMap.value = new Map()
+  void loadLocalTracks(name)
+})
+
+watch(contentTab, async (tab) => {
+  if (tab !== 'albums') return
+  await nextTick()
+  bindAlbumGridObserver()
+})
+
+watch([albumTotal, albumPageSize], () => {
+  clampAlbumPage()
+})
+
+watch(albumPage, async () => {
+  await nextTick()
+  albumGridEl.value?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+})
+
+watch(isNarrow, async () => {
+  updateAlbumCols()
+  clampAlbumPage()
+  if (contentTab.value === 'albums') {
+    await nextTick()
+    bindAlbumGridObserver()
+  }
+})
+
+watch(() => displayAlbums.value.length, async () => {
+  if (contentTab.value !== 'albums') return
+  await nextTick()
+  bindAlbumGridObserver()
 })
 
 function updateNarrow() {
   isNarrow.value = narrowMq?.matches ?? window.innerWidth <= 768
+  updateAlbumCols()
 }
 
 onMounted(async () => {
@@ -387,29 +766,54 @@ onMounted(async () => {
     try { await scanLibrary(api, { resync: true }) } catch {}
   }
   if (artistId.value) await loadArtist()
+  if (contentTab.value === 'albums') {
+    await nextTick()
+    bindAlbumGridObserver()
+  }
 })
 
 onUnmounted(() => {
   narrowMq?.removeEventListener('change', updateNarrow)
+  albumGridRo?.disconnect()
+  albumGridRo = null
 })
 
 function trackPayload(song) {
-  const filePath = song.localPath || song.filePath
+  const filePath = String(song?.localPath || song?.filePath || song?._libraryPath || '').trim()
+  if (song?.isLocal && filePath) {
+    return {
+      key: song.key || `local:${filePath}`,
+      name: song.name,
+      singer: song.singer || song.artist || '',
+      album: song.album || '',
+      localPath: filePath,
+      filePath,
+      source: 'local',
+      picUrl: song.picUrl || song.img || '',
+      lyric: song.lyric,
+    }
+  }
+  const source = String(song?.source || artist.value?.source || '').trim() || 'kw'
+  const id = String(song?.id || song?.songmid || '').trim()
   return {
-    key: song.key || (filePath ? `local:${filePath}` : ''),
-    name: song.name,
-    singer: song.singer,
-    album: song.album,
-    localPath: filePath,
-    filePath,
-    source: 'local',
-    picUrl: song.picUrl,
-    lyric: song.lyric,
+    ...song,
+    key: song.key || (id ? `${source}:${id}` : ''),
+    id,
+    name: song.name || song.title || '',
+    singer: song.singer || song.artist || '',
+    album: song.album || '',
+    source,
+    picUrl: song.picUrl || song.img || '',
   }
 }
 
+function trackPlaySource(song) {
+  if (song?.isLocal && (song.localPath || song.filePath || song._libraryPath)) return 'local'
+  return String(song?.source || artist.value?.source || '').trim() || 'kw'
+}
+
 function trackPath(song) {
-  return String(song?.localPath || song?.filePath || '').trim()
+  return String(song?.localPath || song?.filePath || song?._libraryPath || '').trim()
 }
 
 function isPlayingSong(song) {
@@ -420,26 +824,28 @@ function isCurrentSong(song) {
   return isPlayingItem(trackPayload(song))
 }
 
-function showCoverOverlay(song) {
-  return isNarrow.value || hoverKey.value === song.key || isCurrentSong(song)
+function showCoverOverlay(song, index = 0) {
+  const key = trackRowKey(song, index)
+  return isNarrow.value || hoverKey.value === key || isCurrentSong(song)
 }
 
-function isCoverPauseIcon(song) {
-  if (coverPendingPauseKey.value === song.key) return true
+function isCoverPauseIcon(song, index = 0) {
+  const key = trackRowKey(song, index)
+  if (coverPendingPauseKey.value === key) return true
   if (!isCurrentSong(song)) return false
   return !isPaused.value
 }
 
 async function playOne(song) {
   try {
-    await playItem(trackPayload(song), 'local')
+    await playItem(trackPayload(song), trackPlaySource(song))
   } catch (e) {
     showToast(e.message || '播放失败', 'error')
   }
 }
 
-async function onTrackCoverClick(song) {
-  const key = song?.key || ''
+async function onTrackCoverClick(song, index = 0) {
+  const key = trackRowKey(song, index)
   tappingSongKey.value = key
   setTimeout(() => {
     if (tappingSongKey.value === key) tappingSongKey.value = ''
@@ -461,15 +867,16 @@ async function onTrackCoverClick(song) {
 async function loadAllArtistTracks() {
   const name = artist.value?.name || artistFromId(artistId.value)
   if (!name) return []
-  return fetchAllLibraryTracks(api, { artist: name, sort: 'album' })
+  const list = await fetchAllLibraryTracks(api, { artist: name, sort: 'album' })
+  return list.map((t) => ({ ...t, isLocal: true, source: 'local' }))
 }
 
 async function playAll() {
   const list = await loadAllArtistTracks()
   if (!list.length) return
-  for (const s of list) addToQueue(trackPayload(s), 'local')
+  for (const s of list) addToQueue(trackPayload(s), trackPlaySource(s))
   try {
-    await playItem(trackPayload(list[0]), 'local')
+    await playItem(trackPayload(list[0]), trackPlaySource(list[0]))
     showToast(`开始播放：${artist.value?.name || ''}`, 'success')
   } catch (e) {
     showToast(e.message || '播放失败', 'error')
@@ -483,9 +890,9 @@ async function shufflePlay() {
     const j = Math.floor(Math.random() * (i + 1));
     [list[i], list[j]] = [list[j], list[i]]
   }
-  for (const s of list) addToQueue(trackPayload(s), 'local')
+  for (const s of list) addToQueue(trackPayload(s), trackPlaySource(s))
   try {
-    await playItem(trackPayload(list[0]), 'local')
+    await playItem(trackPayload(list[0]), trackPlaySource(list[0]))
     showToast(`随机播放：${artist.value?.name || ''}`, 'success')
   } catch (e) {
     showToast(e.message || '播放失败', 'error')
@@ -494,21 +901,22 @@ async function shufflePlay() {
 
 function queueOne(song) {
   const track = trackPayload(song)
-  if (isInQueue(track, 'local')) {
+  const source = trackPlaySource(song)
+  if (isInQueue(track, source)) {
     showToast('已在试听列表', 'info')
     return
   }
-  addToQueue(track, 'local')
+  addToQueue(track, source)
   showToast(`已加入列表: ${song.name}`, 'success')
 }
 
 function songInCast(song) {
-  return isInCastQueue(trackPayload(song), 'local')
+  return isInCastQueue(trackPayload(song), trackPlaySource(song))
 }
 
 async function castOne(song) {
   try {
-    const res = await requestAddToCastQueue(trackPayload(song), 'local')
+    const res = await requestAddToCastQueue(trackPayload(song), trackPlaySource(song))
     if (res?.reason === 'cancelled') return
     if (res?.already) {
       showToast('已在投屏列表', 'info')
@@ -525,7 +933,10 @@ async function castOne(song) {
 }
 
 function openPickPlaylist(song) {
-  pickPlaylistTrack.value = trackPayload(song)
+  pickPlaylistTrack.value = {
+    ...trackPayload(song),
+    _playSource: trackPlaySource(song),
+  }
 }
 
 function onAddedToPlaylist({ playlist, duplicate }) {
@@ -564,8 +975,9 @@ async function queueAll() {
   let added = 0
   for (const s of list) {
     const track = trackPayload(s)
-    if (!isInQueue(track, 'local')) {
-      addToQueue(track, 'local')
+    const source = trackPlaySource(s)
+    if (!isInQueue(track, source)) {
+      addToQueue(track, source)
       added++
     }
   }
@@ -580,7 +992,10 @@ async function castBatch() {
       ? [...selectedMap.value.values()]
       : await loadAllArtistTracks()
     if (!list.length) return
-    const res = await requestAddManyToCastQueue(list.map((s) => ({ item: trackPayload(s), source: 'local' })))
+    const res = await requestAddManyToCastQueue(list.map((s) => ({
+      item: trackPayload(s),
+      source: trackPlaySource(s),
+    })))
     if (res?.reason === 'cancelled') return
     if (!res?.ok && !res?.added) {
       showToast(
@@ -713,15 +1128,123 @@ function showToast(text, type = 'info') {
   flex-wrap: wrap;
 }
 .tracks-panel { padding: 16px 18px 18px; }
-.section-title {
-  margin: 0 0 12px;
-  font-size: 20px;
-  font-weight: 650;
+.content-tabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.content-tab {
+  border: 1px solid var(--border-light);
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.content-tab.active {
+  background: var(--accent-muted);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border-light));
+  color: var(--accent);
+  font-weight: 600;
+}
+.detail-hint {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--text-muted);
 }
 .detail-empty {
   color: var(--text-muted);
   font-size: 14px;
   padding: 12px 0;
+}
+.track-origin-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  vertical-align: middle;
+}
+.track-origin-badge.local {
+  color: #d8f5c8;
+  background: rgba(88, 160, 70, 0.28);
+  border: 1px solid rgba(120, 190, 100, 0.35);
+}
+.album-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 14px;
+}
+.album-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+.album-card:active .album-card-cover {
+  transform: scale(0.98);
+}
+.album-card-cover {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-light);
+  transition: transform 0.12s ease;
+}
+.album-card-cover :deep(img) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.album-cover-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-muted);
+}
+.album-local-badge {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  color: #d8f5c8;
+  background: rgba(20, 28, 18, 0.72);
+  border: 1px solid rgba(120, 190, 100, 0.35);
+}
+.album-card-name {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.album-card-meta {
+  font-size: 12px;
+  color: var(--text-muted);
 }
 .track-toolbar {
   display: flex;
@@ -751,9 +1274,15 @@ function showToast(text, type = 'info') {
   color: var(--text-muted);
 }
 .track-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 14px;
+}
+.track-lead {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 .track-row {
   display: flex;
@@ -780,7 +1309,7 @@ function showToast(text, type = 'info') {
   accent-color: var(--accent);
   cursor: pointer;
 }
-.track-index { width: 28px; color: var(--text-muted); font-size: 14px; flex-shrink: 0; }
+.track-index { width: 28px; color: var(--text-muted); font-size: 14px; flex-shrink: 0; text-align: center; }
 .song-cover-btn {
   position: relative;
   width: 56px;
@@ -863,20 +1392,31 @@ function showToast(text, type = 'info') {
 .song-cover-btn.rippling .song-play-overlay svg {
   transform: scale(1.28);
 }
-.track-meta { flex: 1; min-width: 0; }
+.track-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 .track-name {
   font-size: 15px;
+  line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .track-artist {
-  margin-top: 2px;
+  margin-top: 0;
   font-size: 13px;
   color: var(--text-muted);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .track-path {
-  margin-top: 2px;
+  margin-top: 0;
   font-size: 12px;
   color: var(--text-muted);
   opacity: 0.85;
@@ -885,10 +1425,11 @@ function showToast(text, type = 'info') {
   white-space: nowrap;
 }
 .track-tags {
-  margin-top: 2px;
+  margin-top: 0;
   font-size: 12px;
   color: var(--text-muted);
   opacity: 0.92;
+  line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -922,16 +1463,67 @@ function showToast(text, type = 'info') {
 .toast.error { background: var(--error); color: #fff; }
 .toast.info { background: var(--bg-card); border: 1px solid var(--border); }
 
+@media (max-width: 1100px) {
+  .track-list {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .track-row { align-items: flex-start; }
+  .track-row :deep(.mobile-row-actions) {
+    align-self: center;
+    margin-top: 2px;
+  }
+  .track-path { display: none; }
+}
+
 @media (max-width: 768px) {
   .page-title { font-size: 18px; }
   .artist-hero-cover { width: 96px; height: 96px; }
   .artist-hero-title { font-size: 22px; }
   .artist-avatar-fallback { font-size: 34px; }
+  .album-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 12px;
+  }
+  .album-card-cover {
+    border-radius: 10px;
+  }
+  .album-card-name {
+    font-size: 13px;
+  }
+  .album-card-meta {
+    font-size: 11px;
+  }
+  .album-local-badge {
+    left: 6px;
+    top: 6px;
+    font-size: 10px;
+    padding: 2px 5px;
+  }
+  .track-row {
+    gap: 8px;
+    padding: 8px 2px;
+  }
+  .track-lead {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding-top: 2px;
+  }
+  .track-index {
+    width: 18px;
+    font-size: 12px;
+    font-weight: 650;
+    line-height: 1;
+  }
   .song-cover-btn {
     width: 48px;
     height: 48px;
     border-radius: 8px;
   }
+  .track-name { font-size: 14px; line-height: 1.25; }
+  .track-artist { font-size: 12px; line-height: 1.25; }
+  .track-tags { font-size: 11px; line-height: 1.25; }
   .toast {
     left: 12px;
     right: 12px;

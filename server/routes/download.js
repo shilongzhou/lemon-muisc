@@ -42,7 +42,10 @@ import { recordDownloadFail, recordDownloadOk } from '../utils/featureUsage.js'
 import {
   assertLosslessContentType,
   assertLosslessFile,
+  detectAudioContainer,
+  extForAudioContainer,
   isLosslessQuality,
+  isM4aQuality,
 } from '../utils/audioFormat.js'
 import { buildMusicCdnHeaders } from '../utils/musicCdnHeaders.js'
 import { formatUserError } from '../utils/userError.js'
@@ -1731,22 +1734,36 @@ function collectTaskArtifactPaths(task, meta, settings, { includeVariants = true
 }
 
 function cleanupTaskDownloadArtifacts(task, meta, settings, { exceptPath, onlyTracked = false } = {}) {
-  const except = new Set([exceptPath].filter(Boolean))
-  if (onlyTracked) {
+  // 音质升级原文件（replacePath）在整次任务成功前一律保护；且禁止按扩展名扫删库内同名变体
+  const protectReplace = String(meta?.replacePath || '').trim()
+  const trackedOnly = onlyTracked || Boolean(protectReplace)
+  const except = new Set([exceptPath, protectReplace].filter(Boolean))
+  const isProtected = (filePath) => {
+    if (!filePath || !except.size) return false
+    if (except.has(filePath)) return true
+    try {
+      const resolved = path.resolve(filePath)
+      for (const p of except) {
+        if (p && path.resolve(p) === resolved) return true
+      }
+    } catch {}
+    return false
+  }
+  if (trackedOnly) {
     const tracked = new Set()
     if (task?.file_path) tracked.add(task.file_path)
     if (Array.isArray(meta?.downloadArtifacts)) {
       for (const p of meta.downloadArtifacts) tracked.add(p)
     }
     for (const filePath of tracked) {
-      if (except.has(filePath)) continue
+      if (isProtected(filePath)) continue
       cleanupDownloadPath(filePath)
     }
     // 仍清理同名 .part，避免残留半成品
     cleanupGroupDirPartFiles(task, settings, except)
   } else {
     for (const filePath of collectTaskArtifactPaths(task, meta, settings)) {
-      if (except.has(filePath)) continue
+      if (isProtected(filePath)) continue
       cleanupDownloadPath(filePath)
     }
     cleanupGroupDirArtifacts(task, settings, except)
@@ -1838,6 +1855,7 @@ function prepareTaskForRetry(taskRow, { cleanupFiles = true, forceRedownload = f
 
 /** 音质升级保留原文件时的归档子目录（位于下载目录下） */
 const ORIGINAL_ARCHIVE_SUBDIR = 'lemon-originals'
+const UPGRADE_BACKUP_SUFFIX = '.lemon-upgrading'
 
 /** 归档路径：<下载目录>/lemon-originals/<相对音乐库目录>/<原文件名>，重名时加序号 */
 function resolveOriginalArchivePath(sourcePath, userId) {
@@ -1865,16 +1883,80 @@ function resolveOriginalArchivePath(sourcePath, userId) {
   return target
 }
 
+/** 同路径覆盖时的临时备份路径（下载成功后再删；失败则还原） */
+function resolveUpgradeBackupPath(sourcePath) {
+  const dir = path.dirname(sourcePath)
+  const base = path.basename(sourcePath)
+  let target = path.join(dir, `${base}${UPGRADE_BACKUP_SUFFIX}`)
+  let seq = 1
+  while (fs.existsSync(target)) {
+    target = path.join(dir, `${base}${UPGRADE_BACKUP_SUFFIX}.${seq}`)
+    seq += 1
+  }
+  return target
+}
+
+function moveFilePreferRename(sourcePath, targetPath) {
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true })
+  try {
+    fs.renameSync(sourcePath, targetPath)
+  } catch {
+    fs.copyFileSync(sourcePath, targetPath)
+    fs.unlinkSync(sourcePath)
+  }
+}
+
 /** 把原文件移动到归档目录；跨盘 rename 失败时退回复制 + 删除 */
 function moveOriginalToArchive(sourcePath, userId) {
   const target = resolveOriginalArchivePath(sourcePath, userId)
-  try {
-    fs.renameSync(sourcePath, target)
-  } catch {
-    fs.copyFileSync(sourcePath, target)
-    fs.unlinkSync(sourcePath)
-  }
+  moveFilePreferRename(sourcePath, target)
   return target
+}
+
+/** 下载失败/中止时：把已挪走的原文件还原回库内路径 */
+function restoreMovedAsideFile(asidePath, originalPath) {
+  if (!asidePath || !originalPath) return false
+  if (!fs.existsSync(asidePath)) return false
+  if (fs.existsSync(originalPath)) {
+    // 原位已有文件时不覆盖，避免误伤；清掉失败产生的新文件后由调用方再试
+    return false
+  }
+  moveFilePreferRename(asidePath, originalPath)
+  return true
+}
+
+/**
+ * 音质升级落盘失败回滚：去掉已发布的新文件，并把 aside 中的原文件还原。
+ * keepOriginal → aside 在 lemon-originals；直接覆盖同路径 → aside 为 .lemon-upgrading 备份。
+ */
+function rollbackQualityUpgradeReplace({
+  movedAsidePath,
+  replacePath,
+  filePath,
+  publishedDest,
+  keepOriginal,
+}) {
+  if (!movedAsidePath || !replacePath) return false
+  try {
+    if (filePath && publishedDest) {
+      cleanupDownloadPath(filePath)
+    }
+    if (restoreMovedAsideFile(movedAsidePath, replacePath)) {
+      return true
+    }
+    // 原位仍被新文件占着时再清一次后还原
+    if (filePath && path.resolve(filePath) === path.resolve(replacePath) && fs.existsSync(replacePath)) {
+      cleanupDownloadPath(replacePath)
+    }
+    const ok = restoreMovedAsideFile(movedAsidePath, replacePath)
+    if (!ok && keepOriginal && fs.existsSync(movedAsidePath)) {
+      console.warn(`[下载] 音质升级回滚失败，原文件仍在归档：${movedAsidePath}`)
+    }
+    return ok
+  } catch (e) {
+    console.warn(`[下载] 音质升级回滚原文件失败: ${e?.message || e}`)
+    return false
+  }
 }
 
 function resolveTaskFilePath(task, settings, ext) {
@@ -2083,6 +2165,10 @@ async function downloadTask(task, settings, abortSignal = null) {
           let filePath = ''
           let partPath = ''
           let publishedDest = false
+          let movedAsidePath = null
+          let replacePathForRestore = ''
+          let keepOriginalForRestore = false
+          let replaceCommitted = false
           try {
             if (attempt > 1 || hop > 0 || si > 0) {
               const partBytes = partFileSize(getTaskPartPath(task.id))
@@ -2132,11 +2218,11 @@ async function downloadTask(task, settings, abortSignal = null) {
               }
             }
 
-            const ext = guessExt(url, quality)
+            let ext = guessExt(url, quality)
             filePath = resolveTaskFilePath(task, settings, ext)
             const stagingDir = getDownloadStagingDir(task.id)
             fs.mkdirSync(stagingDir, { recursive: true })
-            const stagedPath = path.join(stagingDir, path.basename(filePath))
+            let stagedPath = path.join(stagingDir, path.basename(filePath))
             // 固定 part 路径，同任务网络重试可续传；换音质则清掉旧半成品
             partPath = getTaskPartPath(task.id)
             if (meta.resumeQuality && meta.resumeQuality !== quality) {
@@ -2151,8 +2237,21 @@ async function downloadTask(task, settings, abortSignal = null) {
 
             const forceRedownload = meta.forceRedownload === true
             const keepOtherFormats = meta.keepOtherFormats === true
+            const protectReplacePath = String(meta.replacePath || '').trim()
             if (forceRedownload) {
-              if (keepOtherFormats) {
+              if (protectReplacePath) {
+                // 音质升级：成功落盘前绝不删除/覆盖原文件（含各扩展名变体扫描）
+                const except = new Set([protectReplacePath])
+                if (filePath && path.resolve(filePath) !== path.resolve(protectReplacePath)) {
+                  cleanupDownloadPath(filePath)
+                  except.add(filePath)
+                }
+                cleanupTaskDownloadArtifacts(task, meta, settings, {
+                  exceptPath: protectReplacePath,
+                  onlyTracked: true,
+                })
+                cleanupGroupDirPartFiles(task, settings, except)
+              } else if (keepOtherFormats) {
                 cleanupDownloadPath(filePath)
                 cleanupGroupDirPartFiles(task, settings, new Set([filePath]))
               } else {
@@ -2170,7 +2269,10 @@ async function downloadTask(task, settings, abortSignal = null) {
               }
             }
 
-            cleanupTaskDownloadArtifacts(task, meta, settings, { exceptPath: filePath, onlyTracked: true })
+            cleanupTaskDownloadArtifacts(task, meta, settings, {
+              exceptPath: protectReplacePath || filePath,
+              onlyTracked: true,
+            })
 
             const expectedSec = parseDurationSeconds(
               task.interval || meta.duration || meta.interval || musicInfo.interval || musicInfo.duration,
@@ -2222,16 +2324,52 @@ async function downloadTask(task, settings, abortSignal = null) {
               throw formatErr
             }
 
-            const replacePath = String(meta.replacePath || '').trim()
-            const keepOriginal = meta.keepOriginal === true
-            // 保留原文件：必须在发布新文件前移走，避免同扩展名时被直接覆盖
-            if (replacePath && keepOriginal && fs.existsSync(replacePath)) {
-              moveOriginalToArchive(replacePath, task.user_id)
+            // 按真实容器纠正扩展名（杜比 M4A / AAC 等）
+            {
+              const aligned = alignDownloadExtWithContainer(stagedPath, filePath, ext)
+              stagedPath = aligned.stagedPath
+              filePath = aligned.filePath
+              ext = aligned.ext
             }
 
+            const replacePath = protectReplacePath
+            const keepOriginal = meta.keepOriginal === true
+            keepOriginalForRestore = keepOriginal
+            replacePathForRestore = replacePath
+            const sameDest = Boolean(
+              replacePath && filePath && path.resolve(replacePath) === path.resolve(filePath),
+            )
+
+            // 先写标签到暂存文件，再挪动原文件，缩短「原文件已离开原位」的窗口
             await writeMetaIfNeeded(task, meta, stagedPath, ext, settings)
+
+            // 发布前挪走原文件：保留→归档；同路径覆盖→临时备份。失败可回滚。
+            if (replacePath && fs.existsSync(replacePath)) {
+              if (keepOriginal) {
+                movedAsidePath = moveOriginalToArchive(replacePath, task.user_id)
+              } else if (sameDest) {
+                movedAsidePath = resolveUpgradeBackupPath(replacePath)
+                moveFilePreferRename(replacePath, movedAsidePath)
+              }
+            }
+
             publishStagedDownload(stagedPath, filePath)
             publishedDest = true
+
+            if (meta.sourceApiId) recordSourceHealthOutcome(meta.sourceApiId, false, source, task.user_id)
+            cleanupStagingDir(task.id)
+            cleanupTaskDownloadArtifacts(task, meta, settings, { exceptPath: filePath, onlyTracked: true })
+            rememberDownloadArtifact(meta, filePath)
+            meta.downloadArtifacts = [filePath]
+            delete meta.existFileConfirmed
+            delete meta.lockedSourceApiId
+            // 先标完成（仍保留 replacePath），失败时可回滚；成功后再清理原文件标记
+            saveTaskMeta(task.id, meta)
+
+            getDB().prepare("UPDATE download_tasks SET status = 'completed', file_path = ?, progress = 1, error = NULL WHERE id = ?")
+              .run(filePath, task.id)
+            // 已成功入库：后续清原文件/备份失败不再回滚，避免已完成任务被 catch 撤掉
+            replaceCommitted = true
 
             if (replacePath) {
               try {
@@ -2250,19 +2388,14 @@ async function downloadTask(task, settings, abortSignal = null) {
               delete meta.replacePath
               delete meta.forceOverwrite
               delete meta.keepOriginal
+              saveTaskMeta(task.id, meta)
             }
+            // 同路径覆盖：成功后丢掉临时备份；保留模式 aside 已在归档目录
+            if (movedAsidePath && !keepOriginal) {
+              safeUnlink(movedAsidePath)
+            }
+            movedAsidePath = null
 
-            if (meta.sourceApiId) recordSourceHealthOutcome(meta.sourceApiId, false, source, task.user_id)
-            cleanupStagingDir(task.id)
-            cleanupTaskDownloadArtifacts(task, meta, settings, { exceptPath: filePath, onlyTracked: true })
-            rememberDownloadArtifact(meta, filePath)
-            meta.downloadArtifacts = [filePath]
-            delete meta.existFileConfirmed
-            delete meta.lockedSourceApiId
-            saveTaskMeta(task.id, meta)
-
-            getDB().prepare("UPDATE download_tasks SET status = 'completed', file_path = ?, progress = 1, error = NULL WHERE id = ?")
-              .run(filePath, task.id)
             try { recordDownloadOk() } catch {}
             dlBroadcast('download:status', { id: task.id, status: 'completed', progress: 1, filePath, quality, source, tip: '' })
             scanBatchAndCache([{ filePath }]).then((rows) => {
@@ -2275,6 +2408,24 @@ async function downloadTask(task, settings, abortSignal = null) {
             } catch {}
             return
           } catch (e) {
+            // 音质升级：落盘未完成时还原原文件（已标 completed 则不再回滚）
+            if (!replaceCommitted && movedAsidePath && replacePathForRestore) {
+              rollbackQualityUpgradeReplace({
+                movedAsidePath,
+                replacePath: replacePathForRestore,
+                filePath,
+                publishedDest,
+                keepOriginal: keepOriginalForRestore,
+              })
+              publishedDest = false
+              movedAsidePath = null
+            }
+            // 已成功完成则不再清成品；仅处理真正失败的半成品
+            if (replaceCommitted) {
+              if (e.name === 'AbortError') return
+              console.warn(`[下载] ${task.name} 完成后置清理异常（不影响已完成）: ${e.message}`)
+              return
+            }
             const retryableEarly = isRetryableDownloadError(e)
             // 网络抖动保留 .part 以便续传；不可重试错误再清掉半成品
             if (!retryableEarly) cleanupDownloadPath(partPath)
@@ -2535,12 +2686,34 @@ async function saveLrcFile(filePath, lrcResult, settings) {
 }
 
 function guessExt(url, quality) {
+  const q = String(quality || '').toLowerCase()
+  const u = String(url || '').toLowerCase()
+  // 杜比全景声等为 M4A/AAC，不能当成 FLAC
+  if (isM4aQuality(q)) return '.m4a'
   if (isLosslessQuality(quality)) return '.flac'
-  if (url.includes('.flac') || quality?.includes('flac')) return '.flac'
-  if (url.includes('.wav')) return '.wav'
-  if (url.includes('.ape')) return '.ape'
-  if (url.includes('.ogg')) return '.ogg'
+  if (u.includes('.flac') || q.includes('flac')) return '.flac'
+  if (u.includes('.wav')) return '.wav'
+  if (u.includes('.ape')) return '.ape'
+  if (u.includes('.ogg') || u.includes('.opus')) return '.ogg'
+  if (u.includes('.m4a') || u.includes('.mp4') || q.includes('m4a')) return '.m4a'
+  if (u.includes('.aac') || q === 'aac') return '.m4a'
   return '.mp3'
+}
+
+/** 按文件头纠正落盘扩展名（如 atmos 误标 .flac / AAC 误标 .mp3） */
+function alignDownloadExtWithContainer(stagedPath, filePath, currentExt) {
+  const kind = detectAudioContainer(stagedPath)
+  const realExt = extForAudioContainer(kind)
+  if (!realExt || !currentExt || realExt === currentExt) {
+    return { stagedPath, filePath, ext: currentExt }
+  }
+  const nextStaged = stagedPath.replace(/\.[^.]+$/i, realExt)
+  const nextFile = filePath.replace(/\.[^.]+$/i, realExt)
+  if (nextStaged !== stagedPath && fs.existsSync(stagedPath)) {
+    if (fs.existsSync(nextStaged)) safeUnlink(nextStaged)
+    fs.renameSync(stagedPath, nextStaged)
+  }
+  return { stagedPath: nextStaged, filePath: nextFile, ext: realExt }
 }
 
 function buildFileName(template, task, ext) {

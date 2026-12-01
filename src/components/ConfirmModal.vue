@@ -150,8 +150,10 @@ function onCancel() {
 }
 .confirm-modal h3 {
   margin: 0 0 10px;
-  font-size: 17px;
-  line-height: 1.35;
+  font-size: 18px;
+  font-weight: 750;
+  line-height: 1.3;
+  letter-spacing: 0.02em;
   color: var(--text);
 }
 .confirm-text {

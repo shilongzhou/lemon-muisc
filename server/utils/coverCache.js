@@ -82,6 +82,15 @@ export function buildRemoteCoverCacheKey(url, size = 0) {
   return hashKey(['remote', String(url || ''), String(size || 0)])
 }
 
+/** 艺人头像稳定键：按艺人名缓存，避免 URL/快照过期后反复搜源拉图 */
+export function buildArtistCoverCacheKey(artistNameOrId, size = 0) {
+  const raw = String(artistNameOrId || '').trim().toLowerCase()
+  return hashKey(['artist-avatar-v1', raw, String(size || 0)])
+}
+
+/** 艺人头像默认保留更久（30 天） */
+export const ARTIST_COVER_TTL_MS = 30 * 24 * 60 * 60 * 1000
+
 /** 稳定键：同一文件路径复用缓存，打开网页时无需再 stat 音乐文件 */
 export function buildLocalCoverCacheKey(filePath, _mtimeMs = 0, size = 0) {
   return hashKey(['local-v2', path.resolve(String(filePath || '')), String(size || 0)])

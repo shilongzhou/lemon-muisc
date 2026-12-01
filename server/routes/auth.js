@@ -307,7 +307,8 @@ authRouter.get('/avatar/:userId', requireAuth, (req, res) => {
   if (!data?.buffer?.length) {
     return res.status(404).json({ error: '未设置头像' })
   }
-  res.set('Cache-Control', 'private, max-age=120, must-revalidate')
+  // Web 侧 URL 已带 ?v=updated_at；此处再禁长缓存，避免代理/浏览器粘住旧图
+  res.set('Cache-Control', 'private, no-cache, must-revalidate')
   res.type(data.mime || 'image/jpeg')
   return res.send(data.buffer)
 })

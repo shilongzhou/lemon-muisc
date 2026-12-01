@@ -11,21 +11,26 @@ import { getMusicPathsForUser } from './filePaths.js'
 import { getLibraryUserData, getRatingsMap } from './libraryUserData.js'
 import {
   albumIdOf,
+  artistFavoritesOverlap,
   artistIdOf,
   favoriteCoverUrl,
   folderIdOf,
   isOnlineArtistId,
   parseAlbumId,
+  parseAnyArtistName,
   parseArtistId,
   parseFolderId,
   parseOnlineArtistId,
   resolveFavoriteNetworkAlbum,
+  resolveFavoriteNetworkArtist,
   trackIdOf,
 } from './subsonicIds.js'
 import {
   findOnlineAlbumSnapshot,
   rememberOnlineAlbumSnapshotFromFav,
+  rememberOnlineArtistSnapshotFromFav,
   toOnlineAlbum,
+  toOnlineArtist,
 } from './subsonicOnline.js'
 import { lookupArtistBioByName } from './artistBio.js'
 
@@ -157,6 +162,21 @@ export function listGenres(userId) {
   }))
 }
 
+function pickReadableName(...cands) {
+  for (const c of cands) {
+    const s = String(c || '').trim()
+    if (!s) continue
+    if (s.startsWith('oa-') || s.startsWith('oar-') || s.startsWith('ar-') || s.startsWith('al-') || s.startsWith('net:')) continue
+    return s
+  }
+  return ''
+}
+
+function starredIso(fav) {
+  const t = Number(fav?.addedAt || fav?.starredAt) || 0
+  return t > 0 ? new Date(t).toISOString() : undefined
+}
+
 function starredAlbumsFromUser(userId) {
   const data = getLibraryUserData(userId)
   const out = []
@@ -172,15 +192,8 @@ function starredAlbumsFromUser(userId) {
       const snap = findOnlineAlbumSnapshot(userId, online.subsonicId) || findOnlineAlbumSnapshot(userId, online.key) || {}
       const source = snap.source || online.source || ''
       const albumId = snap.albumId || online.albumId || ''
-      const pickName = (...cands) => {
-        for (const c of cands) {
-          const s = String(c || '').trim()
-          if (s && !s.startsWith('oa-') && !s.startsWith('net:') && s !== id && s !== online.subsonicId) return s
-        }
-        return ''
-      }
-      const name = pickName(snap.name, fav.name, fav.title, fav.albumName) || albumId || '网络专辑'
-      const artist = pickName(snap.artist, fav.artist) || '未知艺术家'
+      const name = pickReadableName(snap.name, fav.name, fav.title, fav.albumName) || albumId || '网络专辑'
+      const artist = pickReadableName(snap.artist, fav.artist) || '未知艺术家'
       const cover = favoriteCoverUrl(snap) || favoriteCoverUrl(fav)
       album = toOnlineAlbum({
         source,
@@ -224,43 +237,162 @@ function starredAlbumsFromUser(userId) {
     seen.add(album.id)
     out.push({
       ...album,
-      starred: fav.addedAt || fav.starredAt
-        ? new Date(fav.addedAt || fav.starredAt).toISOString()
-        : undefined,
+      starred: starredIso(fav),
     })
   }
   return out
 }
 
-function frequentAlbumsFromPlays(userId, { size = 20, offset = 0 } = {}) {
+/**
+ * 与 starredAlbumsFromUser 对称：Web net: / Subsonic oar- / 本地 ar- / 网页 encode 名
+ * - 存储 id 不在这里改写（和专辑一样，只在响应里翻译）
+ * - 本地有同名曲库时优先返回 ar-（oar- 走在线搜常为空壳）
+ * - 必须带 starred 时间戳，否则部分客户端无法取消收藏
+ */
+export function starredArtistsFromUser(userId) {
   const data = getLibraryUserData(userId)
-  const dirs = userMusicDirs(userId)
-  const albumScore = new Map()
-  for (const row of data.playStats || []) {
-    const track = getTrackById(row.trackId || row.id, dirs) || getTrackById(row.trackId || row.id, null)
-    const playCount = Number(row.playCount || row.count) || 0
-    if (!track || playCount <= 0) continue
-    const artist = track.albumArtist || track.artist || '未知艺术家'
-    const album = track.album || '未知专辑'
-    const id = albumIdOf(artist, album)
-    const prev = albumScore.get(id) || { artist, album, score: 0, latest: 0 }
-    prev.score += playCount
-    prev.latest = Math.max(prev.latest, Number(row.lastPlayedAt || row.updatedAt) || 0)
-    albumScore.set(id, prev)
+  const out = []
+  const seen = new Set()
+  for (const fav of data.favoriteArtists || []) {
+    const id = String(fav?.id || '').trim()
+    if (!id) continue
+
+    const online = resolveFavoriteNetworkArtist(fav)
+    const name = pickReadableName(
+      fav?.name,
+      online?.name,
+      parseAnyArtistName(id),
+      parseOnlineArtistId(id),
+      parseArtistId(id),
+    )
+    if (!name) continue
+
+    let artist = null
+    const cover = favoriteCoverUrl(fav)
+    const local = getArtistDetail(userId, artistIdOf(name))
+    const localHasAlbums = Number(local?.albumCount) > 0 || (local?.album?.length > 0)
+
+    if (localHasAlbums) {
+      artist = local
+    } else if (online || isOnlineArtistId(id)) {
+      artist = toOnlineArtist({
+        name,
+        albumCount: fav.albumCount || 0,
+        img: cover,
+        picUrl: cover,
+      })
+    } else {
+      artist = id.startsWith('ar-')
+        ? (getArtistDetail(userId, id) || toArtist({ name, albumCount: fav.albumCount || 0 }))
+        : (local || toArtist({ name, albumCount: fav.albumCount || 0 }))
+    }
+
+    if (cover) {
+      rememberOnlineArtistSnapshotFromFav(userId, {
+        name,
+        albumCount: fav.albumCount || Number(artist?.albumCount) || 0,
+        img: cover,
+        picUrl: cover,
+      })
+    }
+
+    if (!artist?.id) continue
+    // 响应里尽量保留收藏存储的 ar-/oar-，避免客户端 unstar 的 id 与库内 id 对不上后又被 Web 回写
+    const responseId = (id.startsWith('oar-') || id.startsWith('ar-')) ? id : artist.id
+    if (seen.has(responseId) || seen.has(artist.id)) continue
+    seen.add(responseId)
+    seen.add(artist.id)
+    out.push({
+      ...artist,
+      id: responseId,
+      coverArt: responseId,
+      artistImageUrl: cover || artist.artistImageUrl || undefined,
+      starred: starredIso(fav) || new Date().toISOString(),
+    })
   }
-  const ranked = [...albumScore.values()]
-    .sort((a, b) => b.score - a.score || b.latest - a.latest)
-  const start = Math.max(0, Number(offset) || 0)
-  const count = Math.min(500, Math.max(1, Number(size) || 20))
-  return ranked.slice(start, start + count).map((a) => toAlbum({
-    name: a.album,
-    artist: a.artist,
-    trackCount: 0,
-    latestMtime: a.latest,
-  }))
+  return out
 }
 
-/** 从 recentPlays / favorites 条目解析本地曲（支持 trackId、local:路径、localPath） */
+/** getArtist / getAlbum 详情页：已收藏则带上 starred，客户端据此显示实心星并可 unstar */
+export function starredDateForArtist(userId, artistIdOrFav) {
+  const data = getLibraryUserData(userId)
+  for (const fav of data.favoriteArtists || []) {
+    if (!artistFavoritesOverlap(fav, artistIdOrFav)) continue
+    return starredIso(fav) || new Date().toISOString()
+  }
+  return undefined
+}
+
+export function starredDateForAlbum(userId, albumId) {
+  const id = String(albumId || '').trim()
+  if (!id) return undefined
+  const data = getLibraryUserData(userId)
+  for (const fav of data.favoriteAlbums || []) {
+    if (String(fav?.id || '') === id) return starredIso(fav) || new Date().toISOString()
+    const online = resolveFavoriteNetworkAlbum(fav)
+    if (online && online.subsonicId === id) return starredIso(fav) || new Date().toISOString()
+  }
+  return undefined
+}
+
+const PLAY_STATS_WEEK_MS = 7 * 24 * 60 * 60 * 1000
+
+function isRadioOrPodcastPlayRow(row) {
+  if (!row) return true
+  const source = String(row.source || '').trim().toLowerCase()
+  if (source === 'radio' || source === 'radio-browser' || source === 'podcast') return true
+  if (row.radioStationId || row.podcastEpisodeId || row.isLive) return true
+  const key = String(row.key || '').toLowerCase()
+  if (key.startsWith('radio:') || key.startsWith('podcast:') || key.startsWith('radio-browser:')) return true
+  const album = String(row.album || '').trim()
+  if (album === '网络电台' || album === '播客') return true
+  return false
+}
+
+/** range=week 用 recentAts；无时间戳时用 lastPlayedAt/updatedAt 近似 */
+function playRowScore(row, range = 'all') {
+  const allCount = Math.max(0, Number(row?.playCount || row?.count) || 0)
+  if (String(range || 'all') !== 'week') return allCount
+  const now = Date.now()
+  const cut = now - PLAY_STATS_WEEK_MS
+  const ats = Array.isArray(row?.recentAts)
+    ? row.recentAts.map(Number).filter((t) => Number.isFinite(t) && t >= cut)
+    : []
+  if (ats.length) return ats.length
+  const last = Number(row?.lastPlayedAt || row?.updatedAt || row?.playedAt) || 0
+  if (last >= cut && allCount > 0) return allCount
+  return 0
+}
+
+function frequentAlbumsFromPlays(userId, { size = 20, offset = 0, range = 'all' } = {}) {
+  // 保留 playCount：OpenSubsonic / 箭头 / Feishin 常听列表会读该字段，剥掉后客户端可能当空列表
+  // 只返回本地库能打开的专辑，避免客户端点进空白页看起来像「没数据」
+  const want = Math.min(500, Math.max(1, Number(size) || 20))
+  const start = Math.max(0, Number(offset) || 0)
+  const pool = mostPlayedAlbums(userId, {
+    size: Math.min(500, start + want + 40),
+    offset: 0,
+    range,
+  })
+  const out = []
+  for (const row of pool) {
+    if (!getAlbumDetail(userId, row.id)) continue
+    out.push(row)
+    if (out.length >= start + want) break
+  }
+  return out.slice(start, start + want)
+}
+
+function playRowLatest(row) {
+  const ats = Array.isArray(row?.recentAts) ? row.recentAts.map(Number).filter(Boolean) : []
+  const fromAts = ats.length ? Math.max(...ats) : 0
+  return Math.max(
+    fromAts,
+    Number(row?.lastPlayedAt || row?.updatedAt || row?.playedAt) || 0,
+  )
+}
+
+/** 从 recentPlays / favorites 条目解析本地曲（支持 trackId、local:路径、localPath、歌名+歌手） */
 function resolvePlayRowTrack(row, dirs) {
   if (!row) return null
   const tid = String(row.trackId || row.id || '').trim()
@@ -276,33 +408,151 @@ function resolvePlayRowTrack(row, dirs) {
     const byPath = lookupLibraryTrackByPath(pathHint, dirs) || lookupLibraryTrackByPath(pathHint, null)
     if (byPath) return byPath
   }
+  // Web 在线播放记录（kg:/wy:…）若本地已有同名曲，仍纳入常听
+  const title = String(row.name || row.title || '').trim()
+  const artist = String(row.artist || row.singer || '').trim()
+  if (title) {
+    const chunk = queryCachedTracks({
+      dirs,
+      page: 1,
+      limit: 12,
+      q: title,
+      artist: artist || undefined,
+      sort: 'mtime',
+    })
+    const titleLc = title.toLowerCase()
+    const artistLc = artist.toLowerCase()
+    const hit = (chunk.items || []).find((t) => {
+      if (String(t.title || '').trim().toLowerCase() !== titleLc) return false
+      if (!artistLc) return true
+      const a = String(t.artist || '').trim().toLowerCase()
+      const aa = String(t.albumArtist || '').trim().toLowerCase()
+      return a === artistLc || aa === artistLc || a.includes(artistLc) || artistLc.includes(a)
+    })
+    if (hit) return hit
+  }
   return null
 }
 
-/** 最近播放专辑：按 recentPlays 时间序去重，对齐 Subsonic type=recent */
+/** playStats → trackId / 规范化路径 播放次数索引（供 Child/Album 挂 playCount） */
+export function buildPlayCountIndex(userId) {
+  const data = getLibraryUserData(userId)
+  const byTrackId = new Map()
+  const byPath = new Map()
+  for (const row of data.playStats || []) {
+    if (isRadioOrPodcastPlayRow(row)) continue
+    const score = playRowScore(row, 'all')
+    if (score <= 0) continue
+    const tid = String(row.trackId || row.id || '').trim()
+    if (tid && !tid.includes(':')) {
+      byTrackId.set(tid, Math.max(byTrackId.get(tid) || 0, score))
+    }
+    const key = String(row.key || '').trim()
+    const pathHint = key.startsWith('local:')
+      ? key.slice(6)
+      : String(row.localPath || row.filePath || '').trim()
+    if (pathHint) {
+      const norm = pathHint.replace(/\\/g, '/').toLowerCase()
+      byPath.set(norm, Math.max(byPath.get(norm) || 0, score))
+    }
+  }
+  return { byTrackId, byPath }
+}
+
+/** 给 Child / Album 挂上用户 playCount（有播放才写） */
+export function withPlayCounts(userId, items = [], index = null) {
+  const list = items || []
+  if (!list.length) return list
+  const idx = index || buildPlayCountIndex(userId)
+  return list.map((item) => {
+    if (!item || typeof item !== 'object') return item
+    if (item.isDir === true && !item.duration && item.songCount != null) {
+      // Album：若已有 playCount（frequent）则保留
+      if (Number(item.playCount) > 0) return item
+      return item
+    }
+    const tid = String(item.id || '').trim()
+    let plays = tid ? (idx.byTrackId.get(tid) || 0) : 0
+    if (!plays && item.path) {
+      const norm = String(item.path).replace(/\\/g, '/').toLowerCase()
+      plays = idx.byPath.get(norm) || 0
+    }
+    if (!(plays > 0)) return item
+    return { ...item, playCount: plays, userPlayCount: plays }
+  })
+}
+
+function playRowPlayedAt(row) {
+  return Number(row?.playedAt || row?.lastPlayedAt || row?.updatedAt) || playRowLatest(row) || Date.now()
+}
+
+/** 最近播放专辑：按 recentPlays 时间序去重，对齐 OpenSubsonic getAlbumList2?type=recent */
 function recentAlbumsFromPlays(userId, { size = 20, offset = 0 } = {}) {
   const data = getLibraryUserData(userId)
   const dirs = userMusicDirs(userId)
   const seen = new Set()
   const albums = []
+  const want = Math.min(500, Math.max(1, Number(size) || 20))
+  const start = Math.max(0, Number(offset) || 0)
   for (const row of data.recentPlays || []) {
+    if (isRadioOrPodcastPlayRow(row)) continue
     const track = resolvePlayRowTrack(row, dirs)
-    const artist = track?.albumArtist || track?.artist || row?.artist || row?.singer || '未知艺术家'
-    const album = track?.album || row?.album || '未知专辑'
-    if (!album || (album === '未知专辑' && !track)) continue
+    // 标准 recent 面向可浏览本地库；解析不到本地曲则跳过，避免客户端点进空白
+    if (!track) continue
+    const artist = track.albumArtist || track.artist || row?.artist || row?.singer || '未知艺术家'
+    const album = track.album || row?.album || '未知专辑'
+    if (!album || album === '未知专辑') continue
     const id = albumIdOf(artist, album)
     if (seen.has(id)) continue
     seen.add(id)
-    albums.push(toAlbum({
-      name: album,
-      artist,
-      trackCount: 0,
-      latestMtime: Number(row?.playedAt || row?.lastPlayedAt || row?.updatedAt) || Date.now(),
-    }))
+    const playedAt = playRowPlayedAt(row)
+    albums.push({
+      ...toAlbum({
+        name: album,
+        artist,
+        trackCount: 0,
+        latestMtime: playedAt,
+      }),
+      // OpenSubsonic AlbumID3.played：最近播放时间
+      played: new Date(playedAt).toISOString(),
+    })
+    if (albums.length >= start + want) break
   }
+  return albums.slice(start, start + want)
+}
+
+/**
+ * 最近播放歌手（自定义）：按 recentPlays 时间序去重
+ * OpenSubsonic 无对应标准端点 → 扩展 playHistory / getRecentArtists
+ */
+export function recentArtists(userId, { size = 50, offset = 0 } = {}) {
+  const data = getLibraryUserData(userId)
+  const dirs = userMusicDirs(userId)
+  const seen = new Set()
+  const out = []
+  const want = Math.min(500, Math.max(1, Number(size) || 50))
   const start = Math.max(0, Number(offset) || 0)
-  const count = Math.min(500, Math.max(1, Number(size) || 20))
-  return albums.slice(start, start + count)
+  for (const row of data.recentPlays || []) {
+    if (isRadioOrPodcastPlayRow(row)) continue
+    const track = resolvePlayRowTrack(row, dirs)
+    if (!track) continue
+    const name = String(track.artist || track.albumArtist || row?.artist || row?.singer || '').trim()
+    if (!name || name === '未知艺术家' || name === '未知歌手') continue
+    const key = name.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    const detail = getArtistDetail(userId, artistIdOf(name))
+    const playedAt = playRowPlayedAt(row)
+    out.push({
+      ...toArtist({
+        name: detail?.name || name,
+        albumCount: detail?.albumCount || (detail?.album || []).length || 0,
+      }),
+      played: new Date(playedAt).toISOString(),
+    })
+    if (out.length >= start + want) break
+  }
+  return withUserRatings(userId, out.slice(start, start + want))
 }
 
 export function listAlbums(userId, { type = 'newest', size = 20, offset = 0, fromYear, toYear, genre } = {}) {
@@ -421,9 +671,13 @@ export function getAlbumDetail(userId, albumId) {
     year: tracks.find((t) => t.year)?.year || '',
     genre: tracks.find((t) => t.genre)?.genre || '',
   })
+  const playIdx = buildPlayCountIndex(userId)
+  const songs = withPlayCounts(userId, tracks.map((t) => toChildSong(t)), playIdx)
+  const albumPlays = songs.reduce((sum, s) => sum + (Number(s.playCount) || 0), 0)
   return {
     ...album,
-    song: tracks.map((t) => toChildSong(t)),
+    ...(albumPlays > 0 ? { playCount: albumPlays, userPlayCount: albumPlays } : {}),
+    song: songs,
   }
 }
 
@@ -449,7 +703,7 @@ export function getSongDetail(userId, id) {
   const dirs = userMusicDirs(userId)
   const track = getTrackById(id, dirs)
   if (!track) return null
-  return toChildSong(track)
+  return withPlayCounts(userId, [toChildSong(track)])[0]
 }
 
 /**
@@ -503,7 +757,8 @@ export function searchLibrary(userId, {
         page,
         limit: 200,
         q: q || undefined,
-        sort: 'name',
+        // 有关键词时按相关度（精确 > 前缀 > 曲目数），避免合奏署名噪声靠前
+        sort: q ? 'relevance' : 'name',
       })
       more.push(...chunk.items)
       if (more.length >= chunk.total || !chunk.items.length) break
@@ -698,10 +953,13 @@ export function newestSongs(userId, { size = 50, offset = 0 } = {}) {
     maxLimit: 500,
     sort: 'mtime',
   })
-  return withUserRatings(userId, (chunk.items || []).map((t) => toChildSong(t)))
+  return withUserRatings(
+    userId,
+    withPlayCounts(userId, (chunk.items || []).map((t) => toChildSong(t))),
+  )
 }
 
-/** 最近播放歌曲：按 recentPlays（与 Web / scrobble 同源） */
+/** 最近播放歌曲：按 recentPlays（与 Web / scrobble 同源；自定义 songLists） */
 export function recentSongs(userId, { size = 50, offset = 0 } = {}) {
   const data = getLibraryUserData(userId)
   const dirs = userMusicDirs(userId)
@@ -710,14 +968,163 @@ export function recentSongs(userId, { size = 50, offset = 0 } = {}) {
   const out = []
   const seen = new Set()
   for (const row of data.recentPlays || []) {
+    if (isRadioOrPodcastPlayRow(row)) continue
     const track = resolvePlayRowTrack(row, dirs)
     if (!track) continue
     const id = trackIdOf(track)
     if (!id || seen.has(id)) continue
     seen.add(id)
-    out.push(toChildSong(track))
+    const playedAt = playRowPlayedAt(row)
+    out.push({
+      ...toChildSong(track),
+      played: new Date(playedAt).toISOString(),
+    })
   }
-  return withUserRatings(userId, out.slice(start, start + count))
+  return withUserRatings(userId, withPlayCounts(userId, out.slice(start, start + count)))
+}
+
+/**
+ * 播放最多的歌曲（听歌排行 playStats）
+ * @param {'all'|'week'} [opts.range]
+ */
+export function mostPlayedSongs(userId, { size = 50, offset = 0, range = 'all' } = {}) {
+  const data = getLibraryUserData(userId)
+  const dirs = userMusicDirs(userId)
+  const count = Math.min(500, Math.max(1, Number(size) || 50))
+  const start = Math.max(0, Number(offset) || 0)
+  const ranked = []
+  const seen = new Set()
+  for (const row of data.playStats || []) {
+    if (isRadioOrPodcastPlayRow(row)) continue
+    const score = playRowScore(row, range)
+    if (score <= 0) continue
+    const track = resolvePlayRowTrack(row, dirs)
+    if (!track) continue
+    const id = trackIdOf(track)
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    ranked.push({
+      song: toChildSong(track),
+      playCount: score,
+      latest: playRowLatest(row),
+    })
+  }
+  ranked.sort((a, b) => (
+    b.playCount - a.playCount
+    || b.latest - a.latest
+    || String(a.song.title || '').localeCompare(String(b.song.title || ''), 'zh-CN')
+  ))
+  return withUserRatings(
+    userId,
+    ranked.slice(start, start + count).map((x) => ({
+      ...x.song,
+      playCount: x.playCount,
+      userPlayCount: x.playCount,
+    })),
+  )
+}
+
+/**
+ * 播放最多的专辑（由 playStats 聚合）
+ * @param {'all'|'week'} [opts.range]
+ */
+export function mostPlayedAlbums(userId, { size = 50, offset = 0, range = 'all' } = {}) {
+  const data = getLibraryUserData(userId)
+  const dirs = userMusicDirs(userId)
+  const albumScore = new Map()
+  for (const row of data.playStats || []) {
+    if (isRadioOrPodcastPlayRow(row)) continue
+    const score = playRowScore(row, range)
+    if (score <= 0) continue
+    const track = resolvePlayRowTrack(row, dirs)
+    const artist = String(
+      track?.albumArtist || track?.artist || row?.artist || row?.singer || '未知艺术家',
+    ).trim() || '未知艺术家'
+    const album = String(track?.album || row?.album || '未知专辑').trim() || '未知专辑'
+    if (album === '未知专辑' && !track) continue
+    const id = albumIdOf(artist, album)
+    const prev = albumScore.get(id) || {
+      artist,
+      album,
+      score: 0,
+      latest: 0,
+      trackCount: 0,
+    }
+    prev.score += score
+    prev.latest = Math.max(prev.latest, playRowLatest(row))
+    prev.trackCount += 1
+    albumScore.set(id, prev)
+  }
+  const ranked = [...albumScore.values()]
+    .sort((a, b) => b.score - a.score || b.latest - a.latest
+      || String(a.album).localeCompare(String(b.album), 'zh-CN'))
+  const start = Math.max(0, Number(offset) || 0)
+  const count = Math.min(500, Math.max(1, Number(size) || 50))
+  return withUserRatings(
+    userId,
+    ranked.slice(start, start + count).map((a) => ({
+      ...toAlbum({
+        name: a.album,
+        artist: a.artist,
+        trackCount: a.trackCount,
+        latestMtime: a.latest,
+      }),
+      playCount: a.score,
+      userPlayCount: a.score,
+    })),
+  )
+}
+
+/**
+ * 播放最多的歌手（由 playStats 聚合）
+ * @param {'all'|'week'} [opts.range]
+ */
+export function mostPlayedArtists(userId, { size = 50, offset = 0, range = 'all' } = {}) {
+  const data = getLibraryUserData(userId)
+  const dirs = userMusicDirs(userId)
+  const artistScore = new Map()
+  for (const row of data.playStats || []) {
+    if (isRadioOrPodcastPlayRow(row)) continue
+    const score = playRowScore(row, range)
+    if (score <= 0) continue
+    const track = resolvePlayRowTrack(row, dirs)
+    const name = String(
+      track?.artist || row?.artist || row?.singer || '',
+    ).trim()
+    if (!name || name === '未知艺术家' || name === '未知歌手') continue
+    const key = name.toLowerCase()
+    const prev = artistScore.get(key) || {
+      name,
+      score: 0,
+      latest: 0,
+      songKeys: new Set(),
+      albumKeys: new Set(),
+    }
+    prev.score += score
+    prev.latest = Math.max(prev.latest, playRowLatest(row))
+    const songKey = String(row?.key || trackIdOf(track) || `${name}:${row?.name || ''}`).trim()
+    if (songKey) prev.songKeys.add(songKey)
+    const album = String(track?.album || row?.album || '').trim()
+    if (album) prev.albumKeys.add(album.toLowerCase())
+    artistScore.set(key, prev)
+  }
+  const ranked = [...artistScore.values()]
+    .sort((a, b) => b.score - a.score || b.latest - a.latest
+      || String(a.name).localeCompare(String(b.name), 'zh-CN'))
+  const start = Math.max(0, Number(offset) || 0)
+  const count = Math.min(500, Math.max(1, Number(size) || 50))
+  return withUserRatings(
+    userId,
+    ranked.slice(start, start + count).map((a) => ({
+      ...toArtist({
+        name: a.name,
+        albumCount: a.albumKeys.size,
+      }),
+      playCount: a.score,
+      userPlayCount: a.score,
+      songCount: a.songKeys.size,
+    })),
+  )
 }
 
 function shanghaiDateKey(ts = Date.now()) {
@@ -877,6 +1284,13 @@ export async function artistInfoFor(userId, artistIdOrName) {
     const bio = await lookupArtistBioByName(userId, name)
     biography = String(bio?.desc || '').trim()
     img = String(bio?.img || '').trim()
+    if (img) {
+      rememberOnlineArtistSnapshotFromFav(userId, {
+        name: bio?.name || name,
+        img,
+        picUrl: img,
+      })
+    }
   } catch (e) {
     console.warn('[subsonic] artistInfo bio', e?.message || e)
   }

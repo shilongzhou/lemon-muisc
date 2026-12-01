@@ -199,7 +199,7 @@
             :disabled="!canPreview(task) && !task.file_path"
             @click.stop="onToggleTaskFavorite(task)"
           >
-            <svg viewBox="0 0 24 24" width="16" height="16" :fill="isTaskFavorite(task) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <FavoriteIcon :size="16" :active="isTaskFavorite(task)" />
           </button>
           <button
             type="button"
@@ -252,6 +252,7 @@ import { toPlayableCoverUrl } from '../utils/coverDisplay.js'
 import { localCoverUrl, isFavorite, toggleFavorite } from '../stores/library.js'
 import MobileRowActions from '../components/MobileRowActions.vue'
 import CoverArt from '../components/CoverArt.vue'
+import FavoriteIcon from '../components/FavoriteIcon.vue'
 import PickPlaylistModal from '../components/PickPlaylistModal.vue'
 import PlaylistPacedJobPanel from '../components/PlaylistPacedJobPanel.vue'
 

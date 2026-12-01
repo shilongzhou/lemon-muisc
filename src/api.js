@@ -115,6 +115,8 @@ async function requestOnce(url, options = {}) {
       const err = new Error(formatUserError(data.error || '请求失败', '请求失败，请稍后重试'))
       if (data.code) err.code = data.code
       if (data.sourceFallbackOffer) err.sourceFallbackOffer = data.sourceFallbackOffer
+      if (data.serverRevision != null) err.serverRevision = data.serverRevision
+      if (data.data !== undefined) err.data = data.data
       if (res.status >= 502 && res.status <= 504) err.transient = true
       throw err
     }
@@ -572,9 +574,43 @@ export const api = {
       const qs = q.toString()
       return request(`/library/artists${qs ? `?${qs}` : ''}`, { timeout: 60000 })
     },
+    /** 收藏歌手等：一次返回多名本地曲数/专辑数 */
+    artistStats: (names = [], options = {}) => {
+      const list = [...new Set((names || []).map((n) => String(n || '').trim()).filter(Boolean))].slice(0, 80)
+      const q = new URLSearchParams()
+      q.set('names', list.join(','))
+      return request(`/library/artists/stats?${q.toString()}`, {
+        timeout: 60000,
+        ...options,
+      })
+    },
+    /** 只读服务端艺人元数据索引（专辑数/头像）；ensure=true 时缺项后台补齐 */
+    artistMeta: (names = [], options = {}) => {
+      const list = [...new Set((names || []).map((n) => String(n || '').trim()).filter(Boolean))].slice(0, 80)
+      const q = new URLSearchParams()
+      q.set('names', list.join(','))
+      if (options.ensure) q.set('ensure', '1')
+      const { ensure: _ensure, ...rest } = options
+      return request(`/library/artist-meta?${q.toString()}`, {
+        timeout: 30000,
+        ...rest,
+      })
+    },
+    /** 收藏后触发：把搜索歌手的专辑数/歌曲数写入索引 */
+    ensureArtistMeta: (names = [], options = {}) =>
+      request('/library/artist-meta/ensure', {
+        method: 'POST',
+        body: {
+          names: [...new Set((names || []).map((n) => String(n || '').trim()).filter(Boolean))].slice(0, 80),
+          force: !!options.force,
+          seed: options.seed || null,
+        },
+        timeout: 15000,
+        ...options,
+      }),
     artistInfo: (name, options = {}) =>
       request(`/library/artist-info?name=${encodeURIComponent(String(name || '').trim())}`, {
-        timeout: 30000,
+        timeout: 45000,
         ...options,
       }),
     albums: (params = {}) => {
@@ -656,6 +692,66 @@ export const api = {
         method: 'PUT',
         body: data,
       }),
+    },
+    /** 听歌排行：播放最多的歌曲 / 专辑 / 歌手 */
+    playRank: {
+      songs: (params = {}) => {
+        const q = new URLSearchParams()
+        for (const [k, v] of Object.entries(params || {})) {
+          if (v == null || v === '') continue
+          q.set(k, String(v))
+        }
+        const qs = q.toString()
+        return request(`/library/play-rank/songs${qs ? `?${qs}` : ''}`)
+      },
+      albums: (params = {}) => {
+        const q = new URLSearchParams()
+        for (const [k, v] of Object.entries(params || {})) {
+          if (v == null || v === '') continue
+          q.set(k, String(v))
+        }
+        const qs = q.toString()
+        return request(`/library/play-rank/albums${qs ? `?${qs}` : ''}`)
+      },
+      artists: (params = {}) => {
+        const q = new URLSearchParams()
+        for (const [k, v] of Object.entries(params || {})) {
+          if (v == null || v === '') continue
+          q.set(k, String(v))
+        }
+        const qs = q.toString()
+        return request(`/library/play-rank/artists${qs ? `?${qs}` : ''}`)
+      },
+    },
+    /** 最近播放：歌曲 / 专辑 / 歌手（专辑对齐 OpenSubsonic type=recent） */
+    playHistory: {
+      songs: (params = {}) => {
+        const q = new URLSearchParams()
+        for (const [k, v] of Object.entries(params || {})) {
+          if (v == null || v === '') continue
+          q.set(k, String(v))
+        }
+        const qs = q.toString()
+        return request(`/library/play-history/songs${qs ? `?${qs}` : ''}`)
+      },
+      albums: (params = {}) => {
+        const q = new URLSearchParams()
+        for (const [k, v] of Object.entries(params || {})) {
+          if (v == null || v === '') continue
+          q.set(k, String(v))
+        }
+        const qs = q.toString()
+        return request(`/library/play-history/albums${qs ? `?${qs}` : ''}`)
+      },
+      artists: (params = {}) => {
+        const q = new URLSearchParams()
+        for (const [k, v] of Object.entries(params || {})) {
+          if (v == null || v === '') continue
+          q.set(k, String(v))
+        }
+        const qs = q.toString()
+        return request(`/library/play-history/artists${qs ? `?${qs}` : ''}`)
+      },
     },
     duplicates: () => request('/library/duplicates', { timeout: 60000 }),
     scanSmallFiles: (maxBytes) => request('/library/scan-small-files', {

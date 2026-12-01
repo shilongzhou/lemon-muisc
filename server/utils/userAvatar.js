@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { createHash } from 'crypto'
 import { fileURLToPath } from 'url'
 import { getDB } from '../db.js'
 import { detectImageMime } from './fetchPic.js'
@@ -144,19 +145,38 @@ const EMBEDDED_FALLBACK_PNG = Buffer.from(
   'base64',
 )
 
+/** users.updated_at 可能是秒或毫秒 */
+export function avatarUpdatedAtMs(user) {
+  const n = Number(user?.updated_at) || 0
+  if (!n) return 0
+  return n < 1e12 ? n * 1000 : n
+}
+
 /**
  * Subsonic getAvatar 用：用户自定义/预设头像，否则平台 logo。
- * @returns {{ buffer: Buffer, mime: string } | null}
+ * @returns {{ buffer: Buffer, mime: string, user?: object, versionMs?: number } | null}
  */
 export function resolveAvatarImageForUser(username, { fallbackLogo = true, preferRaster = true } = {}) {
   const name = String(username || '').trim()
   if (!name) return null
   const user = findUserRowByUsername(name)
   if (!user) return null
+  const versionMs = avatarUpdatedAtMs(user) || Date.now()
   const own = readAvatarFile(resolveUserAvatarFile(user, { preferRaster }))
-  if (own?.buffer?.length) return own
+  if (own?.buffer?.length) return { ...own, user, versionMs }
   if (!fallbackLogo) return null
-  return readPlatformLogo() || { buffer: EMBEDDED_FALLBACK_PNG, mime: 'image/png' }
+  const fallback = readPlatformLogo() || { buffer: EMBEDDED_FALLBACK_PNG, mime: 'image/png' }
+  return { ...fallback, user, versionMs }
+}
+
+/** 头像内容 ETag（改头像/更新时间后变化，供 If-None-Match） */
+export function buildAvatarEtag(buffer, versionMs = 0, avatarKey = '') {
+  const hash = createHash('sha1')
+    .update(Buffer.isBuffer(buffer) ? buffer : Buffer.from(''))
+    .update(`|${Number(versionMs) || 0}`)
+    .update(`|${String(avatarKey || '')}`)
+    .digest('hex')
+  return `"avatar-${hash}"`
 }
 
 export function resolveUserAvatarFile(user, { preferRaster = false } = {}) {

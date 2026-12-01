@@ -168,13 +168,13 @@
     <div v-if="confirmOpen" class="qu-confirm-overlay" @click.self="confirmOpen = false">
       <div class="qu-confirm" role="dialog" aria-modal="true" aria-labelledby="qu-confirm-title">
         <h4 id="qu-confirm-title">确认升级 {{ selected.size }} 首</h4>
-        <p class="qu-confirm-sub">升级会下载新音质替换本地文件，请选择原文件的处理方式。</p>
+        <p class="qu-confirm-sub">升级会下载新音质替换本地文件。下载失败或中止时会自动还原，不会丢原文件。</p>
 
         <label class="qu-option" :class="{ active: !keepOriginal }">
           <input v-model="keepOriginal" type="radio" :value="false" />
           <div class="qu-option-body">
             <div class="qu-option-title">不保留，直接覆盖</div>
-            <div class="qu-option-desc">下载成功后删除原文件，只保留升级后的文件。</div>
+            <div class="qu-option-desc">仅在新文件校验并落盘成功后删除原文件；下载失败则原文件保持不动。</div>
           </div>
         </label>
 
@@ -184,9 +184,9 @@
             <div class="qu-option-title">保留原文件</div>
             <div class="qu-option-desc">
               <template v-if="keepOriginalDir">
-                原文件将单独移动到
+                成功后原文件移到
                 <code class="qu-option-path">{{ keepOriginalDir }}</code>
-                下，并按原目录结构归档。
+                并按原目录结构归档；下载失败会自动还原回原位置。
               </template>
               <template v-else>未配置下载目录，暂时无法保留原文件。</template>
             </div>

@@ -134,6 +134,7 @@ const playableUrls = computed(() => displayUrls.value.map((u) => toPlayableCover
 }
 .size-card { aspect-ratio: 16 / 9; min-height: 112px; }
 .size-lg { width: 200px; height: 200px; border-radius: 14px; flex-shrink: 0; }
+.size-sm { width: 88px; height: 88px; border-radius: 12px; flex-shrink: 0; }
 .size-row { width: 100%; aspect-ratio: 16 / 9; min-height: 112px; }
 .size-compact {
   width: 112px;

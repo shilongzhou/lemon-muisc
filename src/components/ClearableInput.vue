@@ -93,6 +93,16 @@ defineExpose({ focus: () => inputRef.value?.focus() })
 
 .clearable-input--plain {
   width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-input);
+  border: 1px solid var(--border-light);
+  gap: 8px;
+}
+.clearable-input--plain:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-muted);
 }
 
 .clearable-input--pill,
@@ -138,15 +148,6 @@ defineExpose({ focus: () => inputRef.value?.focus() })
   box-shadow: none;
 }
 
-.clearable-input--plain input {
-  padding-right: 30px;
-  font-size: inherit;
-}
-
-.clearable-input--plain.has-clear input {
-  padding-right: 34px;
-}
-
 .clearable-input-clear {
   flex-shrink: 0;
   display: inline-flex;
@@ -169,9 +170,7 @@ defineExpose({ focus: () => inputRef.value?.focus() })
 }
 
 .clearable-input--plain .clearable-input-clear {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
+  position: static;
+  transform: none;
 }
 </style>

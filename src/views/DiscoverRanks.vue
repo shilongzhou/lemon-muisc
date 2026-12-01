@@ -1186,10 +1186,10 @@ onUnmounted(() => {
   .batch-dl-wrap .btn-sm { width: 100%; }
   .toast { left: 12px; right: 12px; bottom: 72px; text-align: center; }
 }
-@media (max-width: 640px) {
+@media (max-width: 1100px) {
   .playlist-song-grid {
     grid-template-columns: 1fr;
-    gap: 2px;
+    gap: 4px;
     padding: 6px 8px 10px;
   }
 }

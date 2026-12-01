@@ -60,6 +60,16 @@
       </div>
     </template>
 
+    <template v-else-if="page === 'radio' || page === 'podcasts'">
+      <div class="sk-title" />
+      <div class="sk-subtitle" />
+      <div class="sk-block large" />
+      <div class="sk-section-title" />
+      <div class="sk-discover-grid">
+        <div v-for="i in 6" :key="`r-${i}`" class="sk-discover-cover" />
+      </div>
+    </template>
+
     <template v-else>
       <div class="sk-title" />
       <div class="sk-subtitle" />

@@ -399,7 +399,7 @@
                 :title="isFavorite(song) ? '取消收藏' : '收藏'"
                 @click.stop="toggleFavorite(song)"
               >
-                <svg viewBox="0 0 24 24" width="16" height="16" :fill="isFavorite(song) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                <FavoriteIcon :size="16" :active="isFavorite(song)" />
               </button>
               <button
                 type="button"
@@ -463,6 +463,7 @@ import PlaylistCover from '../components/PlaylistCover.vue'
 import CoverArt from '../components/CoverArt.vue'
 import MobileRowActions from '../components/MobileRowActions.vue'
 import CastIcon from '../components/CastIcon.vue'
+import FavoriteIcon from '../components/FavoriteIcon.vue'
 import ListPager from '../components/ListPager.vue'
 import TrackMetaLinks from '../components/TrackMetaLinks.vue'
 import { useListPageSize } from '../composables/useListPageSize.js'
@@ -920,12 +921,16 @@ onMounted(() => {
   updatePlaylistCols()
   updateAlbumCols()
   loadLibrarySongColumns(api).catch(() => {})
-  // 先本地快照秒开（曲目 + 浏览预览）；网络在绘制后再替换更新
-  const hadSnapshot = hydrateLibrarySnapshot()
+  // 先轻量 snapshot 秒开；session 大列表放到绘制后，避免开页卡框架
+  const hadSnapshot = hydrateLibrarySnapshot({ allowSession: false })
   let hadBrowse = false
   try { hadBrowse = applyBrowseCache(hydrateLibraryBrowseSnapshot()) } catch {}
   loadSongPage({ allowLocal: true })
   runAfterPaint(() => {
+    if (!libraryTracks.value.length) {
+      try { hydrateLibrarySnapshot({ allowSession: true }) } catch {}
+      loadSongPage({ allowLocal: true })
+    }
     loadBrowsePreviews({ hydrateFirst: !hadBrowse })
     runIdle(() => { loadScanSummary() }, 1600)
   })
@@ -951,7 +956,9 @@ onMounted(() => {
 })
 
 onActivated(() => {
-  try { hydrateLibrarySnapshot() } catch {}
+  if (!libraryTracks.value.length) {
+    try { hydrateLibrarySnapshot({ allowSession: false }) } catch {}
+  }
   if (libraryIndexFresh.value && libraryTrackTotal.value > 0) {
     songTotal.value = libraryTrackTotal.value
   } else {
@@ -1784,7 +1791,7 @@ function showToast(text, type = 'info') {
 .song-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 18px;
+  gap: 4px 14px;
 }
 .song-grid.song-cols-3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1800,6 +1807,13 @@ function showToast(text, type = 'info') {
   padding: 10px 12px;
   border-radius: 12px;
   transition: background 0.15s ease;
+}
+.song-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 .song-item:hover,
 .song-item.active,
@@ -1888,7 +1902,6 @@ function showToast(text, type = 'info') {
 .song-cover-btn.rippling .song-play-overlay svg {
   transform: scale(1.28);
 }
-.song-meta { min-width: 0; flex: 1; }
 .song-actions,
 .mobile-row-actions {
   display: flex;
@@ -1929,10 +1942,19 @@ function showToast(text, type = 'info') {
 }
 
 @media (max-width: 1100px) {
+  .song-grid,
   .song-grid.song-cols-3,
   .song-grid.song-cols-4 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr;
+    gap: 4px;
   }
+  .song-item { align-items: flex-start; }
+  .song-item :deep(.mobile-row-actions) {
+    align-self: center;
+    margin-top: 2px;
+  }
+  .song-artist,
+  .song-tags { margin-top: 0; }
   .reco-card { min-height: 76px; padding: 12px 14px; gap: 10px; }
   .reco-icon { width: 40px; height: 40px; }
 }
@@ -2177,7 +2199,6 @@ function showToast(text, type = 'info') {
   .song-grid,
   .song-grid.song-cols-3,
   .song-grid.song-cols-4 {
-    grid-template-columns: 1fr;
     gap: 0;
     border-radius: 12px;
     overflow: hidden;
@@ -2185,6 +2206,7 @@ function showToast(text, type = 'info') {
     background: var(--bg-card, var(--bg-elevated));
   }
   .song-item {
+    align-items: flex-start;
     padding: 10px 12px;
     gap: 10px;
     border-radius: 0;
@@ -2201,10 +2223,18 @@ function showToast(text, type = 'info') {
     height: 48px;
     border-radius: 8px;
   }
-  .song-title { font-size: 15px; }
-  .song-artist { font-size: 12px; }
-  /* 位深/采样率在窄屏也保留展示 */
-  .song-tags { display: block; font-size: 11px; margin-top: 3px; }
+  .song-title { font-size: 14px; line-height: 1.25; }
+  .song-artist { font-size: 12px; line-height: 1.25; margin-top: 0; }
+  /* 第三行：文件信息单行省略 */
+  .song-tags {
+    display: block;
+    font-size: 11px;
+    line-height: 1.25;
+    margin-top: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .song-actions,
   .mobile-row-actions { gap: 2px; }
   .song-actions .icon-action-btn,

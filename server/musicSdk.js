@@ -3670,6 +3670,84 @@ function fmtLrcTime(sec) {
   return `${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`
 }
 
+/**
+ * 按 hash 补全酷狗曲目元数据（供 Subsonic getSong 快照丢失时回填歌名）
+ * @returns {Promise<{ name: string, singer: string, album: string, albumId: string, img: string, hash: string } | null>}
+ */
+export async function kgResolveSongMeta(hash, albumId = '') {
+  const h = String(hash || '').trim()
+  if (!h) return null
+  const alb = String(albumId || '').trim()
+
+  const fromMobile = async () => {
+    const data = await kgFetchMobileJson(
+      `https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=${encodeURIComponent(h)}`,
+      1,
+    )
+    const row = data?.data && typeof data.data === 'object' ? data.data : data
+    if (!row || typeof row !== 'object') return null
+    const name = cleanHtml(row.songName || row.songname || row.fileName || row.filename || '')
+    const singer = formatArtists(row.singerName || row.author_name || row.singername || '')
+    const albumName = cleanHtml(row.album_name || row.albumName || row.albumname || '')
+    const albumIdOut = String(row.albumid || row.album_id || alb || '').trim()
+    const img = String(row.imgUrl || row.album_img || row.imgurl || row.img || '')
+      .replace(/\{size\}/g, '400')
+    if (!name && !singer) return null
+    return {
+      name: name.includes(' - ') && singer ? name.split(' - ').slice(1).join(' - ').trim() || name : name,
+      singer,
+      album: albumName,
+      albumId: albumIdOut,
+      img,
+      hash: h,
+      source: 'kg',
+    }
+  }
+
+  const fromWebApi = async () => {
+    const url =
+      `https://wwwapi.kugou.com/yy/index.php?r=play/getdata` +
+      `&hash=${encodeURIComponent(h)}` +
+      `&album_id=${encodeURIComponent(alb || '0')}` +
+      `&mid=1&platid=4&appid=1014`
+    const buf = await req('get', url, null, KG_HEADERS)
+    const raw = Buffer.isBuffer(buf) ? buf.toString('utf8') : String(buf || '')
+    const data = parseJSON(raw.replace(/^\w+\(|\);?\s*$/g, ''))
+    const row = data?.data
+    if (!row || typeof row !== 'object') return null
+    const name = cleanHtml(row.song_name || row.audio_name || '')
+    const singer = formatArtists(row.author_name || '')
+    const albumName = cleanHtml(row.album_name || '')
+    const albumIdOut = String(row.album_id || row.recommend_album_id || alb || '').trim()
+    const img = String(row.img || '').replace(/\{size\}/g, '400')
+    let title = name
+    if (title.includes(' - ') && singer) {
+      const parts = title.split(' - ')
+      if (parts.length >= 2) title = parts.slice(1).join(' - ').trim() || title
+    }
+    if (!title && !singer) return null
+    return {
+      name: title,
+      singer,
+      album: albumName,
+      albumId: albumIdOut,
+      img,
+      hash: h,
+      source: 'kg',
+    }
+  }
+
+  try {
+    const hit = await fromMobile()
+    if (hit?.name) return hit
+  } catch { /* try web */ }
+  try {
+    const hit = await fromWebApi()
+    if (hit?.name) return hit
+  } catch { /* ignore */ }
+  return null
+}
+
 const lyricMap = { wy: wyLyric, tx: txLyric, kw: kwLyric, kg: kgLyric, mg: mgLyric }
 
 export async function getLyric(songId, source, extra = {}) {

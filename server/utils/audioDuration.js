@@ -161,10 +161,9 @@ export async function probeRemoteAudioDurationSeconds(url, {
 }
 
 function guessMimeFromUrl(url, contentType, quality = '') {
-  if (String(quality || '').toLowerCase().includes('flac')
-    || /hires|master|atmos/i.test(String(quality || ''))) {
-    return 'audio/flac'
-  }
+  const q = String(quality || '').toLowerCase()
+  if (/atmos|dolby|m4a|aac/i.test(q)) return 'audio/mp4'
+  if (q.includes('flac') || /hires|master/i.test(q)) return 'audio/flac'
   const ct = String(contentType || '').split(';')[0].trim()
   if (ct && /^audio\//i.test(ct) && !/mpeg|mp3/i.test(ct)) return ct
   const lower = String(url).toLowerCase()

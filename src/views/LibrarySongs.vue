@@ -64,14 +64,16 @@
           @mouseleave="hoverKey = ''"
           @dblclick="playOne(song)"
         >
-          <label class="track-check" @click.stop>
-            <input
-              type="checkbox"
-              :checked="selectedMap.has(song.key)"
-              @change="toggleSelect(song)"
-            />
-          </label>
-          <span class="track-index">{{ listStart + i + 1 }}</span>
+          <div class="track-lead">
+            <label class="track-check" @click.stop>
+              <input
+                type="checkbox"
+                :checked="selectedMap.has(song.key)"
+                @change="toggleSelect(song)"
+              />
+            </label>
+            <span class="track-index">{{ listStart + i + 1 }}</span>
+          </div>
           <button
             type="button"
             class="song-cover-btn"
@@ -542,9 +544,15 @@ onUnmounted(() => {
   color: var(--text-muted);
 }
 .track-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 14px;
+}
+.track-lead {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 .track-row {
   display: flex;
@@ -578,6 +586,7 @@ onUnmounted(() => {
   color: var(--text-muted);
   font-size: 14px;
   flex-shrink: 0;
+  text-align: center;
 }
 .song-cover-btn {
   position: relative;
@@ -638,9 +647,16 @@ onUnmounted(() => {
   color: #fff;
   z-index: 4;
 }
-.track-meta { flex: 1; min-width: 0; }
+.track-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 .track-name {
   font-size: 15px;
+  line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -648,11 +664,19 @@ onUnmounted(() => {
 .track-artist {
   font-size: 13px;
   color: var(--text-muted);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .track-tags {
   font-size: 12px;
   color: var(--text-muted);
-  margin-top: 3px;
+  margin-top: 0;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .toast {
   position: fixed;
@@ -668,6 +692,18 @@ onUnmounted(() => {
 .toast.error { background: var(--error); color: #fff; }
 .toast.info { background: var(--bg-card); border: 1px solid var(--border); }
 
+@media (max-width: 1100px) {
+  .track-list {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .track-row { align-items: flex-start; }
+  .track-row :deep(.mobile-row-actions) {
+    align-self: center;
+    margin-top: 2px;
+  }
+}
+
 @media (max-width: 768px) {
   .page-header-row { flex-wrap: wrap; }
   .page-title {
@@ -676,9 +712,28 @@ onUnmounted(() => {
     font-size: 18px;
   }
   .songs-title { font-size: 22px; }
+  .track-row {
+    gap: 8px;
+    padding: 8px 2px;
+  }
+  .track-lead {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding-top: 2px;
+  }
+  .track-index {
+    width: 18px;
+    font-size: 12px;
+    font-weight: 650;
+    line-height: 1;
+  }
   .song-cover-btn {
     width: 48px;
     height: 48px;
   }
+  .track-name { font-size: 14px; line-height: 1.25; }
+  .track-artist { font-size: 12px; line-height: 1.25; }
+  .track-tags { font-size: 11px; line-height: 1.25; }
 }
 </style>

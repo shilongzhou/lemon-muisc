@@ -4,7 +4,7 @@
       <button class="btn-ghost btn-sm" @click="$router.back()">← 返回</button>
       <div class="page-title">全部歌单</div>
       <button
-        v-if="showPlaylistMoreBtn && !manageMode"
+        v-if="showPlaylistMoreBtn && !manageMode && !selectedCard"
         type="button"
         class="btn-ghost btn-sm"
         @click="showAllPlaylistCards = !showAllPlaylistCards"
@@ -51,7 +51,13 @@
       </div>
     </div>
 
-    <div ref="playlistScrollEl" class="playlist-scroll" :class="{ 'is-manage': manageMode }">
+    <!-- 进入单个歌单详情后隐藏顶部歌单横条（桌面 / 手机一致）；管理模式仍展示以便勾选 -->
+    <div
+      v-show="manageMode || !selectedCard"
+      ref="playlistScrollEl"
+      class="playlist-scroll"
+      :class="{ 'is-manage': manageMode }"
+    >
       <div ref="playlistGridEl" class="playlist-grid">
         <button
           v-for="card in gridCards"
@@ -90,12 +96,16 @@
     <section
       v-if="selectedCard"
       class="detail card"
-      :class="{ 'is-play-rank': isPlayRankSelected }"
+      :class="{
+        'is-play-rank': isPlayRankSelected,
+        'is-history-detail': isRecentSelected || isPlayRankSelected,
+      }"
     >
-      <div class="detail-hero">
+      <div class="detail-hero" :class="{ 'is-narrow-hero': isNarrow }">
         <PlaylistCover
-          v-if="!isNarrow"
-          size="lg"
+          class="detail-cover"
+          :size="isNarrow ? 'sm' : 'lg'"
+          :show-meta="false"
           :cover-style="selectedCard.coverStyle"
           :cover-url="selectedCard.coverUrl"
           :cover-urls="selectedCard.coverUrls"
@@ -105,55 +115,99 @@
           :count="selectedCard.count"
         />
         <div class="detail-info">
-          <h2>{{ selectedCard.name }}</h2>
-          <p class="detail-meta">
-            <template v-if="isFavoritesSelected">
-              {{ selectedCard.count }} 首 · {{ favoriteAlbums.length }} 张专辑 · {{ favoriteArtists.length }} 位歌手
-            </template>
-            <template v-else-if="isPlayRankSelected">
-              {{ detailTracks.length }} 首 · 按播放次数排序
-            </template>
-            <template v-else>
-              {{ selectedCard.count }} 首
-              <template v-if="canEditSelected && isImportedSelected">
-                · 本地 {{ trackOrigins.local }} / 网络 {{ trackOrigins.online }}
-                <template v-if="lastRemoteSyncLabel"> · {{ lastRemoteSyncLabel }}</template>
+          <div class="detail-info-main">
+            <h2>{{ selectedCard.name }}</h2>
+            <p class="detail-meta">
+              <template v-if="isFavoritesSelected">
+                {{ selectedCard.count }} 首 · {{ favoriteAlbums.length }} 张专辑 · {{ favoriteArtists.length }} 位歌手
               </template>
-              <template v-else-if="onlineTrackCount">
-                · 可下载 {{ onlineTrackCount }} 首
+              <template v-else-if="isPlayRankSelected">
+                <template v-if="playRankTypeTab === 'songs'">{{ playRankSongTracks.length }} 首 · 按播放次数</template>
+                <template v-else-if="playRankTypeTab === 'albums'">{{ playRankAlbums.length }} 张专辑</template>
+                <template v-else>{{ playRankArtists.length }} 位歌手</template>
               </template>
-            </template>
-          </p>
-          <div v-if="isPlayRankSelected" class="rank-tabs" role="tablist" aria-label="听歌排行范围">
+              <template v-else-if="isRecentSelected">
+                <template v-if="recentTypeTab === 'songs'">{{ detailTracks.length }} 首</template>
+                <template v-else-if="recentTypeTab === 'albums'">{{ recentAlbums.length }} 张专辑</template>
+                <template v-else>{{ recentArtists.length }} 位歌手</template>
+              </template>
+              <template v-else>
+                {{ selectedCard.count }} 首
+                <template v-if="canEditSelected && isImportedSelected">
+                  · 本地 {{ trackOrigins.local }} / 网络 {{ trackOrigins.online }}
+                  <template v-if="lastRemoteSyncLabel"> · {{ lastRemoteSyncLabel }}</template>
+                </template>
+                <template v-else-if="onlineTrackCount">
+                  · 可下载 {{ onlineTrackCount }} 首
+                </template>
+              </template>
+            </p>
+            <div v-if="isPlayRankSelected" class="rank-tabs" role="tablist" aria-label="最多播放范围">
+              <button
+                type="button"
+                class="rank-tab"
+                role="tab"
+                :class="{ active: playRankRange === 'week' }"
+                :aria-selected="playRankRange === 'week'"
+                @click="playRankRange = 'week'"
+              >最近一周</button>
+              <button
+                type="button"
+                class="rank-tab"
+                role="tab"
+                :class="{ active: playRankRange === 'all' }"
+                :aria-selected="playRankRange === 'all'"
+                @click="playRankRange = 'all'"
+              >所有时间</button>
+            </div>
+            <p v-if="showDetailSongActions && detailTracks.length && !onlineTrackCount" class="detail-dl-hint">
+              当前歌单歌曲均已在本地，无需下载；含「网络」标记的歌曲才会显示「下载歌单」。
+            </p>
+            <!-- 手机：播放放标题区；大屏播放挪到全选行右侧 -->
             <button
-              type="button"
-              class="rank-tab"
-              role="tab"
-              :class="{ active: playRankRange === 'week' }"
-              :aria-selected="playRankRange === 'week'"
-              @click="playRankRange = 'week'"
-            >最近一周</button>
-            <button
-              type="button"
-              class="rank-tab"
-              role="tab"
-              :class="{ active: playRankRange === 'all' }"
-              :aria-selected="playRankRange === 'all'"
-              @click="playRankRange = 'all'"
-            >所有时间</button>
+              v-if="isNarrow && showDetailSongActions"
+              class="btn-primary btn-sm detail-action-play"
+              :disabled="!detailTracks.length"
+              @click="playAll"
+            >播放全部</button>
           </div>
-          <p v-if="showFavoritesSongActions && detailTracks.length && !onlineTrackCount" class="detail-dl-hint">
-            当前歌单歌曲均已在本地，无需下载；含「网络」标记的歌曲才会显示「下载歌单」。
-          </p>
-          <div v-if="showFavoritesSongActions" class="detail-actions">
-            <button class="btn-primary btn-sm" :disabled="!detailTracks.length" @click="playAll">播放全部</button>
-            <button
-              v-if="hasDlnaCastActivity"
-              class="btn-ghost btn-sm"
-              type="button"
-              :disabled="!castBatchCount || castBusy"
-              @click="castBatch"
-            >{{ castBusy ? '加入中…' : (selectedCount ? `加入投屏 (${selectedCount})` : '全部加入投屏') }}</button>
+        </div>
+
+        <!-- 手机：封面下更多 + 常驻 -->
+        <template v-if="isNarrow && showDetailSongActions">
+          <button
+            type="button"
+            class="btn-ghost btn-sm detail-more-toggle"
+            :aria-expanded="detailActionsExpanded"
+            @click="detailActionsExpanded = !detailActionsExpanded"
+          >
+            {{ detailActionsExpanded ? '收起' : '更多' }}
+          </button>
+          <div class="detail-keep-row">
+            <div
+              v-if="onlineTrackCount"
+              class="dl-wrap batch-dl-wrap"
+            >
+              <button
+                class="btn-ghost btn-sm"
+                :disabled="!onlineTrackCount || pacedBusy"
+                @click.stop="togglePacedQualityMenu($event)"
+              >
+                {{ pacedBusy ? '创建中…' : `下载歌单 (${onlineTrackCount})` }}
+              </button>
+              <div class="quality-menu" v-if="showPacedQualityMenu" :style="pacedMenuStyle" @click.stop>
+                <div class="quality-menu-title">整单循序下载：选择目标音质</div>
+                <template v-if="pacedQualities.length">
+                  <button
+                    v-for="q in pacedQualities"
+                    :key="q"
+                    class="quality-option"
+                    @click="openPacedDialog(q)"
+                  >{{ getQualityLabel(q) }}</button>
+                </template>
+                <div v-else class="quality-empty">暂无可用音质信息</div>
+              </div>
+            </div>
             <button
               v-if="canEditSelected && isImportedSelected"
               class="btn-ghost btn-sm"
@@ -162,6 +216,18 @@
             >
               {{ syncingRemote ? '更新中…' : '更新歌单' }}
             </button>
+          </div>
+          <div
+            v-if="detailActionsExpanded"
+            class="detail-actions detail-actions-more is-narrow"
+          >
+            <button
+              v-if="hasDlnaCastActivity"
+              class="btn-ghost btn-sm"
+              type="button"
+              :disabled="!castBatchCount || castBusy"
+              @click="castBatch"
+            >{{ castBusy ? '加入中…' : (selectedCount ? `加入投屏 (${selectedCount})` : '全部加入投屏') }}</button>
             <button
               v-if="canEditSelected && isImportedSelected"
               class="btn-ghost btn-sm"
@@ -194,30 +260,6 @@
                 <div v-else class="quality-empty">所选歌曲暂无可用音质信息</div>
               </div>
             </div>
-            <div
-              v-if="onlineTrackCount"
-              class="dl-wrap batch-dl-wrap"
-            >
-              <button
-                class="btn-ghost btn-sm"
-                :disabled="!onlineTrackCount || pacedBusy"
-                @click.stop="togglePacedQualityMenu($event)"
-              >
-                {{ pacedBusy ? '创建中…' : `下载歌单 (${onlineTrackCount})` }}
-              </button>
-              <div class="quality-menu" v-if="showPacedQualityMenu" :style="pacedMenuStyle" @click.stop>
-                <div class="quality-menu-title">整单循序下载：选择目标音质</div>
-                <template v-if="pacedQualities.length">
-                  <button
-                    v-for="q in pacedQualities"
-                    :key="q"
-                    class="quality-option"
-                    @click="openPacedDialog(q)"
-                  >{{ getQualityLabel(q) }}</button>
-                </template>
-                <div v-else class="quality-empty">暂无可用音质信息</div>
-              </div>
-            </div>
             <button v-if="canEditSelected" class="btn-ghost btn-sm" @click="openEdit">编辑歌单</button>
             <button
               v-if="canEditSelected"
@@ -237,10 +279,10 @@
             <button v-if="canEditSelected" class="btn-ghost btn-sm" @click="showAddModal = true">添加歌曲</button>
             <button v-if="canEditSelected" class="btn-ghost btn-sm btn-danger-hover" @click="openDeletePlaylistModal">删除歌单</button>
           </div>
-        </div>
+        </template>
       </div>
 
-      <div v-if="isFavoritesSelected" class="fav-tabs" role="tablist">
+      <div v-if="isFavoritesSelected" class="fav-tabs" role="tablist" aria-label="收藏分类">
         <button
           type="button"
           class="fav-tab"
@@ -259,6 +301,48 @@
           :class="{ active: favTab === 'artists' }"
           @click="favTab = 'artists'"
         >歌手 {{ favoriteArtists.length }}</button>
+      </div>
+
+      <div v-else-if="isRecentSelected" class="fav-tabs" role="tablist" aria-label="最近播放分类">
+        <button
+          type="button"
+          class="fav-tab"
+          :class="{ active: recentTypeTab === 'songs' }"
+          @click="recentTypeTab = 'songs'"
+        >单曲 {{ selectedCard.count }}</button>
+        <button
+          type="button"
+          class="fav-tab"
+          :class="{ active: recentTypeTab === 'albums' }"
+          @click="recentTypeTab = 'albums'"
+        >专辑 {{ recentAlbums.length }}</button>
+        <button
+          type="button"
+          class="fav-tab"
+          :class="{ active: recentTypeTab === 'artists' }"
+          @click="recentTypeTab = 'artists'"
+        >歌手 {{ recentArtists.length }}</button>
+      </div>
+
+      <div v-else-if="isPlayRankSelected" class="fav-tabs" role="tablist" aria-label="最多播放分类">
+        <button
+          type="button"
+          class="fav-tab"
+          :class="{ active: playRankTypeTab === 'songs' }"
+          @click="playRankTypeTab = 'songs'"
+        >单曲 {{ playRankSongTracks.length }}</button>
+        <button
+          type="button"
+          class="fav-tab"
+          :class="{ active: playRankTypeTab === 'albums' }"
+          @click="playRankTypeTab = 'albums'"
+        >专辑 {{ playRankAlbums.length }}</button>
+        <button
+          type="button"
+          class="fav-tab"
+          :class="{ active: playRankTypeTab === 'artists' }"
+          @click="playRankTypeTab = 'artists'"
+        >歌手 {{ playRankArtists.length }}</button>
       </div>
 
       <template v-if="isFavoritesSelected && favTab === 'albums'">
@@ -286,13 +370,78 @@
           <div v-for="artist in favoriteArtists" :key="artist.id" class="fav-artist-wrap">
             <button type="button" class="artist-card" @click="openFavArtist(artist)">
               <div class="artist-card-cover">
+                <CoverArt v-if="favArtistCover(artist)" :src="favArtistCover(artist)" />
+                <div v-else class="artist-avatar-fallback">{{ artistInitial(artist.name) }}</div>
+              </div>
+              <div class="artist-card-name">{{ artist.name }}</div>
+              <div class="artist-card-meta">{{ favArtistSongCount(artist) }} 首 · {{ favArtistAlbumCount(artist) }} 张专辑</div>
+            </button>
+            <button type="button" class="btn-ghost btn-sm fav-card-unfav" @click="toggleFavoriteArtist(artist)">取消收藏</button>
+          </div>
+        </div>
+      </template>
+      <template v-else-if="isRecentSelected && recentTypeTab === 'albums'">
+        <div v-if="!recentAlbums.length" class="detail-empty">
+          <p>暂无最近播放专辑</p>
+        </div>
+        <div v-else class="fav-album-grid">
+          <div v-for="album in recentAlbums" :key="album.id" class="fav-album-card">
+            <button type="button" class="album-card" @click="openHistoryAlbum(album)">
+              <div class="album-cover">
+                <CoverArt :src="album.cover" />
+              </div>
+              <div class="album-name" :title="album.name">{{ album.name }}</div>
+              <div class="album-artist" :title="album.artist">{{ album.artist }}</div>
+            </button>
+          </div>
+        </div>
+      </template>
+      <template v-else-if="isRecentSelected && recentTypeTab === 'artists'">
+        <div v-if="!recentArtists.length" class="detail-empty">
+          <p>暂无最近播放歌手</p>
+        </div>
+        <div v-else class="fav-artist-grid">
+          <div v-for="artist in recentArtists" :key="artist.id" class="fav-artist-wrap">
+            <button type="button" class="artist-card" @click="openHistoryArtist(artist)">
+              <div class="artist-card-cover">
                 <CoverArt v-if="artist.cover" :src="artist.cover" />
                 <div v-else class="artist-avatar-fallback">{{ artistInitial(artist.name) }}</div>
               </div>
               <div class="artist-card-name">{{ artist.name }}</div>
-              <div class="artist-card-meta">{{ artist.trackCount || 0 }} 首 · {{ artist.albumCount || 0 }} 张专辑</div>
             </button>
-            <button type="button" class="btn-ghost btn-sm fav-card-unfav" @click="toggleFavoriteArtist(artist)">取消收藏</button>
+          </div>
+        </div>
+      </template>
+      <template v-else-if="isPlayRankSelected && playRankTypeTab === 'albums'">
+        <div v-if="!playRankAlbums.length" class="detail-empty">
+          <p>{{ playRankRange === 'week' ? '最近一周暂无专辑播放记录' : '暂无专辑播放记录' }}</p>
+        </div>
+        <div v-else class="fav-album-grid">
+          <div v-for="album in playRankAlbums" :key="album.id" class="fav-album-card">
+            <button type="button" class="album-card" @click="openHistoryAlbum(album)">
+              <div class="album-cover">
+                <CoverArt :src="album.cover" />
+              </div>
+              <div class="album-name" :title="album.name">{{ album.name }}</div>
+              <div class="album-artist" :title="album.artist">{{ album.artist }} · {{ album.playCount }} 次</div>
+            </button>
+          </div>
+        </div>
+      </template>
+      <template v-else-if="isPlayRankSelected && playRankTypeTab === 'artists'">
+        <div v-if="!playRankArtists.length" class="detail-empty">
+          <p>{{ playRankRange === 'week' ? '最近一周暂无歌手播放记录' : '暂无歌手播放记录' }}</p>
+        </div>
+        <div v-else class="fav-artist-grid">
+          <div v-for="artist in playRankArtists" :key="artist.id" class="fav-artist-wrap">
+            <button type="button" class="artist-card" @click="openHistoryArtist(artist)">
+              <div class="artist-card-cover">
+                <CoverArt v-if="artist.cover" :src="artist.cover" />
+                <div v-else class="artist-avatar-fallback">{{ artistInitial(artist.name) }}</div>
+              </div>
+              <div class="artist-card-name">{{ artist.name }}</div>
+              <div class="artist-card-meta">{{ artist.playCount }} 次 · {{ artist.songCount }} 首 · {{ artist.albumCount }} 张专辑</div>
+            </button>
           </div>
         </div>
       </template>
@@ -302,7 +451,7 @@
             ? '暂无收藏单曲'
             : (isPlayRankSelected
               ? (playRankRange === 'week' ? '最近一周暂无播放记录' : '暂无播放记录')
-              : '暂无歌曲')
+              : (isRecentSelected ? '暂无最近播放' : '暂无歌曲'))
         }}</p>
         <button v-if="canEditSelected" class="btn-primary btn-sm" @click="showAddModal = true">添加歌曲</button>
       </div>
@@ -315,52 +464,154 @@
             @toast="onPacedToast"
           />
         </div>
-        <div class="track-list-toolbar">
-          <label class="batch-select-all">
-            <input
-              type="checkbox"
-              :checked="pageAllSelected"
-              :indeterminate.prop="pageSomeSelected && !pageAllSelected"
-              @change="toggleSelectPage"
-            />
-            全选本页
-          </label>
-          <button
-            type="button"
-            class="btn-ghost btn-sm"
-            :disabled="!detailTracks.length"
-            @click="toggleSelectAll"
+        <div class="detail-song-bar">
+          <div class="track-list-toolbar">
+            <label class="batch-select-all">
+              <input
+                type="checkbox"
+                :checked="pageAllSelected"
+                :indeterminate.prop="pageSomeSelected && !pageAllSelected"
+                @change="toggleSelectPage"
+              />
+              全选本页
+            </label>
+            <button
+              type="button"
+              class="btn-ghost btn-sm"
+              :disabled="!detailTracks.length"
+              @click="toggleSelectAll"
+            >
+              {{ allSelected ? '取消全选' : `全选 (${detailTracks.length})` }}
+            </button>
+            <button
+              v-if="onlineTrackCount"
+              type="button"
+              class="btn-ghost btn-sm"
+              :disabled="!onlineTrackCount"
+              @click="toggleSelectAllOnline"
+            >
+              {{ allOnlineSelected ? '取消全选网络曲' : `全选网络曲 (${onlineTrackCount})` }}
+            </button>
+            <button
+              type="button"
+              class="btn-ghost btn-sm toolbar-join"
+              :class="{ 'is-idle': !selectedCount }"
+              :disabled="!selectedCount"
+              @click="openBatchPickPlaylist"
+            >
+              加入其他歌单{{ selectedCount ? ` (${selectedCount})` : '' }}
+            </button>
+            <button
+              v-if="hasDlnaCastActivity"
+              type="button"
+              class="btn-ghost btn-sm"
+              :disabled="!castBatchCount || castBusy"
+              @click="castBatch"
+            >
+              {{ castBusy ? '加入中…' : (selectedCount ? `加入投屏 (${selectedCount})` : '全部加入投屏') }}
+            </button>
+            <span v-if="selectedCount" class="batch-count">已选 {{ selectedCount }}</span>
+          </div>
+          <!-- 大屏：播放 + 操作对齐「全选本页」同一行靠右 -->
+          <div
+            v-if="!isNarrow && showDetailSongActions"
+            class="detail-toolbar detail-toolbar--bar"
           >
-            {{ allSelected ? '取消全选' : `全选 (${detailTracks.length})` }}
-          </button>
-          <button
-            v-if="onlineTrackCount"
-            type="button"
-            class="btn-ghost btn-sm"
-            :disabled="!onlineTrackCount"
-            @click="toggleSelectAllOnline"
-          >
-            {{ allOnlineSelected ? '取消全选网络曲' : `全选网络曲 (${onlineTrackCount})` }}
-          </button>
-          <button
-            type="button"
-            class="btn-ghost btn-sm toolbar-join"
-            :class="{ 'is-idle': !selectedCount }"
-            :disabled="!selectedCount"
-            @click="openBatchPickPlaylist"
-          >
-            加入其他歌单{{ selectedCount ? ` (${selectedCount})` : '' }}
-          </button>
-          <button
-            v-if="hasDlnaCastActivity"
-            type="button"
-            class="btn-ghost btn-sm"
-            :disabled="!castBatchCount || castBusy"
-            @click="castBatch"
-          >
-            {{ castBusy ? '加入中…' : (selectedCount ? `加入投屏 (${selectedCount})` : '全部加入投屏') }}
-          </button>
-          <span v-if="selectedCount" class="batch-count">已选 {{ selectedCount }}</span>
+            <button
+              class="btn-primary btn-sm detail-action-play"
+              :disabled="!detailTracks.length"
+              @click="playAll"
+            >播放全部</button>
+            <div
+              v-if="onlineTrackCount"
+              class="dl-wrap batch-dl-wrap"
+            >
+              <button
+                class="btn-ghost btn-sm"
+                :disabled="!onlineTrackCount || pacedBusy"
+                @click.stop="togglePacedQualityMenu($event)"
+              >
+                {{ pacedBusy ? '创建中…' : `下载歌单 (${onlineTrackCount})` }}
+              </button>
+              <div class="quality-menu" v-if="showPacedQualityMenu" :style="pacedMenuStyle" @click.stop>
+                <div class="quality-menu-title">整单循序下载：选择目标音质</div>
+                <template v-if="pacedQualities.length">
+                  <button
+                    v-for="q in pacedQualities"
+                    :key="q"
+                    class="quality-option"
+                    @click="openPacedDialog(q)"
+                  >{{ getQualityLabel(q) }}</button>
+                </template>
+                <div v-else class="quality-empty">暂无可用音质信息</div>
+              </div>
+            </div>
+            <button
+              v-if="canEditSelected && isImportedSelected"
+              class="btn-ghost btn-sm"
+              :disabled="syncingRemote"
+              @click="syncRemote"
+            >
+              {{ syncingRemote ? '更新中…' : '更新歌单' }}
+            </button>
+            <button
+              v-if="hasDlnaCastActivity"
+              class="btn-ghost btn-sm"
+              type="button"
+              :disabled="!castBatchCount || castBusy"
+              @click="castBatch"
+            >{{ castBusy ? '加入中…' : (selectedCount ? `加入投屏 (${selectedCount})` : '全部加入投屏') }}</button>
+            <button
+              v-if="canEditSelected && isImportedSelected"
+              class="btn-ghost btn-sm"
+              :disabled="syncingLocal"
+              @click="syncLocal"
+            >
+              {{ syncingLocal ? '同步中…' : '同步本地' }}
+            </button>
+            <div
+              v-if="onlineTrackCount"
+              class="dl-wrap batch-dl-wrap"
+            >
+              <button
+                class="btn-ghost btn-sm"
+                :disabled="!selectedDownloadCount || batchDownloading"
+                @click.stop="toggleBatchQualityMenu($event)"
+              >
+                {{ batchDownloading ? '创建中…' : `批量下载${selectedDownloadCount ? ` (${selectedDownloadCount})` : ''}` }}
+              </button>
+              <div class="quality-menu" v-if="showBatchQualityMenu" :style="batchMenuStyle" @click.stop>
+                <div class="quality-menu-title">批量音质：仅下载已勾选的歌曲</div>
+                <template v-if="batchQualities.length">
+                  <button
+                    v-for="q in batchQualities"
+                    :key="q"
+                    class="quality-option"
+                    @click="downloadBatch(q)"
+                  >{{ getQualityLabel(q) }}</button>
+                </template>
+                <div v-else class="quality-empty">所选歌曲暂无可用音质信息</div>
+              </div>
+            </div>
+            <button v-if="canEditSelected" class="btn-ghost btn-sm" @click="openEdit">编辑歌单</button>
+            <button
+              v-if="canEditSelected"
+              class="btn-ghost btn-sm"
+              :disabled="!detailTracks.length || dedupBusy"
+              @click="openDedupModal"
+            >
+              歌单去重
+            </button>
+            <button
+              class="btn-ghost btn-sm detail-action-join"
+              :disabled="!selectedCount"
+              @click="openBatchPickPlaylist"
+            >
+              加入其他歌单{{ selectedCount ? ` (${selectedCount})` : '' }}
+            </button>
+            <button v-if="canEditSelected" class="btn-ghost btn-sm" @click="showAddModal = true">添加歌曲</button>
+            <button v-if="canEditSelected" class="btn-ghost btn-sm btn-danger-hover" @click="openDeletePlaylistModal">删除歌单</button>
+          </div>
         </div>
         <div class="track-list">
           <div
@@ -372,14 +623,16 @@
             @mouseleave="hoverKey = ''"
             @dblclick="playOne(song)"
           >
-            <label class="track-check" @click.stop>
-              <input
-                type="checkbox"
-                :checked="selectedDownloadKeys.has(song.key)"
-                @change="toggleSelect(song)"
-              />
-            </label>
-            <span class="track-index">{{ listStart + i + 1 }}</span>
+            <div class="track-lead">
+              <label class="track-check" @click.stop>
+                <input
+                  type="checkbox"
+                  :checked="selectedDownloadKeys.has(song.key)"
+                  @change="toggleSelect(song)"
+                />
+              </label>
+              <span class="track-index">{{ listStart + i + 1 }}</span>
+            </div>
             <button
               type="button"
               class="song-cover-btn"
@@ -458,7 +711,7 @@
                 :title="isFavorite(song) ? '取消收藏' : '收藏'"
                 @click.stop="toggleFavorite(song)"
               >
-                <svg viewBox="0 0 24 24" width="16" height="16" :fill="isFavorite(song) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                <FavoriteIcon :size="16" :active="isFavorite(song)" />
               </button>
               <button
                 v-if="canEditSelected"
@@ -601,6 +854,7 @@ import PlaylistCover from '../components/PlaylistCover.vue'
 import CoverArt from '../components/CoverArt.vue'
 import MobileRowActions from '../components/MobileRowActions.vue'
 import CastIcon from '../components/CastIcon.vue'
+import FavoriteIcon from '../components/FavoriteIcon.vue'
 import ListPager from '../components/ListPager.vue'
 import TrackMetaLinks from '../components/TrackMetaLinks.vue'
 import { useListPageSize } from '../composables/useListPageSize.js'
@@ -657,17 +911,23 @@ import {
   favoriteAlbums,
   favoriteArtists,
   toggleFavoriteAlbum,
-  resolveNetworkFavoriteAlbum,
-  resolveNetworkFavoriteArtist,
   toggleFavoriteArtist,
+  artistFromId,
+  artistToId,
   randomPickLibraryTracks,
   setRoamTracks,
   ensureRoamPickPool,
   getPlayRankEntries,
+  getPlayRankAlbumEntries,
+  getPlayRankArtistEntries,
+  getRecentAlbumEntries,
+  getRecentArtistEntries,
   resolvePlayRankTrack,
   playStats,
+  recentPlays,
 } from '../stores/library.js'
-import { requestOpenSearchAlbum, requestOpenSearchArtist } from '../stores/search.js'
+import { encodeAlbumId } from '../utils/albumId.js'
+import { currentUser } from '../utils/auth.js'
 import { api } from '../api.js'
 import { useProgressiveTrackCovers } from '../composables/useProgressiveTrackCovers.js'
 import { assertActiveSourceForDownload } from '../stores/downloadGuard.js'
@@ -684,6 +944,8 @@ const showDeleteModal = ref(false)
 /** single | selected | empty | imported */
 const deleteMode = ref('single')
 const manageMode = ref(false)
+/** 手机端歌单操作：默认收起次要按钮 */
+const detailActionsExpanded = ref(false)
 const manageSelectedIds = ref(new Set())
 const showDedupModal = ref(false)
 const dedupBusy = ref(false)
@@ -765,7 +1027,7 @@ const cardsLoading = ref(false)
 const visibleCards = computed(() => allCards.value.filter((c) => !c.hidden))
 const customCards = computed(() => visibleCards.value.filter((c) => !SMART_PLAYLIST_IDS.has(c.id)))
 const smartCards = computed(() => visibleCards.value.filter((c) => SMART_PLAYLIST_IDS.has(c.id)))
-/** 「漫游播放」入口始终置顶；有曲目时一并置顶「漫游歌单」。听歌排行固定在最近播放前；有自定义歌单时仍保留这两项 */
+/** 「漫游播放」入口始终置顶；有曲目时一并置顶「漫游歌单」。最多播放固定在最近播放前；有自定义歌单时仍保留这两项 */
 const sourceCards = computed(() => {
   const entry = smartCards.value.find((c) => c.id === 'random-start')
   const roam = smartCards.value.find((c) => c.id === 'roam')
@@ -787,22 +1049,247 @@ const showPlaylistMoreBtn = computed(() => (
 const selectedCard = computed(() => allCards.value.find(c => c.id === selectedId.value) || null)
 const isFavoritesSelected = computed(() => selectedId.value === 'favorites')
 const isPlayRankSelected = computed(() => selectedId.value === 'play-rank')
+const isRecentSelected = computed(() => selectedId.value === 'recent-played')
 /** week=最近一周 · all=所有时间 */
 const playRankRange = ref('week')
 const favTab = ref('songs')
-const showFavoritesSongActions = computed(() => !isFavoritesSelected.value || favTab.value === 'songs')
+const recentTypeTab = ref('songs')
+const playRankTypeTab = ref('songs')
+const showDetailSongActions = computed(() => {
+  if (isFavoritesSelected.value) return favTab.value === 'songs'
+  if (isRecentSelected.value) return recentTypeTab.value === 'songs'
+  if (isPlayRankSelected.value) return playRankTypeTab.value === 'songs'
+  return true
+})
+const recentAlbums = computed(() => {
+  void recentPlays.value
+  return getRecentAlbumEntries()
+})
+const recentArtists = computed(() => {
+  void recentPlays.value
+  return getRecentArtistEntries()
+})
+const playRankAlbums = computed(() => {
+  void playStats.value
+  return getPlayRankAlbumEntries(playRankRange.value)
+})
+const playRankArtists = computed(() => {
+  void playStats.value
+  return getPlayRankArtistEntries(playRankRange.value)
+})
+/** 收藏歌手卡片：歌曲数/专辑数均来自搜索索引；点进详情页歌曲仍只列本地 */
+const favArtistAvatars = ref({})
+/** @type {import('vue').Ref<Record<string, { localTracks: number, songCount: number, albumCount: number, at: number }>>} */
+const favArtistStats = ref({})
+const FAV_ARTIST_STATS_TTL_MS = 7 * 24 * 60 * 60 * 1000
+let favArtistMetaSeq = 0
+
+function favArtistStatsStorageKey() {
+  try {
+    const uid = String(currentUser?.value?.id || currentUser?.id || '').trim()
+    return uid ? `lemon-fav-artist-stats:v9:${uid}` : 'lemon-fav-artist-stats:v9'
+  } catch {
+    return 'lemon-fav-artist-stats:v9'
+  }
+}
+
+function readFavArtistStatsCache() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(favArtistStatsStorageKey()) || '{}')
+    return raw && typeof raw === 'object' ? raw : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeFavArtistStatsCache(map) {
+  try {
+    localStorage.setItem(favArtistStatsStorageKey(), JSON.stringify(map || {}))
+  } catch { /* ignore quota */ }
+}
+
+function favArtistName(artist) {
+  return String(artist?.name || artistFromId(artist?.id) || '').trim()
+}
+
+function favArtistCover(artist) {
+  const name = favArtistName(artist)
+  return name ? String(favArtistAvatars.value[name] || '').trim() : ''
+}
+
+function favArtistSongCount(artist) {
+  const name = favArtistName(artist)
+  if (!name) return 0
+  const hit = favArtistStats.value[name]
+  if (hit && Number(hit.songCount) > 0) return Math.max(0, Number(hit.songCount) || 0)
+  return 0
+}
+
+function favArtistAlbumCount(artist) {
+  const name = favArtistName(artist)
+  if (!name) return 0
+  const hit = favArtistStats.value[name]
+  if (hit && Number.isFinite(hit.albumCount) && hit.albumCount > 0) {
+    return Math.max(0, Number(hit.albumCount) || 0)
+  }
+  return 0
+}
+
+function pickMetaByName(map, name) {
+  if (!map || !name) return null
+  if (map[name]) return map[name]
+  const key = Object.keys(map).find((k) => k.toLowerCase() === name.toLowerCase())
+  return key ? map[key] : null
+}
+
+async function loadFavArtistMeta() {
+  if (!isFavoritesSelected.value || favTab.value !== 'artists') return
+  const seq = ++favArtistMetaSeq
+  const list = favoriteArtists.value || []
+  const names = list.map((a) => favArtistName(a)).filter(Boolean)
+  if (!names.length) return
+
+  const cache = readFavArtistStatsCache()
+  const now = Date.now()
+  const nextStats = { ...favArtistStats.value }
+  const nextAvatars = { ...favArtistAvatars.value }
+
+  // 先用本地缓存上屏
+  for (const artist of list) {
+    const name = favArtistName(artist)
+    if (!name) continue
+    const cached = cache[name]
+    const songCount = Number(cached?.songCount) > 0 ? Number(cached.songCount) : 0
+    const albumCount = Number(cached?.albumCount) > 0 && Number(cached.albumCount) !== 500
+      ? Number(cached.albumCount)
+      : 0
+    const img = String(nextAvatars[name] || cached?.img || '').trim()
+    nextStats[name] = {
+      localTracks: Number(cached?.localTracks) || 0,
+      songCount,
+      albumCount,
+      at: Number(cached?.at) || now,
+    }
+    if (img) nextAvatars[name] = img
+  }
+  favArtistStats.value = nextStats
+  favArtistAvatars.value = nextAvatars
+
+  // 读服务端索引（搜索歌手的歌曲数/专辑数）；缺项后台 ensure
+  let indexMap = {}
+  try {
+    const metaRes = await api.library.artistMeta(names, { ensure: true })
+    if (seq !== favArtistMetaSeq) return
+    indexMap = metaRes?.data || metaRes || {}
+  } catch {
+    indexMap = {}
+  }
+
+  const stillMissing = []
+  for (const name of names) {
+    if (seq !== favArtistMetaSeq) return
+    const hit = pickMetaByName(indexMap, name)
+    const algoOk = !(hit && Number(hit.algo) > 0 && Number(hit.algo) < 5)
+    const songCount = algoOk ? (Number(hit?.songCount) || 0) : 0
+    const albumCount = algoOk ? (Number(hit?.albumCount) || 0) : 0
+    const img = String(hit?.img || nextAvatars[name] || '').trim()
+    const resolvedSongs = songCount > 0 ? songCount : (Number(cache[name]?.songCount) || 0)
+    const resolvedAlbums = albumCount > 0 && albumCount !== 500
+      ? albumCount
+      : (Number(cache[name]?.albumCount) || 0)
+    if (!(resolvedAlbums > 0) || !(resolvedSongs > 0)) stillMissing.push(name)
+    nextStats[name] = {
+      localTracks: nextStats[name]?.localTracks || 0,
+      songCount: resolvedSongs,
+      albumCount: resolvedAlbums,
+      at: now,
+    }
+    favArtistStats.value = { ...favArtistStats.value, [name]: nextStats[name] }
+    if (img) {
+      nextAvatars[name] = img
+      favArtistAvatars.value = { ...favArtistAvatars.value, [name]: img }
+    }
+    cache[name] = {
+      localTracks: nextStats[name].localTracks,
+      songCount: resolvedSongs,
+      albumCount: resolvedAlbums,
+      img,
+      at: now,
+    }
+  }
+
+  if (seq === favArtistMetaSeq) writeFavArtistStatsCache(cache)
+
+  if (stillMissing.length && seq === favArtistMetaSeq) {
+    const poll = (delayMs) => {
+      window.setTimeout(() => {
+        if (seq !== favArtistMetaSeq) return
+        void (async () => {
+          try {
+            const pending = stillMissing.filter((n) => {
+              const s = favArtistStats.value[n]
+              return !(Number(s?.albumCount) > 0 && Number(s?.songCount) > 0)
+            })
+            if (!pending.length) return
+            const again = await api.library.artistMeta(pending, { ensure: true })
+            if (seq !== favArtistMetaSeq) return
+            const map = again?.data || again || {}
+            const cache2 = readFavArtistStatsCache()
+            const t = Date.now()
+            for (const name of pending) {
+              const hit = pickMetaByName(map, name)
+              const algoOk = !(hit && Number(hit.algo) > 0 && Number(hit.algo) < 5)
+              const songCount = algoOk ? (Number(hit?.songCount) || 0) : 0
+              const albumCount = algoOk ? (Number(hit?.albumCount) || 0) : 0
+              if (!(albumCount > 0) && !(songCount > 0)) continue
+              const img = String(hit?.img || favArtistAvatars.value[name] || '').trim()
+              const prev = favArtistStats.value[name] || {}
+              const next = {
+                localTracks: Number(prev.localTracks) || 0,
+                songCount: songCount > 0 ? songCount : (Number(prev.songCount) || 0),
+                albumCount: albumCount > 0 ? albumCount : (Number(prev.albumCount) || 0),
+                at: t,
+              }
+              favArtistStats.value = { ...favArtistStats.value, [name]: next }
+              if (img) {
+                favArtistAvatars.value = { ...favArtistAvatars.value, [name]: img }
+              }
+              cache2[name] = { ...next, img }
+            }
+            writeFavArtistStatsCache(cache2)
+          } catch { /* ignore */ }
+        })()
+      }, delayMs)
+    }
+    poll(8000)
+    poll(20000)
+  }
+}
+
+watch(
+  [favoriteArtists, favTab, isFavoritesSelected],
+  () => { void loadFavArtistMeta() },
+  { deep: true, immediate: true },
+)
 const canEditSelected = computed(() => isCustomPlaylist(selectedId.value))
 const isImportedSelected = computed(() => isImportedPlaylist(editingPlaylist.value))
 const editingPlaylist = computed(() => getCustomPlaylist(selectedId.value))
-const detailTracks = computed(() => {
-  if (!selectedCard.value) return []
-  if (!isPlayRankSelected.value) return selectedCard.value.tracks || []
-  // 依赖 playStats / 曲库，播放或扫库后列表即时刷新，并正确标记本地
+const playRankSongTracks = computed(() => {
+  if (!isPlayRankSelected.value) return []
   void playStats.value
   void libraryTracks.value
   return getPlayRankEntries(playRankRange.value)
     .map((row) => resolvePlayRankTrack(row, libraryTracks.value))
     .filter(Boolean)
+})
+const detailTracks = computed(() => {
+  if (!selectedCard.value) return []
+  if (isRecentSelected.value && recentTypeTab.value !== 'songs') return []
+  if (isPlayRankSelected.value) {
+    if (playRankTypeTab.value !== 'songs') return []
+    return playRankSongTracks.value
+  }
+  return selectedCard.value.tracks || []
 })
 const trackOrigins = computed(() => countPlaylistTrackOrigins(detailTracks.value))
 const lastRemoteSyncLabel = computed(() => {
@@ -927,14 +1414,22 @@ const pageOnlineSomeSelected = computed(() =>
 watch(selectedId, () => {
   trackPage.value = 1
   favTab.value = 'songs'
+  recentTypeTab.value = 'songs'
+  playRankTypeTab.value = 'songs'
   playRankRange.value = 'week'
   selectedDownloadKeys.value = new Set()
   showDedupModal.value = false
+  detailActionsExpanded.value = false
   closeMenus()
   refreshActiveJob()
 })
 
 watch(playRankRange, () => {
+  trackPage.value = 1
+  selectedDownloadKeys.value = new Set()
+})
+
+watch([recentTypeTab, playRankTypeTab, favTab], () => {
   trackPage.value = 1
   selectedDownloadKeys.value = new Set()
 })
@@ -1718,40 +2213,42 @@ function showToast(text, type = 'info') {
 }
 
 function openFavAlbum(album) {
-  if (!album?.id) return
-  const net = resolveNetworkFavoriteAlbum(album)
-  if (net?.source && net?.albumId) {
-    requestOpenSearchAlbum({
-      id: net.albumId,
-      albumId: net.albumId,
-      source: net.source,
-      name: album.name || '',
-      artist: album.artist || '',
-      cover: album.cover || '',
-    })
-    router.push({ path: '/search' })
-    return
+  if (!album?.id && !album?.name) return
+  // 收藏专辑统一进音乐库专辑页；带上网络源便于拉完整曲目
+  const artist = String(album.artist || album.author || '').trim()
+  const name = String(album.name || '').trim()
+  const fromName = name ? encodeAlbumId(artist || '未知艺术家', name) : ''
+  const rawId = String(album.id || '').trim()
+  const useRaw = rawId && !rawId.startsWith('net:') && !rawId.startsWith('oa-')
+  let source = String(album.source || '').trim()
+  let netId = String(album.albumId || album.rawAlbumId || '').trim()
+  const netMatch = /^net:([^:]+):(.+)$/.exec(rawId)
+  if (netMatch) {
+    source = source || netMatch[1]
+    netId = netId || netMatch[2]
   }
-  router.push({ path: '/library/album', query: { id: album.id } })
+  const query = { id: fromName || (useRaw ? rawId : (fromName || album.id)) }
+  if (source && netId) {
+    query.source = source
+    query.netId = netId
+  }
+  router.push({ path: '/library/album', query })
 }
 
 function openFavArtist(artist) {
-  if (!artist?.id) return
-  const net = resolveNetworkFavoriteArtist(artist)
-  if (net?.source && net?.artistId) {
-    requestOpenSearchArtist({
-      id: net.artistId,
-      artistId: net.artistId,
-      source: net.source,
-      name: artist.name || '',
-      cover: artist.cover || '',
-      albumCount: artist.albumCount || 0,
-      songCount: artist.trackCount || artist.songCount || 0,
-    })
-    router.push({ path: '/search' })
-    return
-  }
-  router.push({ path: '/library/artist', query: { id: artist.id } })
+  if (!artist?.id && !artist?.name) return
+  // 收藏歌手统一进歌手展示页（本地歌曲 + 全部专辑），不再跳搜索
+  const name = String(artist.name || artistFromId(artist.id) || '').trim()
+  const localId = name ? artistToId(name) : ''
+  router.push({ path: '/library/artist', query: { id: localId || artist.id } })
+}
+
+function openHistoryAlbum(album) {
+  return openFavAlbum(album)
+}
+
+function openHistoryArtist(artist) {
+  return openFavArtist(artist)
 }
 
 function artistInitial(name) {
@@ -1862,9 +2359,17 @@ function artistInitial(name) {
   display: flex;
   gap: 22px;
   margin-bottom: 22px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: flex-start;
 }
-.detail-info { flex: 1; min-width: 220px; }
+.detail-cover {
+  flex-shrink: 0;
+}
+.detail-info {
+  flex: 1;
+  min-width: 0;
+}
+.detail-info-main { min-width: 0; }
 .detail-info h2 { margin: 0 0 10px; font-size: 24px; }
 .detail-meta { margin: 0 0 12px; color: var(--text-muted); font-size: 13px; }
 .detail-dl-hint {
@@ -1873,7 +2378,38 @@ function artistInitial(name) {
   line-height: 1.5;
   color: var(--text-muted);
 }
-.detail-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.detail-action-play {
+  margin-top: 4px;
+}
+.detail-more-toggle { display: none; }
+.detail-keep-row { display: none; }
+/* 大屏：与「全选本页」同一行，左侧全选、右侧播放+操作 */
+.detail-song-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.detail-toolbar--bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+.detail-toolbar--bar .detail-action-play {
+  margin-top: 0;
+}
+.detail-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
 .detail-empty {
   color: var(--text-muted);
   font-size: 14px;
@@ -2007,9 +2543,11 @@ function artistInitial(name) {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 10px;
-  padding: 0 4px;
+  margin-bottom: 0;
+  padding: 0;
   flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .batch-select-all {
   display: inline-flex;
@@ -2028,12 +2566,18 @@ function artistInitial(name) {
   flex-shrink: 0;
   width: 20px;
 }
+.track-lead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
 .track-check input { accent-color: var(--accent); }
 .track-check-placeholder { width: 20px; flex-shrink: 0; }
 .track-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 14px;
 }
 .track-row {
   display: flex;
@@ -2212,7 +2756,13 @@ function artistInitial(name) {
 .song-cover-btn.rippling .song-play-overlay svg {
   transform: scale(1.28);
 }
-.track-meta { flex: 1; min-width: 0; }
+.track-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 .track-name-row {
   display: flex;
   align-items: center;
@@ -2226,6 +2776,7 @@ function artistInitial(name) {
   white-space: nowrap;
   flex: 1;
   min-width: 0;
+  line-height: 1.3;
 }
 .track-origin-badge {
   flex-shrink: 0;
@@ -2243,8 +2794,16 @@ function artistInitial(name) {
   color: var(--accent);
   background: var(--accent-muted);
 }
-.track-artist { font-size: 13px; color: var(--text-muted); }
-.track-tags { font-size: 12px; color: var(--text-muted); margin-top: 3px; }
+.track-artist { font-size: 13px; color: var(--text-muted); line-height: 1.3; }
+.track-tags {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 0;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .track-row-actions,
 .mobile-row-actions { display: flex; gap: 6px; flex-shrink: 0; align-items: center; }
 .dl-wrap { position: relative; display: inline-block; }
@@ -2339,6 +2898,27 @@ function artistInitial(name) {
     margin-bottom: 12px;
   }
   .page-title { font-size: 18px; }
+  /* 非大屏：歌单内歌曲改回单列；封面顶对齐歌名，三行元数据省略 */
+  .track-list {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .track-row {
+    align-items: flex-start;
+  }
+  .track-row :deep(.mobile-row-actions) {
+    align-self: center;
+    margin-top: 2px;
+  }
+  .track-sub-row {
+    overflow: hidden;
+  }
+  .track-tags {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   /* 全部歌单页：小卡网格铺开，不再单行横滑 */
   .playlist-scroll {
     margin: 0 0 14px;
@@ -2405,48 +2985,123 @@ function artistInitial(name) {
     height: 8px;
   }
   .detail { padding: 12px; }
-  .detail-hero { gap: 0; margin-bottom: 10px; }
-  .detail-info { min-width: 0; }
-  .detail-info h2 { font-size: 18px; margin-bottom: 2px; }
-  .detail-meta { margin-bottom: 8px; font-size: 12px; }
-  .detail-action-join { display: none; }
-  .detail-actions {
+  /* 封面 | 标题+播放
+     更多 | 下载 / 更新
+     ——展开区 3×2—— */
+  .detail-hero.is-narrow-hero {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr);
+    grid-template-areas:
+      "cover head"
+      "more keeps"
+      "extra extra";
+    align-items: start;
+    gap: 8px 12px;
+    margin-bottom: 12px;
+  }
+  .detail-hero.is-narrow-hero .detail-info {
+    grid-area: head;
+    max-width: none;
+    flex: unset;
+    min-width: 0;
+  }
+  .detail-cover {
+    grid-area: cover;
+    width: 88px;
+    height: 88px;
+    flex-shrink: 0;
+  }
+  .detail-info h2 {
+    font-size: 16px;
+    margin-bottom: 4px;
+    line-height: 1.35;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .detail-meta {
+    margin-bottom: 8px;
+    font-size: 11px;
+    line-height: 1.4;
+  }
+  .detail-dl-hint {
+    margin: 0 0 8px;
+    font-size: 11px;
+  }
+  .detail-action-play {
+    display: flex;
+    width: 100%;
+    margin-top: 6px;
+    min-height: 32px;
+    justify-content: center;
+  }
+  .detail-more-toggle {
+    grid-area: more;
+    display: inline-flex;
+    width: 100%;
+    min-height: 30px;
+    padding: 4px 6px;
+    font-size: 12px;
+    justify-content: center;
+  }
+  .detail-keep-row {
+    grid-area: keeps;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 8px;
+    gap: 6px;
   }
-  .detail-actions .btn-sm,
-  .detail-actions .batch-dl-wrap {
+  .detail-keep-row .btn-sm,
+  .detail-keep-row .batch-dl-wrap {
     min-width: 0;
     width: 100%;
   }
-  .detail-actions .btn-sm {
-    min-height: 36px;
-    padding: 6px 10px;
-    font-size: 13px;
+  .detail-keep-row .btn-sm {
+    min-height: 30px;
+    padding: 4px 6px;
+    font-size: 12px;
+    justify-content: center;
+  }
+  .detail-toolbar--bar { display: none; }
+  .detail-song-bar {
+    display: block;
+    margin-bottom: 8px;
+  }
+  .detail-actions-more.is-narrow {
+    grid-area: extra;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .detail-actions-more.is-narrow .btn-sm,
+  .detail-actions-more.is-narrow .batch-dl-wrap {
+    min-width: 0;
+    width: 100%;
+  }
+  .detail-actions-more.is-narrow .btn-sm {
+    min-height: 30px;
+    padding: 4px 6px;
+    font-size: 12px;
     justify-content: center;
     width: 100%;
   }
-  .detail-actions .batch-dl-wrap .btn-sm,
-  .detail-actions .batch-dl-wrap .btn-primary {
+  .detail-actions-more.is-narrow .batch-dl-wrap .btn-sm,
+  .detail-actions-more.is-narrow .batch-dl-wrap .btn-primary {
     width: 100%;
   }
   .detail.is-play-rank .rank-tabs {
     display: flex;
     width: 100%;
-    margin: 0 0 10px;
+    margin: 0 0 8px;
   }
   .detail.is-play-rank .rank-tab {
     flex: 1;
     text-align: center;
-    padding: 8px 10px;
+    padding: 7px 8px;
+    font-size: 12px;
   }
   .detail.is-play-rank .detail-actions {
     margin-bottom: 2px;
-  }
-  /* 听歌排行：播放全部独占一行，下载类并排，减少按钮堆叠感 */
-  .detail.is-play-rank .detail-actions > .btn-primary:first-child {
-    grid-column: 1 / -1;
   }
   .track-list-toolbar {
     gap: 6px 8px;
@@ -2461,27 +3116,58 @@ function artistInitial(name) {
   .toolbar-join.is-idle { display: none; }
   .batch-select-all { font-size: 12px; }
   .track-row {
+    align-items: flex-start;
     gap: 8px;
-    padding: 8px 4px;
+    padding: 8px 2px;
+  }
+  .track-lead {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding-top: 2px;
+  }
+  .track-check {
+    width: auto;
+    display: flex;
+    justify-content: center;
   }
   .track-index {
     width: 18px;
     font-size: 12px;
     font-weight: 650;
+    line-height: 1;
   }
   .song-cover-btn {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    max-width: 44px;
-    flex: 0 0 44px;
+    width: 48px;
+    height: 48px;
+    min-width: 48px;
+    max-width: 48px;
+    flex: 0 0 48px;
     border-radius: 8px;
+    margin-top: 0;
   }
-  .track-name { font-size: 14px; }
+  .track-meta {
+    gap: 1px;
+    padding-top: 0;
+  }
+  .track-name-row {
+    min-height: 0;
+  }
+  .track-name {
+    font-size: 14px;
+    line-height: 1.25;
+  }
+  .track-sub-row {
+    margin-top: 0;
+    gap: 4px;
+    overflow: hidden;
+  }
   .track-play-count-col,
   .track-play-count--side { display: none; }
   .track-row :deep(.mobile-row-actions) {
     min-width: 0;
+    align-self: center;
+    margin-top: 4px;
   }
   .track-play-count--inline {
     display: inline-flex;
@@ -2491,8 +3177,21 @@ function artistInitial(name) {
     font-size: 10px;
     padding: 2px 5px;
   }
-  .track-artist { font-size: 12px; }
-  /* 位深/采样率在窄屏也保留展示 */
-  .track-tags { font-size: 11px; }
+  .track-artist {
+    font-size: 12px;
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* 第三行：文件信息单行省略 */
+  .track-tags {
+    display: block;
+    font-size: 11px;
+    line-height: 1.25;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 </style>

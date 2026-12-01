@@ -294,10 +294,10 @@ onMounted(async () => {
 .toast.error { background: var(--error); color: #fff; }
 .toast.info { background: var(--bg-card); border: 1px solid var(--border); color: var(--text); }
 
-@media (max-width: 640px) {
+@media (max-width: 1100px) {
   .song-grid {
     grid-template-columns: 1fr;
-    gap: 2px;
+    gap: 4px;
   }
   .play-all { margin-left: 0; width: 100%; }
 }

@@ -207,6 +207,70 @@ export function isOnlineArtistId(id) {
   return String(id || '').startsWith('oar-')
 }
 
+/** 从任意艺人 id / 名称解析可读艺人名（ar- / oar- / 裸 encodeURIComponent） */
+export function parseAnyArtistName(idOrName) {
+  const raw = String(idOrName || '').trim()
+  if (!raw) return ''
+  if (isOnlineArtistId(raw)) return parseOnlineArtistId(raw) || ''
+  if (raw.startsWith('ar-')) return parseArtistId(raw) || ''
+  if (raw.startsWith('net:')) return ''
+  try {
+    const decoded = decodeURIComponent(raw)
+    if (decoded && decoded !== raw) return decoded
+  } catch { /* ignore */ }
+  return raw
+}
+
+/**
+ * 同一艺人在 Web / Subsonic 下可能的全部 id 键，用于收藏去重与 unstar
+ * @param {object|string} favOrId
+ */
+function sanitizeArtistDisplayName(name, id = '') {
+  const raw = String(name || '').trim()
+  if (raw && !raw.startsWith('oar-') && !raw.startsWith('ar-') && !raw.startsWith('net:')) {
+    return raw
+  }
+  return parseAnyArtistName(id) || parseAnyArtistName(raw) || ''
+}
+
+export function artistFavoriteIdentityKeys(favOrId) {
+  const keys = new Set()
+  if (favOrId && typeof favOrId === 'object') {
+    const id = String(favOrId.id || '').trim()
+    const name = sanitizeArtistDisplayName(favOrId.name, id)
+    if (id) keys.add(id)
+    if (name) {
+      keys.add(artistIdOf(name))
+      keys.add(onlineArtistIdOf(name))
+      keys.add(encodeURIComponent(name))
+    }
+    const net = parseNetFavoriteId(id)
+    if (net) keys.add(`net:${net.source}:${net.platformId}`)
+    const source = String(favOrId.source || '').trim()
+    const artistId = String(favOrId.artistId || '').trim()
+    if (source && artistId && source !== 'local') {
+      keys.add(`net:${source}:${artistId}`)
+    }
+    return [...keys].filter(Boolean)
+  }
+  const id = String(favOrId || '').trim()
+  if (!id) return []
+  keys.add(id)
+  const name = sanitizeArtistDisplayName('', id)
+  if (name) {
+    keys.add(artistIdOf(name))
+    keys.add(onlineArtistIdOf(name))
+    keys.add(encodeURIComponent(name))
+  }
+  return [...keys].filter(Boolean)
+}
+
+export function artistFavoritesOverlap(a, b) {
+  const left = new Set(artistFavoriteIdentityKeys(a))
+  if (!left.size) return false
+  return artistFavoriteIdentityKeys(b).some((k) => left.has(k))
+}
+
 /** 播客频道：pc- + feedId */
 export function podcastChannelIdOf(feedId) {
   const id = String(feedId || '').trim()

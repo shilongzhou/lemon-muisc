@@ -13,6 +13,9 @@ import { encodeAlbumId } from '../utils/albumId.js'
 const FAVORITES_KEY_BASE = 'lemon-library-favorites'
 const FAVORITE_ALBUMS_KEY_BASE = 'lemon-library-favorite-albums'
 const FAVORITE_ARTISTS_KEY_BASE = 'lemon-library-favorite-artists'
+const SERVER_FAV_ARTIST_KEYS_BASE = 'lemon-library-server-fav-artist-keys'
+const SERVER_FAV_ALBUM_KEYS_BASE = 'lemon-library-server-fav-album-keys'
+const SERVER_FAV_SONG_KEYS_BASE = 'lemon-library-server-fav-song-keys'
 const RECENT_KEY_BASE = 'lemon-library-recent'
 const PLAY_STATS_KEY_BASE = 'lemon-library-play-stats'
 const PLAYLISTS_KEY_BASE = 'lemon-library-playlists'
@@ -40,6 +43,9 @@ function storageKey(base) {
 function favoritesKey() { return storageKey(FAVORITES_KEY_BASE) }
 function favoriteAlbumsKey() { return storageKey(FAVORITE_ALBUMS_KEY_BASE) }
 function favoriteArtistsKey() { return storageKey(FAVORITE_ARTISTS_KEY_BASE) }
+function serverFavArtistKeysKey() { return storageKey(SERVER_FAV_ARTIST_KEYS_BASE) }
+function serverFavAlbumKeysKey() { return storageKey(SERVER_FAV_ALBUM_KEYS_BASE) }
+function serverFavSongKeysKey() { return storageKey(SERVER_FAV_SONG_KEYS_BASE) }
 function recentKey() { return storageKey(RECENT_KEY_BASE) }
 function playStatsKey() { return storageKey(PLAY_STATS_KEY_BASE) }
 function playlistsKey() { return storageKey(PLAYLISTS_KEY_BASE) }
@@ -473,8 +479,12 @@ export function saveLibrarySnapshot() {
   saveSessionTracks(libraryTracks.value)
 }
 
-/** 从 localStorage 立刻还原工作集，打开音乐库不必等扫描 */
-export function hydrateLibrarySnapshot() {
+/**
+ * 从本地快照还原音乐库。
+ * @param {{ allowSession?: boolean }} [opts]
+ * - allowSession=false：只读轻量 snapshot（约 80 首），不解析 session 里最多 8000 首，避免挡首屏
+ */
+export function hydrateLibrarySnapshot({ allowSession = true } = {}) {
   try {
     const raw = localStorage.getItem(librarySnapshotKey())
     if (raw) {
@@ -494,6 +504,7 @@ export function hydrateLibrarySnapshot() {
       return true
     }
   } catch {}
+  if (!allowSession) return false
   const sessionTracks = loadSessionTracks()
   if (sessionTracks?.length && !libraryTracks.value.length) {
     libraryTracks.value = sortTracksByMtime(sessionTracks)
@@ -602,7 +613,7 @@ export const SMART_CARDS = [
   },
   {
     id: 'play-rank',
-    name: '听歌排行',
+    name: '最多播放',
     gradient: 'linear-gradient(135deg, #a855f7 0%, #6366f1 100%)',
     icon: '<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19V10"/><path d="M10 19V5"/><path d="M16 19v-7"/><path d="M22 19V8"/></svg>',
   },
@@ -691,8 +702,9 @@ function applyLocalUserData({
     writeJson(favoriteAlbumsKey(), favAlbums)
   }
   if (Array.isArray(favArtists)) {
-    favoriteArtists.value = favArtists
-    writeJson(favoriteArtistsKey(), favArtists)
+    const normalized = normalizeFavoriteArtistsList(favArtists)
+    favoriteArtists.value = normalized
+    writeJson(favoriteArtistsKey(), normalized)
   }
   if (Array.isArray(recent)) {
     recentPlays.value = recent
@@ -709,7 +721,7 @@ function applyLocalUserData({
 async function saveUserDataToServer() {
   if (!libraryApi) return false
   const putOnce = async (revision) => {
-    await libraryApi.library.userData.save({
+    const res = await libraryApi.library.userData.save({
       playlists: customPlaylists.value,
       favorites: favorites.value,
       favoriteAlbums: favoriteAlbums.value,
@@ -718,14 +730,71 @@ async function saveUserDataToServer() {
       playStats: playStats.value,
       revision,
     })
+    const savedRev = Number(res?.revision)
+    if (Number.isFinite(savedRev) && savedRev > 0) {
+      writeLocalRevision(savedRev)
+      lastAppliedServerRev = savedRev
+    }
+    // 上传成功后快照即服务端真相，供后续识别 Subsonic unstar
+    setServerFavoriteKeySnapshots({
+      artists: new Set(
+        normalizeFavoriteArtistsList(favoriteArtists.value)
+          .flatMap((row) => favoriteArtistIdCandidates(row)),
+      ),
+      albums: new Set(favoriteAlbums.value.flatMap((row) => favoriteAlbumIdCandidates(row))),
+      songs: new Set(favorites.value.flatMap((row) => favoriteSongSyncKeys(row))),
+    })
+    return res
   }
   try {
     await putOnce(bumpLocalRevision())
     return true
   } catch (e) {
-    // 与其它端/上一轮写冲突时：保持当前内存态，抬 revision 再写一次，避免收藏回滚
+    // 冲突时先按服务端收藏调和（保留 Subsonic star，尊重 unstar），再抬版本写入
     if (e?.code === 'REVISION_CONFLICT') {
       try {
+        const server = e.data || (await libraryApi.library.userData.get())?.data || {}
+        const serverRev = Number(e.serverRevision ?? server.revision) || 0
+        const artists = reconcileFavoriteLists(
+          favoriteArtists.value,
+          server.favoriteArtists || [],
+          {
+            candidateFn: favoriteArtistIdCandidates,
+            normalizeFn: normalizeFavoriteArtistsList,
+            prevServerKeys: lastServerFavoriteArtistKeys,
+          },
+        )
+        const albums = reconcileFavoriteLists(
+          favoriteAlbums.value,
+          server.favoriteAlbums || [],
+          {
+            candidateFn: favoriteAlbumIdCandidates,
+            normalizeFn: (list) => (Array.isArray(list) ? list : []),
+            prevServerKeys: lastServerFavoriteAlbumKeys,
+          },
+        )
+        const songs = reconcileFavoriteLists(
+          favorites.value,
+          server.favorites || [],
+          {
+            candidateFn: favoriteSongSyncKeys,
+            normalizeFn: (list) => (Array.isArray(list) ? list : []),
+            prevServerKeys: lastServerFavoriteSongKeys,
+          },
+        )
+        favoriteArtists.value = artists.list
+        favoriteAlbums.value = albums.list
+        favorites.value = songs.list
+        setServerFavoriteKeySnapshots({
+          artists: artists.serverKeys,
+          albums: albums.serverKeys,
+          songs: songs.serverKeys,
+        })
+        writeJson(favoriteArtistsKey(), favoriteArtists.value)
+        writeJson(favoriteAlbumsKey(), favoriteAlbums.value)
+        writeJson(favoritesKey(), favorites.value)
+        if (serverRev > 0) writeLocalRevision(serverRev)
+        lastAppliedServerRev = Math.max(lastAppliedServerRev, serverRev)
         await putOnce(bumpLocalRevision())
         return true
       } catch {
@@ -782,6 +851,7 @@ function persistFavoriteAlbums() {
 }
 
 function persistFavoriteArtists() {
+  favoriteArtists.value = normalizeFavoriteArtistsList(favoriteArtists.value)
   writeJson(favoriteArtistsKey(), favoriteArtists.value)
   bumpLocalRevision()
   scheduleUserDataPersist()
@@ -807,9 +877,126 @@ let userDataSyncReady = false
 let skipNextUserDataPersist = false
 let userDataPersistTimer = null
 let pendingUserDataPersist = false
+/** 最近一次已应用的服务端 revision，用于识别 Subsonic 写入 */
+let lastAppliedServerRev = 0
+/** 上次服务端收藏键，用于调和「服务端取消 / 本端新增」 */
+let lastServerFavoriteArtistKeys = new Set()
+let lastServerFavoriteAlbumKeys = new Set()
+let lastServerFavoriteSongKeys = new Set()
+
+function readStoredKeySet(key) {
+  const raw = readJson(key, [])
+  return new Set((Array.isArray(raw) ? raw : []).map(String).filter(Boolean))
+}
+
+function writeStoredKeySet(key, set) {
+  writeJson(key, [...(set instanceof Set ? set : new Set())])
+}
+
+function hydrateServerFavoriteKeySnapshots() {
+  if (!lastServerFavoriteArtistKeys.size) {
+    lastServerFavoriteArtistKeys = readStoredKeySet(serverFavArtistKeysKey())
+  }
+  if (!lastServerFavoriteAlbumKeys.size) {
+    lastServerFavoriteAlbumKeys = readStoredKeySet(serverFavAlbumKeysKey())
+  }
+  if (!lastServerFavoriteSongKeys.size) {
+    lastServerFavoriteSongKeys = readStoredKeySet(serverFavSongKeysKey())
+  }
+}
+
+function persistServerFavoriteKeySnapshots() {
+  writeStoredKeySet(serverFavArtistKeysKey(), lastServerFavoriteArtistKeys)
+  writeStoredKeySet(serverFavAlbumKeysKey(), lastServerFavoriteAlbumKeys)
+  writeStoredKeySet(serverFavSongKeysKey(), lastServerFavoriteSongKeys)
+}
+
+function setServerFavoriteKeySnapshots({ artists, albums, songs } = {}) {
+  if (artists instanceof Set) lastServerFavoriteArtistKeys = artists
+  if (albums instanceof Set) lastServerFavoriteAlbumKeys = albums
+  if (songs instanceof Set) lastServerFavoriteSongKeys = songs
+  persistServerFavoriteKeySnapshots()
+}
 
 function hasItems(list) {
   return Array.isArray(list) && list.length > 0
+}
+
+/** 与服务端 onlineArtistIdOf 对齐：oar- + base64url(utf8 name) */
+function onlineArtistIdOfName(name) {
+  const n = String(name || '').trim() || '未知艺术家'
+  try {
+    const bytes = new TextEncoder().encode(n)
+    let bin = ''
+    for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i])
+    const b64 = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+    return `oar-${b64}`
+  } catch {
+    return ''
+  }
+}
+
+function clearUserDataPersistTimer() {
+  if (userDataPersistTimer) {
+    clearTimeout(userDataPersistTimer)
+    userDataPersistTimer = null
+  }
+}
+
+function favoriteSongSyncKeys(row) {
+  return [...new Set([
+    String(row?.key || '').trim(),
+    String(row?.trackId || '').trim(),
+    String(row?.id || '').trim(),
+  ].filter(Boolean))]
+}
+
+/**
+ * 调和本地与服务端收藏：
+ * - 服务端相对上次快照删掉的 → 本端也删（Subsonic unstar）
+ * - 服务端新增的 → 并入本端（Subsonic star）
+ * - 本端独有且服务端未删的 → 保留（网页未上传的收藏）
+ */
+function reconcileFavoriteLists(localList, serverList, {
+  candidateFn,
+  normalizeFn,
+  prevServerKeys,
+}) {
+  const serverNorm = typeof normalizeFn === 'function'
+    ? normalizeFn(serverList || [])
+    : (Array.isArray(serverList) ? serverList : [])
+  const localNorm = typeof normalizeFn === 'function'
+    ? normalizeFn(localList || [])
+    : (Array.isArray(localList) ? localList : [])
+
+  const serverKeys = new Set()
+  for (const row of serverNorm) {
+    for (const k of candidateFn(row)) serverKeys.add(String(k))
+  }
+  const prev = prevServerKeys instanceof Set ? prevServerKeys : new Set()
+  const deletedKeys = new Set([...prev].filter((k) => !serverKeys.has(k)))
+
+  const out = []
+  const seen = new Set()
+  const push = (row) => {
+    if (!row) return
+    const keys = candidateFn(row).map(String).filter(Boolean)
+    if (!keys.length) {
+      out.push(row)
+      return
+    }
+    if (keys.some((k) => seen.has(k))) return
+    keys.forEach((k) => seen.add(k))
+    out.push(row)
+  }
+
+  for (const row of serverNorm) push(row)
+  for (const row of localNorm) {
+    const keys = candidateFn(row).map(String).filter(Boolean)
+    if (keys.some((k) => deletedKeys.has(k))) continue
+    push(row)
+  }
+  return { list: out, serverKeys }
 }
 
 function applyRemoteUserData({
@@ -835,9 +1022,24 @@ function applyRemoteUserData({
     favoriteAlbums.value = favAlbums
     writeJson(favoriteAlbumsKey(), favAlbums)
   }
+  let normalizedArtists = null
   if (Array.isArray(favArtists)) {
-    favoriteArtists.value = favArtists
-    writeJson(favoriteArtistsKey(), favArtists)
+    normalizedArtists = normalizeFavoriteArtistsList(favArtists)
+    favoriteArtists.value = normalizedArtists
+    writeJson(favoriteArtistsKey(), normalizedArtists)
+  }
+  if (Array.isArray(favs) || Array.isArray(favAlbums) || Array.isArray(favArtists)) {
+    setServerFavoriteKeySnapshots({
+      songs: Array.isArray(favs)
+        ? new Set(favs.flatMap((row) => favoriteSongSyncKeys(row)))
+        : undefined,
+      albums: Array.isArray(favAlbums)
+        ? new Set(favAlbums.flatMap((row) => favoriteAlbumIdCandidates(row)))
+        : undefined,
+      artists: normalizedArtists
+        ? new Set(normalizedArtists.flatMap((row) => favoriteArtistIdCandidates(row)))
+        : undefined,
+    })
   }
   if (Array.isArray(recent)) {
     recentPlays.value = recent
@@ -847,7 +1049,10 @@ function applyRemoteUserData({
     playStats.value = normalizePlayStatsList(stats)
     writeJson(playStatsKey(), playStats.value)
   }
-  if (revision !== undefined) writeLocalRevision(revision)
+  if (revision !== undefined) {
+    writeLocalRevision(revision)
+    lastAppliedServerRev = Number(revision) || lastAppliedServerRev
+  }
   bumpPlaylistCardsRevision()
 }
 
@@ -881,6 +1086,13 @@ function clearInMemoryUserData() {
   favoriteArtists.value = []
   recentPlays.value = []
   playStats.value = []
+  lastAppliedServerRev = 0
+  lastServerFavoriteArtistKeys = new Set()
+  lastServerFavoriteAlbumKeys = new Set()
+  lastServerFavoriteSongKeys = new Set()
+  persistServerFavoriteKeySnapshots()
+  clearUserDataPersistTimer()
+  pendingUserDataPersist = false
   roamTracks.value = []
   roamPickPool = []
   playlistPickTarget.value = null
@@ -955,8 +1167,10 @@ export async function initLibraryUserData(api, user = null) {
     clearInMemoryUserData()
   }
   activeUserId = nextId
-  hydrateLibrarySnapshot()
+  // 用户切换时先轻量还原，大 session 留给各页首帧后再补，避免和开壳抢主线程
+  hydrateLibrarySnapshot({ allowSession: false })
   migrateLegacyLocalUserData(nextId)
+  hydrateServerFavoriteKeySnapshots()
   // 漫游歌单是本地动态数据，不参与服务端同步，按用户隔离
   roamTracks.value = loadRoamTracks()
 
@@ -989,14 +1203,35 @@ export async function initLibraryUserData(api, user = null) {
       || hasItems(serverPlayStats)
 
     if (localRev > serverRev) {
+      // 本端 revision 更新时也不能直接盖掉服务端：Subsonic unstar 可能已删收藏
+      const artists = reconcileFavoriteLists(localFavArtists, serverFavArtists, {
+        candidateFn: favoriteArtistIdCandidates,
+        normalizeFn: normalizeFavoriteArtistsList,
+        prevServerKeys: lastServerFavoriteArtistKeys,
+      })
+      const albums = reconcileFavoriteLists(localFavAlbums, serverFavAlbums, {
+        candidateFn: favoriteAlbumIdCandidates,
+        normalizeFn: (list) => (Array.isArray(list) ? list : []),
+        prevServerKeys: lastServerFavoriteAlbumKeys,
+      })
+      const songs = reconcileFavoriteLists(localFav, serverFav, {
+        candidateFn: favoriteSongSyncKeys,
+        normalizeFn: (list) => (Array.isArray(list) ? list : []),
+        prevServerKeys: lastServerFavoriteSongKeys,
+      })
       applyLocalUserData({
         playlists: localPl,
-        favorites: localFav,
-        favoriteAlbums: localFavAlbums,
-        favoriteArtists: localFavArtists,
+        favorites: songs.list,
+        favoriteAlbums: albums.list,
+        favoriteArtists: artists.list,
         recentPlays: localRecent,
         playStats: mergedPlayStats,
         revision: localRev,
+      })
+      setServerFavoriteKeySnapshots({
+        artists: artists.serverKeys,
+        albums: albums.serverKeys,
+        songs: songs.serverKeys,
       })
       needUpload = true
     } else if (serverRev > localRev) {
@@ -1073,17 +1308,12 @@ export async function initLibraryUserData(api, user = null) {
 export async function reloadLibraryUserData(hint = {}) {
   if (!libraryApi) return
   try {
+    hydrateServerFavoriteKeySnapshots()
     const localRevBefore = readLocalRevision()
     const hintRev = Number(hint?.revision)
-    // 本地未上传变更（含 debounce 中）时，忽略不新于本地的 WS 回声，避免收藏被旧快照冲掉
-    if (userDataPersistTimer || pendingUserDataPersist) {
-      if (!Number.isFinite(hintRev) || hintRev <= localRevBefore) {
-        scheduleUserDataPersist()
-        return
-      }
-    }
-    if (Number.isFinite(hintRev) && hintRev > 0 && hintRev < localRevBefore) {
-      scheduleUserDataPersist()
+    // 明确更旧的本端回声才忽略；revision 撞号时仍要拉服务端，避免冲掉 Subsonic 收藏
+    if (Number.isFinite(hintRev) && hintRev > 0 && hintRev < localRevBefore
+      && !userDataPersistTimer && !pendingUserDataPersist) {
       return
     }
 
@@ -1094,13 +1324,78 @@ export async function reloadLibraryUserData(hint = {}) {
     const localPlayStats = normalizePlayStatsList(readJson(playStatsKey(), []))
     const mergedPlayStats = mergePlayStatsLists(data.playStats || [], localPlayStats)
     const playStatsNeedUpload = playStatsSignature(mergedPlayStats) !== playStatsSignature(data.playStats || [])
-    // 拉取期间用户又点了收藏：以内存为准上传，绝不用响应里的旧 favorites 覆盖
-    if (localRev > serverRev || userDataPersistTimer || pendingUserDataPersist) {
+    const serverAdvanced = serverRev > lastAppliedServerRev
+    const localPending = localRev > serverRev || !!userDataPersistTimer || pendingUserDataPersist
+
+    // 只要服务端 revision 前进（Subsonic star/unstar），先按删除快照调和收藏
+    if (serverAdvanced) {
+      const artists = reconcileFavoriteLists(
+        favoriteArtists.value,
+        data.favoriteArtists || [],
+        {
+          candidateFn: favoriteArtistIdCandidates,
+          normalizeFn: normalizeFavoriteArtistsList,
+          prevServerKeys: lastServerFavoriteArtistKeys,
+        },
+      )
+      const albums = reconcileFavoriteLists(
+        favoriteAlbums.value,
+        data.favoriteAlbums || [],
+        {
+          candidateFn: favoriteAlbumIdCandidates,
+          normalizeFn: (list) => (Array.isArray(list) ? list : []),
+          prevServerKeys: lastServerFavoriteAlbumKeys,
+        },
+      )
+      const songs = reconcileFavoriteLists(
+        favorites.value,
+        data.favorites || [],
+        {
+          candidateFn: favoriteSongSyncKeys,
+          normalizeFn: (list) => (Array.isArray(list) ? list : []),
+          prevServerKeys: lastServerFavoriteSongKeys,
+        },
+      )
+      favoriteArtists.value = artists.list
+      favoriteAlbums.value = albums.list
+      favorites.value = songs.list
+      setServerFavoriteKeySnapshots({
+        artists: artists.serverKeys,
+        albums: albums.serverKeys,
+        songs: songs.serverKeys,
+      })
+      writeJson(favoriteArtistsKey(), favoriteArtists.value)
+      writeJson(favoriteAlbumsKey(), favoriteAlbums.value)
+      writeJson(favoritesKey(), favorites.value)
+      lastAppliedServerRev = serverRev
+      bumpPlaylistCardsRevision()
+    }
+
+    if (localPending || (serverAdvanced && playStatsNeedUpload)) {
       playStats.value = mergedPlayStats
       writeJson(playStatsKey(), playStats.value)
+      // 本地还有未上传变更：带上已调和的收藏一起写回，不再用旧快照盖服务端
+      clearUserDataPersistTimer()
+      pendingUserDataPersist = false
       await saveUserDataToServer()
       return
     }
+
+    if (serverAdvanced) {
+      // 收藏已在上方调和并写好 lastServer*Keys；这里只同步歌单/最近/统计，避免把本端未上传收藏误记成服务端键
+      applyRemoteUserData({
+        playlists: data.playlists,
+        recentPlays: data.recentPlays,
+        playStats: mergedPlayStats,
+        revision: serverRev,
+      })
+      if (playStatsNeedUpload) {
+        bumpLocalRevision()
+        scheduleUserDataPersist()
+      }
+      return
+    }
+
     applyRemoteUserData({
       ...data,
       playStats: mergedPlayStats,
@@ -1163,6 +1458,17 @@ export function getLibraryTrackKey(track) {
   return id ? `${source}:${id}` : ''
 }
 
+/** 电台 / 播客：不进最近播放、听歌排行 */
+export function isRadioOrPodcastTrack(track) {
+  if (!track) return false
+  const source = String(track.source || '').trim().toLowerCase()
+  if (source === 'radio' || source === 'radio-browser' || source === 'podcast') return true
+  if (track.radioStationId || track.podcastEpisodeId || track.isLive) return true
+  const key = String(track.key || '').toLowerCase()
+  if (key.startsWith('radio:') || key.startsWith('podcast:') || key.startsWith('radio-browser:')) return true
+  return false
+}
+
 export const favorites = ref([])
 export const favoriteAlbums = ref([])
 export const favoriteArtists = ref([])
@@ -1209,6 +1515,9 @@ export function trackToSnapshot(track, sourceOverride) {
     interval: track.interval || '',
     types: track.types,
     qualitys: track.qualitys,
+    podcastEpisodeId: track.podcastEpisodeId || '',
+    radioStationId: track.radioStationId || '',
+    isLive: Boolean(track.isLive),
     savedAt: Date.now(),
   }
 }
@@ -1305,30 +1614,84 @@ function albumToFavoriteSnapshot(album) {
   }
 }
 
+/** 把 Subsonic oar-/ar- 脏收藏归一成网页可读 id/name，便于打开与取消收藏 */
+function normalizeFavoriteArtistEntry(artist) {
+  if (!artist || typeof artist !== 'object') return null
+  const rawId = String(artist.id || '').trim()
+  const source = String(artist.source || '').trim()
+  const platformId = String(artist.artistId || '').trim()
+    || (source && rawId && !rawId.startsWith('net:') && !rawId.startsWith('ar-') && !rawId.startsWith('oar-')
+      ? rawId
+      : '')
+  const rawName = String(artist.name || '').trim()
+  const name = (rawName && !rawName.startsWith('oar-') && !rawName.startsWith('ar-') && !rawName.startsWith('net:')
+    ? rawName
+    : artistFromId(rawId) || artistFromId(rawName) || '').trim()
+  if (!name) return null
+  const id = (source && platformId)
+    ? `net:${source}:${platformId}`
+    : artistToId(name)
+  if (!id) return null
+  return {
+    ...artist,
+    id,
+    name,
+    source: source || '',
+    artistId: platformId || '',
+  }
+}
+
+function normalizeFavoriteArtistsList(list = []) {
+  if (!Array.isArray(list)) return []
+  const out = []
+  const seen = new Set()
+  for (const row of list) {
+    const next = normalizeFavoriteArtistEntry(row)
+    if (!next) continue
+    const candidates = favoriteArtistIdCandidates(next)
+    if (candidates.some((id) => seen.has(id))) continue
+    candidates.forEach((id) => seen.add(id))
+    seen.add(next.name)
+    out.push(next)
+  }
+  return out
+}
+
 function favoriteArtistIdCandidates(artist) {
   const ids = []
   const source = String(artist?.source || '').trim()
   const rawId = String(artist?.id || '').trim()
   const platformId = String(artist?.artistId || '').trim()
-    || (source && rawId && !rawId.startsWith('net:') ? rawId : '')
+    || (source && rawId && !rawId.startsWith('net:') && !rawId.startsWith('ar-') && !rawId.startsWith('oar-')
+      ? rawId
+      : '')
   if (source && platformId) ids.push(`net:${source}:${platformId}`)
   if (rawId) ids.push(rawId)
   if (platformId && platformId !== rawId) ids.push(platformId)
-  const byName = artistToId(artist?.name)
-  if (byName) ids.push(byName)
+  const name = String(artist?.name || artistFromId(rawId) || '').trim()
+  if (name && !name.startsWith('oar-') && !name.startsWith('ar-') && !name.startsWith('net:')) {
+    const webId = artistToId(name)
+    if (webId) ids.push(webId)
+    ids.push(`ar-${encodeURIComponent(name)}`)
+    const oar = onlineArtistIdOfName(name)
+    if (oar) ids.push(oar)
+  }
   return [...new Set(ids.filter(Boolean))]
 }
 
 function artistToFavoriteSnapshot(artist) {
-  const name = String(artist?.name || '').trim()
-  if (!name) return null
-  const source = String(artist?.source || '').trim()
   const rawId = String(artist?.id || '').trim()
+  const name = String(artist?.name || artistFromId(rawId) || '').trim()
+  if (!name || name.startsWith('oar-') || name.startsWith('ar-') || name.startsWith('net:')) return null
+  const source = String(artist?.source || '').trim()
   const platformId = String(artist?.artistId || '').trim()
-    || (source && rawId && !rawId.startsWith('net:') ? rawId : '')
+    || (source && rawId && !rawId.startsWith('net:') && !rawId.startsWith('ar-') && !rawId.startsWith('oar-')
+      ? rawId
+      : '')
+  // 本地歌手统一用网页 encodeURIComponent id，避免把 Subsonic 的 oar-/ar- 写进收藏列表
   const id = (source && platformId)
     ? `net:${source}:${platformId}`
-    : String(rawId || artistToId(name) || '').trim()
+    : String(artistToId(name) || '').trim()
   if (!id) return null
   return {
     id,
@@ -1404,8 +1767,13 @@ export function toggleFavoriteAlbum(album) {
 
 export function isFavoriteArtist(artist) {
   const candidates = favoriteArtistIdCandidates(artist)
-  if (!candidates.length) return false
-  return candidates.some((id) => favoriteArtistIds.value.has(id))
+  if (candidates.some((id) => favoriteArtistIds.value.has(id))) return true
+  const name = String(artist?.name || artistFromId(artist?.id) || '').trim()
+  if (!name || name.startsWith('oar-') || name.startsWith('ar-')) return false
+  return favoriteArtists.value.some((item) => {
+    const itemName = String(item?.name || artistFromId(item?.id) || '').trim()
+    return itemName && itemName === name
+  })
 }
 
 export function toggleFavoriteArtist(artist) {
@@ -1414,12 +1782,36 @@ export function toggleFavoriteArtist(artist) {
   const list = [...favoriteArtists.value]
   const candidates = new Set(favoriteArtistIdCandidates(artist))
   candidates.add(snapshot.id)
-  const idx = list.findIndex((item) => candidates.has(String(item.id)))
-  if (idx >= 0) list.splice(idx, 1)
-  else list.unshift(snapshot)
+  const name = String(artist?.name || artistFromId(artist?.id) || snapshot.name || '').trim()
+  const matched = list.filter((item) => {
+    if (candidates.has(String(item.id))) return true
+    const itemName = String(item?.name || artistFromId(item?.id) || '').trim()
+    return name && itemName && itemName === name
+  })
+  if (matched.length) {
+    const matchedIds = new Set(matched.map((m) => m.id))
+    favoriteArtists.value = list.filter((item) => !matchedIds.has(item.id))
+    persistFavoriteArtists()
+    return false
+  }
+  list.unshift(snapshot)
   favoriteArtists.value = list
   persistFavoriteArtists()
-  return idx < 0
+  // 收藏后：用搜索页已有专辑数/歌曲数写入服务端索引（不阻塞 UI）
+  const ensureName = String(snapshot.name || '').trim()
+  if (ensureName && libraryApi?.library?.ensureArtistMeta) {
+    void libraryApi.library.ensureArtistMeta([ensureName], {
+      seed: {
+        name: ensureName,
+        albumCount: Number(snapshot.albumCount) || 0,
+        songCount: Number(snapshot.trackCount) || 0,
+        img: snapshot.cover || '',
+        source: snapshot.source || '',
+        artistId: snapshot.artistId || '',
+      },
+    }).catch(() => {})
+  }
+  return true
 }
 
 function prunePlayRecentAts(ats = [], now = Date.now()) {
@@ -1498,17 +1890,19 @@ function ensurePlayStatsSeededFromRecent() {
   if (playStats.value.length || !recentPlays.value.length) return
   const now = Date.now()
   playStats.value = normalizePlayStatsList(
-    recentPlays.value.map((r) => {
-      const at = Number(r.playedAt) || now
-      return {
-        ...r,
-        count: 1,
-        recentAts: at >= now - PLAY_STATS_WEEK_MS ? [at] : [],
-        updatedAt: at,
-      }
-    }),
+    recentPlays.value
+      .filter((r) => !isRadioOrPodcastTrack(r))
+      .map((r) => {
+        const at = Number(r.playedAt) || now
+        return {
+          ...r,
+          count: 1,
+          recentAts: at >= now - PLAY_STATS_WEEK_MS ? [at] : [],
+          updatedAt: at,
+        }
+      }),
   )
-  writePlayStats()
+  persistPlayStats()
 }
 
 export function getPlayRankEntries(range = 'week') {
@@ -1516,6 +1910,7 @@ export function getPlayRankEntries(range = 'week') {
   const cut = now - PLAY_STATS_WEEK_MS
   const rows = []
   for (const row of playStats.value) {
+    if (isRadioOrPodcastTrack(row)) continue
     const recentAts = prunePlayRecentAts(row.recentAts || [], now)
     const weekCount = recentAts.filter((t) => t >= cut).length
     const playCount = range === 'week' ? weekCount : Math.max(0, Number(row.count) || 0)
@@ -1533,6 +1928,146 @@ export function getPlayRankEntries(range = 'week') {
     || String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN')
   ))
   return rows
+}
+
+function albumKeyOf(artist, album) {
+  return `${String(artist || '').trim().toLowerCase()}||${String(album || '').trim().toLowerCase()}`
+}
+
+function artistKeyOf(name) {
+  return String(name || '').trim().toLowerCase()
+}
+
+/** 最近播放专辑：按 recentPlays 时间序去重（有数量上限） */
+export function getRecentAlbumEntries(limit = RECENT_LIMIT) {
+  const max = Math.min(RECENT_LIMIT, Math.max(1, Number(limit) || RECENT_LIMIT))
+  const seen = new Set()
+  const out = []
+  for (const row of recentPlays.value) {
+    if (isRadioOrPodcastTrack(row)) continue
+    const artist = String(row.singer || row.artist || '未知艺术家').trim() || '未知艺术家'
+    const album = String(row.album || '').trim()
+    if (!album || album === '未知专辑') continue
+    const key = albumKeyOf(artist, album)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({
+      id: encodeAlbumId(artist, album),
+      name: album,
+      artist,
+      cover: row.picUrl || row.img || '',
+      source: row.source || '',
+      albumId: row.albumId || row.albumMid || '',
+      playedAt: Number(row.playedAt) || 0,
+    })
+    if (out.length >= max) break
+  }
+  return out
+}
+
+/** 最近播放歌手：按 recentPlays 时间序去重 */
+export function getRecentArtistEntries(limit = RECENT_LIMIT) {
+  const max = Math.min(RECENT_LIMIT, Math.max(1, Number(limit) || RECENT_LIMIT))
+  const seen = new Set()
+  const out = []
+  for (const row of recentPlays.value) {
+    if (isRadioOrPodcastTrack(row)) continue
+    const name = String(row.singer || row.artist || '').trim()
+    if (!name || name === '未知艺术家' || name === '未知歌手') continue
+    const key = artistKeyOf(name)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({
+      id: artistToId(name),
+      name,
+      cover: row.picUrl || row.img || '',
+      playedAt: Number(row.playedAt) || 0,
+      songCount: 0,
+      albumCount: 0,
+    })
+    if (out.length >= max) break
+  }
+  return out
+}
+
+/** 最多播放专辑：由 playStats 聚合 */
+export function getPlayRankAlbumEntries(range = 'week', limit = 100) {
+  const max = Math.min(200, Math.max(1, Number(limit) || 100))
+  const map = new Map()
+  for (const row of getPlayRankEntries(range)) {
+    const artist = String(row.singer || row.artist || '未知艺术家').trim() || '未知艺术家'
+    const album = String(row.album || '').trim()
+    if (!album || album === '未知专辑') continue
+    const key = albumKeyOf(artist, album)
+    const prev = map.get(key)
+    const playCount = Math.max(0, Number(row.playCount) || 0)
+    const cover = row.picUrl || row.img || ''
+    if (!prev) {
+      map.set(key, {
+        id: encodeAlbumId(artist, album),
+        name: album,
+        artist,
+        cover,
+        source: row.source || '',
+        albumId: row.albumId || row.albumMid || '',
+        playCount,
+        updatedAt: Number(row.updatedAt) || 0,
+      })
+    } else {
+      prev.playCount += playCount
+      prev.updatedAt = Math.max(prev.updatedAt, Number(row.updatedAt) || 0)
+      if (!prev.cover && cover) prev.cover = cover
+    }
+  }
+  return [...map.values()]
+    .sort((a, b) => b.playCount - a.playCount || b.updatedAt - a.updatedAt
+      || String(a.name).localeCompare(String(b.name), 'zh-CN'))
+    .slice(0, max)
+}
+
+/** 最多播放歌手：由 playStats 聚合 */
+export function getPlayRankArtistEntries(range = 'week', limit = 100) {
+  const max = Math.min(200, Math.max(1, Number(limit) || 100))
+  const map = new Map()
+  for (const row of getPlayRankEntries(range)) {
+    const name = String(row.singer || row.artist || '').trim()
+    if (!name || name === '未知艺术家' || name === '未知歌手') continue
+    const key = artistKeyOf(name)
+    const playCount = Math.max(0, Number(row.playCount) || 0)
+    const cover = row.picUrl || row.img || ''
+    const album = String(row.album || '').trim()
+    const prev = map.get(key)
+    if (!prev) {
+      map.set(key, {
+        id: artistToId(name),
+        name,
+        cover,
+        playCount,
+        updatedAt: Number(row.updatedAt) || 0,
+        songKeys: new Set([String(row.key || '')].filter(Boolean)),
+        albumKeys: new Set(album && album !== '未知专辑' ? [album.toLowerCase()] : []),
+      })
+    } else {
+      prev.playCount += playCount
+      prev.updatedAt = Math.max(prev.updatedAt, Number(row.updatedAt) || 0)
+      if (!prev.cover && cover) prev.cover = cover
+      if (row.key) prev.songKeys.add(String(row.key))
+      if (album && album !== '未知专辑') prev.albumKeys.add(album.toLowerCase())
+    }
+  }
+  return [...map.values()]
+    .map((a) => ({
+      id: a.id,
+      name: a.name,
+      cover: a.cover,
+      playCount: a.playCount,
+      songCount: a.songKeys.size,
+      albumCount: a.albumKeys.size,
+      updatedAt: a.updatedAt,
+    }))
+    .sort((a, b) => b.playCount - a.playCount || b.updatedAt - a.updatedAt
+      || String(a.name).localeCompare(String(b.name), 'zh-CN'))
+    .slice(0, max)
 }
 
 /** 听歌排行行 → 展示曲目：优先库内本地曲，并保证 isLocal 正确（避免本地曲误标「网络」） */
@@ -1558,8 +2093,9 @@ export function resolvePlayRankTrack(row, allTracks = libraryTracks.value) {
 
 /** 听歌排行计数：由播放器在实际听满约 20 秒后调用（短播不计），并累计试听时长 */
 export function recordPlayStat(track, { playedSec = 0 } = {}) {
+  if (isRadioOrPodcastTrack(track)) return
   const snapshot = trackToSnapshot(track)
-  if (!snapshot) return
+  if (!snapshot || isRadioOrPodcastTrack(snapshot)) return
   const now = Date.now()
   const sec = Math.min(PLAY_SEC_MAX, Math.max(0, Number(playedSec) || 0))
   const list = [...playStats.value]
@@ -1593,9 +2129,10 @@ export function recordPlayStat(track, { playedSec = 0 } = {}) {
 
 /** 本次播放已计数后，补记剩余试听时长（只累加 playedSec，不增加播放次数） */
 export function recordPlayedSeconds(track, deltaSec) {
+  if (isRadioOrPodcastTrack(track)) return
   const snapshot = trackToSnapshot(track)
   const sec = Math.min(PLAY_SEC_MAX, Math.max(0, Number(deltaSec) || 0))
-  if (!snapshot || sec <= 0) return
+  if (!snapshot || sec <= 0 || isRadioOrPodcastTrack(snapshot)) return
   const list = [...playStats.value]
   const idx = findSameSongIndex(list, snapshot)
   if (idx < 0) return
@@ -1608,8 +2145,9 @@ export function recordPlayedSeconds(track, deltaSec) {
 }
 
 export function recordRecentPlay(track) {
+  if (isRadioOrPodcastTrack(track)) return
   const snapshot = trackToSnapshot(track)
-  if (!snapshot) return
+  if (!snapshot || isRadioOrPodcastTrack(snapshot)) return
   snapshot.playedAt = Date.now()
   const list = [...recentPlays.value]
   // 跨平台同曲合并：保留最新播放时间与更全元数据（封面只增不丢）
@@ -1775,9 +2313,14 @@ function buildPlaylistCardsUncached(allTracks, { limit } = {}) {
   const smart = SMART_CARDS.map(card => {
     let tracks = []
     if (card.id === 'recent-added') tracks = recentAdded
-    else if (card.id === 'recent-played') tracks = resolveTracksByKeys(recentPlays.value.map(r => r.key), allTracks, recentPlays.value)
+    else if (card.id === 'recent-played') {
+      const recentMusic = recentPlays.value.filter((r) => !isRadioOrPodcastTrack(r))
+      tracks = resolveTracksByKeys(recentMusic.map((r) => r.key), allTracks, recentMusic)
+        .filter((t) => !isRadioOrPodcastTrack(t))
+    }
     else if (card.id === 'play-rank') {
       tracks = getPlayRankEntries('week').map((row) => resolvePlayRankTrack(row, allTracks)).filter(Boolean)
+        .filter((t) => !isRadioOrPodcastTrack(t))
     }
     else if (card.id === 'favorites') tracks = resolveTracksByKeys(favorites.value.map(f => f.key), allTracks, favorites.value)
     else if (card.id === 'roam') tracks = resolveRoamTracks(allTracks)
@@ -3239,12 +3782,36 @@ export function artistToId(name) {
   return encodeURIComponent(String(name || ''))
 }
 
+function decodeBase64UrlUtf8(body) {
+  const b64 = String(body || '').replace(/-/g, '+').replace(/_/g, '/')
+  const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4))
+  const bin = atob(b64 + pad)
+  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0))
+  return new TextDecoder().decode(bytes)
+}
+
 export function artistFromId(id) {
   if (!id) return ''
+  const raw = String(id)
+  if (raw.startsWith('oar-')) {
+    try {
+      return decodeBase64UrlUtf8(raw.slice(4))
+    } catch {
+      return ''
+    }
+  }
+  if (raw.startsWith('ar-')) {
+    try {
+      return decodeURIComponent(raw.slice(3))
+    } catch {
+      return raw.slice(3)
+    }
+  }
+  if (raw.startsWith('net:')) return ''
   try {
-    return decodeURIComponent(String(id))
+    return decodeURIComponent(raw)
   } catch {
-    return String(id)
+    return raw
   }
 }
 

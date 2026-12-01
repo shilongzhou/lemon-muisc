@@ -24,6 +24,7 @@ import {
   upsertCacheEntry,
   queryCachedTracks,
   queryArtists,
+  queryArtistStatsByNames,
   queryAlbums,
   queryGenres,
   queryTracksByPaths,
@@ -75,6 +76,18 @@ import {
   getLibraryUserData,
   setLibraryUserData,
 } from '../utils/libraryUserData.js'
+import {
+  getArtistMetaFromIndex,
+  enqueueArtistMetaIndex,
+} from '../utils/artistMetaIndex.js'
+import {
+  mostPlayedSongs,
+  mostPlayedAlbums,
+  mostPlayedArtists,
+  recentSongs,
+  recentArtists,
+  listAlbums,
+} from '../utils/subsonicCatalog.js'
 import {
   isSameSongIdentity,
   dedupeSameSongs,
@@ -181,6 +194,22 @@ libraryRouter.get('/artists', (req, res) => {
   }
 })
 
+/** 按歌手名批量取本地曲数（一次扫库） */
+libraryRouter.get('/artists/stats', (req, res) => {
+  try {
+    const raw = String(req.query.names || req.query.name || '').trim()
+    const names = raw
+      ? raw.split(/[,|]/).map((s) => s.trim()).filter(Boolean).slice(0, 80)
+      : []
+    if (!names.length) return res.status(400).json({ error: '缺少歌手名' })
+    const userDirs = getMusicPathsForUser(req.user?.id)
+    const data = queryArtistStatsByNames(names, { dirs: userDirs })
+    res.json({ ok: true, data })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
+})
+
 /** 按艺人名补全简介 / 头像（网络音源，供音乐库歌手页） */
 libraryRouter.get('/artist-info', async (req, res) => {
   try {
@@ -194,6 +223,142 @@ libraryRouter.get('/artist-info', async (req, res) => {
     })
   } catch (e) {
     res.status(500).json({ error: e.message || '获取歌手简介失败' })
+  }
+})
+
+/**
+ * 收藏艺人元数据索引（只读）：专辑数 / 头像。
+ * 缺项可 ?ensure=1 后台补齐，响应仍只返回当前索引快照。
+ */
+libraryRouter.get('/artist-meta', (req, res) => {
+  try {
+    const raw = String(req.query.names || req.query.name || '').trim()
+    const names = raw
+      ? raw.split(/[,|]/).map((s) => s.trim()).filter(Boolean).slice(0, 80)
+      : []
+    if (!names.length) return res.status(400).json({ error: '缺少歌手名' })
+    const data = getArtistMetaFromIndex(names)
+    const ensure = String(req.query.ensure || '') === '1' || String(req.query.ensure || '') === 'true'
+    if (ensure) {
+      const missing = names.filter((n) => !(Number(data[n]?.albumCount) > 0))
+      if (missing.length) enqueueArtistMetaIndex(req.user?.id, missing)
+    }
+    res.json({ ok: true, data })
+  } catch (e) {
+    res.status(500).json({ error: e.message || '读取艺人索引失败' })
+  }
+})
+
+/**
+ * 听歌排行：播放最多的歌曲 / 专辑 / 歌手（与 Subsonic getMostPlayed* 同源）
+ * query: range=all|week, limit, offset
+ */
+libraryRouter.get('/play-rank/songs', (req, res) => {
+  try {
+    const range = String(req.query.range || 'all').trim() === 'week' ? 'week' : 'all'
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 50))
+    const offset = Math.max(0, Number(req.query.offset) || 0)
+    const data = mostPlayedSongs(req.user.id, { size: limit, offset, range })
+    res.json({ ok: true, data, total: data.length, range, offset, limit })
+  } catch (e) {
+    res.status(500).json({ error: e.message || '读取听歌排行失败' })
+  }
+})
+
+libraryRouter.get('/play-rank/albums', (req, res) => {
+  try {
+    const range = String(req.query.range || 'all').trim() === 'week' ? 'week' : 'all'
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 50))
+    const offset = Math.max(0, Number(req.query.offset) || 0)
+    const data = mostPlayedAlbums(req.user.id, { size: limit, offset, range })
+    res.json({ ok: true, data, total: data.length, range, offset, limit })
+  } catch (e) {
+    res.status(500).json({ error: e.message || '读取专辑排行失败' })
+  }
+})
+
+libraryRouter.get('/play-rank/artists', (req, res) => {
+  try {
+    const range = String(req.query.range || 'all').trim() === 'week' ? 'week' : 'all'
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 50))
+    const offset = Math.max(0, Number(req.query.offset) || 0)
+    const data = mostPlayedArtists(req.user.id, { size: limit, offset, range })
+    res.json({ ok: true, data, total: data.length, range, offset, limit })
+  } catch (e) {
+    res.status(500).json({ error: e.message || '读取歌手排行失败' })
+  }
+})
+
+/**
+ * 最近播放：歌曲 / 专辑 / 歌手（与 Subsonic 同源）
+ * 专辑对齐 OpenSubsonic getAlbumList2?type=recent；歌曲/歌手为自定义扩展
+ */
+libraryRouter.get('/play-history/songs', (req, res) => {
+  try {
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 50))
+    const offset = Math.max(0, Number(req.query.offset) || 0)
+    const data = recentSongs(req.user.id, { size: limit, offset })
+    res.json({ ok: true, data, total: data.length, offset, limit })
+  } catch (e) {
+    res.status(500).json({ error: e.message || '读取最近播放歌曲失败' })
+  }
+})
+
+libraryRouter.get('/play-history/albums', (req, res) => {
+  try {
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 50))
+    const offset = Math.max(0, Number(req.query.offset) || 0)
+    const data = listAlbums(req.user.id, { type: 'recent', size: limit, offset })
+    res.json({ ok: true, data, total: data.length, offset, limit })
+  } catch (e) {
+    res.status(500).json({ error: e.message || '读取最近播放专辑失败' })
+  }
+})
+
+libraryRouter.get('/play-history/artists', (req, res) => {
+  try {
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 50))
+    const offset = Math.max(0, Number(req.query.offset) || 0)
+    const data = recentArtists(req.user.id, { size: limit, offset })
+    res.json({ ok: true, data, total: data.length, offset, limit })
+  } catch (e) {
+    res.status(500).json({ error: e.message || '读取最近播放歌手失败' })
+  }
+})
+
+/** 主动触发：收藏艺人后把搜索歌手的专辑数/歌曲数写入索引 */
+libraryRouter.post('/artist-meta/ensure', (req, res) => {
+  try {
+    const bodyNames = Array.isArray(req.body?.names) ? req.body.names : []
+    const single = String(req.body?.name || '').trim()
+    const names = [...bodyNames, single]
+      .map((s) => String(s || '').trim())
+      .filter(Boolean)
+      .slice(0, 80)
+    const seed = req.body?.seed && typeof req.body.seed === 'object' ? req.body.seed : null
+    const seedByName = {}
+    if (seed) {
+      const n = String(seed.name || single || names[0] || '').trim()
+      if (n) {
+        seedByName[n] = {
+          name: n,
+          albumCount: Number(seed.albumCount) || 0,
+          songCount: Number(seed.songCount) || 0,
+          img: seed.img || seed.cover || '',
+          source: seed.source || '',
+          artistId: seed.artistId || seed.id || '',
+        }
+        if (!names.includes(n)) names.push(n)
+      }
+    }
+    if (!names.length) return res.status(400).json({ error: '缺少歌手名' })
+    enqueueArtistMetaIndex(req.user?.id, names, {
+      force: !!req.body?.force,
+      seedByName,
+    })
+    res.json({ ok: true, queued: names.length })
+  } catch (e) {
+    res.status(500).json({ error: e.message || '入队失败' })
   }
 })
 

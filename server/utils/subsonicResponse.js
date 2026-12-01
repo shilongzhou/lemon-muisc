@@ -15,6 +15,10 @@ export const SUBSONIC_OPEN_EXTENSIONS = [
   { name: 'radioBrowser', versions: [1] },
   // 柠檬曲目列表：getNewestSongs / getRecentSongs（专辑级仍用 getAlbumList2）
   { name: 'songLists', versions: [1] },
+  // 柠檬播放历史：getRecentArtists（歌曲见 songLists；专辑见标准 getAlbumList2?type=recent）
+  { name: 'playHistory', versions: [1] },
+  // 柠檬听歌排行：getMostPlayedSongs / getMostPlayedAlbums / getMostPlayedArtists
+  { name: 'playRank', versions: [1] },
   // 柠檬每日推荐：getDailyMix（仅本地库，与 Web 口味同源思路）
   { name: 'dailyMix', versions: [1] },
 ]
@@ -137,5 +141,17 @@ export function sendSubsonicError(res, req, code, message) {
     error: { _attrs: { code, message } },
   }
   return res.status(200).type('application/xml; charset=utf-8')
+    .send(buildSubsonicXml('failed', xmlBody))
+}
+
+/**
+ * 二进制接口（getAvatar / getCoverArt / stream / download）失败时：
+ * OpenSubsonic 约定返回 XML，且 Content-Type 须以 text/xml 开头（忽略 f=json）。
+ */
+export function sendSubsonicBinaryError(res, _req, code, message) {
+  const xmlBody = {
+    error: { _attrs: { code, message } },
+  }
+  return res.status(200).type('text/xml; charset=utf-8')
     .send(buildSubsonicXml('failed', xmlBody))
 }

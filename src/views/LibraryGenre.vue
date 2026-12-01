@@ -71,7 +71,9 @@
               @mouseleave="hoverKey = ''"
               @dblclick="playOne(song)"
             >
-              <span class="track-index">{{ listStart + i + 1 }}</span>
+              <div class="track-lead">
+                <span class="track-index">{{ listStart + i + 1 }}</span>
+              </div>
               <button
                 type="button"
                 class="song-cover-btn"
@@ -96,13 +98,17 @@
                 </span>
               </button>
               <div class="track-meta">
-                <div class="track-name">{{ song.name }}</div>
+                <div class="track-name" :title="song.name">{{ song.name }}</div>
                 <TrackMetaLinks
                   class="track-artist"
                   :singer="song.singer"
                   :album="song.album"
                 />
-                <div class="track-tags">{{ formatTrackTags({ ...song, album: '' }, { audioSpec: true }) }}</div>
+                <div
+                  v-if="formatTrackTags({ ...song, album: '' }, { audioSpec: true })"
+                  class="track-tags"
+                  :title="formatTrackTags({ ...song, album: '' }, { audioSpec: true })"
+                >{{ formatTrackTags({ ...song, album: '' }, { audioSpec: true }) }}</div>
               </div>
               <MobileRowActions
                 :open="actionsOpenKey === song.key"
@@ -122,7 +128,7 @@
                   :title="isFavorite(song) ? '取消收藏' : '收藏'"
                   @click.stop="toggleFavorite(song)"
                 >
-                  <svg viewBox="0 0 24 24" width="16" height="16" :fill="isFavorite(song) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                  <FavoriteIcon :size="16" :active="isFavorite(song)" />
                 </button>
               </MobileRowActions>
             </div>
@@ -155,6 +161,7 @@ import { api } from '../api.js'
 import { formatTrackTags } from '../utils/format.js'
 import PickPlaylistModal from '../components/PickPlaylistModal.vue'
 import CoverArt from '../components/CoverArt.vue'
+import FavoriteIcon from '../components/FavoriteIcon.vue'
 import MobileRowActions from '../components/MobileRowActions.vue'
 import ListPager from '../components/ListPager.vue'
 import TrackMetaLinks from '../components/TrackMetaLinks.vue'
@@ -587,9 +594,15 @@ function showToast(text, type = 'info') {
   padding: 12px 0;
 }
 .track-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 14px;
+}
+.track-lead {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 .track-row {
   display: flex;
@@ -604,7 +617,7 @@ function showToast(text, type = 'info') {
 .track-row.active,
 .track-row.hovered { background: var(--bg-hover); }
 .track-row.active .track-name { color: var(--accent); }
-.track-index { width: 28px; color: var(--text-muted); font-size: 14px; flex-shrink: 0; }
+.track-index { width: 28px; color: var(--text-muted); font-size: 14px; flex-shrink: 0; text-align: center; }
 .song-cover-btn {
   position: relative;
   width: 56px;
@@ -687,25 +700,34 @@ function showToast(text, type = 'info') {
 .song-cover-btn.rippling .song-play-overlay svg {
   transform: scale(1.28);
 }
-.track-meta { flex: 1; min-width: 0; }
+.track-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 .track-name {
   font-size: 15px;
+  line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .track-artist {
-  margin-top: 2px;
+  margin-top: 0;
   font-size: 13px;
   color: var(--text-muted);
+  line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .track-tags {
-  margin-top: 3px;
+  margin-top: 0;
   font-size: 12px;
   color: var(--text-muted);
+  line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -740,17 +762,47 @@ function showToast(text, type = 'info') {
 .toast.error { background: var(--error); color: #fff; }
 .toast.info { background: var(--bg-card); border: 1px solid var(--border); }
 
+@media (max-width: 1100px) {
+  .track-list {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .track-row { align-items: flex-start; }
+  .track-row :deep(.mobile-row-actions) {
+    align-self: center;
+    margin-top: 2px;
+  }
+}
+
 @media (max-width: 768px) {
   .page-title { font-size: 18px; }
   .genre-hero-cover { width: 100px; height: 100px; }
   .genre-hero-title { font-size: 22px; }
   .mix-cards { grid-template-columns: 1fr; }
-  .track-tags { display: none; }
+  .track-row {
+    gap: 8px;
+    padding: 8px 2px;
+  }
+  .track-lead {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding-top: 2px;
+  }
+  .track-index {
+    width: 18px;
+    font-size: 12px;
+    font-weight: 650;
+    line-height: 1;
+  }
   .song-cover-btn {
     width: 48px;
     height: 48px;
     border-radius: 8px;
   }
+  .track-name { font-size: 14px; line-height: 1.25; }
+  .track-artist { font-size: 12px; line-height: 1.25; }
+  .track-tags { display: block; font-size: 11px; line-height: 1.25; }
   .toast {
     left: 12px;
     right: 12px;

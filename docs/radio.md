@@ -64,6 +64,62 @@
 
 公共台 id 形如 `rb-<stationuuid>`；播放优先直连结果里的 `streamUrl`。完整约定与 JSON 示例见 [subsonic.md · 公共目录](./subsonic.md#public-radio-api)。
 
+### 客户端如何拉封面（公共搜索 / 收藏）
+
+公共目录搜索与「我的电台」收藏的封面，统一走标准 `getCoverArt`，不要另造封面接口。
+
+#### 1. 公共目录搜索封面
+
+1. 调 `searchPublicRadio`（或 `getPublicRadioStations`）
+2. 每条用返回的 `coverArt`（一般等于 `id`，形如 `rb-…`）
+3. 请求：
+
+```http
+GET /rest/getCoverArt.view?id=rb-<stationuuid>&size=300&u=...&p=...&v=1.16.1&c=YourApp
+```
+
+有图返回 JPEG/PNG；没有 favicon 则 **404**，用占位图即可。  
+也可先试列表里的 `faviconUrl`（原始地址），失败再走 `getCoverArt`。
+
+#### 2. 收藏（我的电台）封面
+
+1. 调 `getInternetRadioStations`
+2. 每条用 `coverArt`（等于 `id`，形如 `ir-…`）
+3. 请求：
+
+```http
+GET /rest/getCoverArt.view?id=ir-<stationId>&size=300&u=...&p=...&v=1.16.1&c=YourApp
+```
+
+有本地上传封面或 favicon 就返回图片，否则 **404**。
+
+#### 3. 客户端注意
+
+| 点 | 说明 |
+| --- | --- |
+| 统一入口 | 公共台、收藏台都走标准 `getCoverArt`，不要另造封面接口 |
+| ID 别混 | 搜索结果用 `rb-…`；收藏后变 `ir-…`，要用新列表里的 `coverArt` |
+| 缓存 | 可按 `id` + `size` 缓存；404 也宜短缓存，避免刷 |
+| 收藏公共台 | `createInternetRadioStation` 传 `id=rb-…` 或 `stationUuid`，之后封面走 `ir-…` |
+
+#### 4. 示例伪代码
+
+```js
+// 搜索结果
+const stations = await searchPublicRadio({ q: '中国之声' })
+for (const s of stations) {
+  img.src = `/rest/getCoverArt.view?id=${encodeURIComponent(s.coverArt || s.id)}&size=200&...`
+}
+
+// 我的收藏
+const mine = await getInternetRadioStations()
+for (const s of mine) {
+  img.src = `/rest/getCoverArt.view?id=${encodeURIComponent(s.coverArt || s.id)}&size=200&...`
+}
+```
+
+更完整说明见 [subsonic.md · 电台封面客户端对接](./subsonic.md#radio-cover-client)。
+
 App 与 Web 的收藏 / 歌单 / 电台同步约定见 [subsonic.md · 同步约定](./subsonic.md#sync-conventions)。
 
 ## 边界

@@ -1,7 +1,7 @@
 /** 统一读取本地音频文件路径 */
 export function getTrackFilePath(item) {
   if (!item) return ''
-  const direct = item.localPath || item.filePath || ''
+  const direct = item.localPath || item.filePath || item._libraryPath || ''
   if (direct) return String(direct)
   const key = item.key || ''
   if (String(key).startsWith('local:')) return String(key).slice(6)
