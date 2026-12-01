@@ -74,7 +74,9 @@
       protocolClientsTitle: '社区客户端',
       protocolIos: 'iOS · lemon-music-ios',
       protocolAndroid: 'Android · LMplayer',
-      protocolArrow: '箭头等可走 Subsonic 播客协议',
+      protocolArrow: '箭头音乐 · Subsonic 接入柠檬',
+      protocolArrowSite: '官网',
+      protocolArrowRepo: '仓库',
       protocolDocs: '查看协议文档',
 
       complianceTitle: '合规与声明',
@@ -162,7 +164,9 @@
       protocolClientsTitle: 'Community clients',
       protocolIos: 'iOS · lemon-music-ios',
       protocolAndroid: 'Android · LMplayer',
-      protocolArrow: 'Amcfy and others via Subsonic podcasts',
+      protocolArrow: 'Amcfy · Subsonic to Lemon',
+      protocolArrowSite: 'Website',
+      protocolArrowRepo: 'Repo',
       protocolDocs: 'Protocol docs',
 
       complianceTitle: 'Compliance',
