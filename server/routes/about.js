@@ -650,18 +650,19 @@ aboutRouter.get('/', async (_req, res) => {
   })
 })
 
-/** 关于页 QQ 群二维码：本地缓存优先，否则经 GitHub 加速节点拉取 */
-aboutRouter.get('/community-qr', async (_req, res) => {
+/** 关于页 QQ 群二维码：?v=群号；本地缓存优先，否则经 GitHub 加速节点拉取 */
+aboutRouter.get('/community-qr', async (req, res) => {
   try {
-    const data = await loadCommunityQrBuffer()
+    const groupId = String(req.query?.v || '').trim()
+    const data = await loadCommunityQrBuffer(groupId)
     if (!data?.buffer?.length) {
       return res.status(404).json({ error: '未找到群二维码图片' })
     }
-    // 用 fetchedAt 做弱校验，避免换图后仍被中间层/浏览器死缓存
-    const etag = `"qq-${data.fetchedAt || 0}-${data.buffer.length}"`
+    // 用 fetchedAt + 群号做弱校验，避免换图后仍被中间层/浏览器死缓存
+    const etag = `"qq-${data.groupId || groupId || 'x'}-${data.fetchedAt || 0}-${data.buffer.length}"`
     res.setHeader('ETag', etag)
     res.setHeader('Cache-Control', 'public, max-age=120, must-revalidate')
-    if (_req.headers['if-none-match'] === etag) {
+    if (req.headers['if-none-match'] === etag) {
       return res.status(304).end()
     }
     res.type(data.mime || 'image/png')

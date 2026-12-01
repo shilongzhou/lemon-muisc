@@ -248,6 +248,8 @@ export async function updateInternetRadioStation(userId, {
   streamUrl,
   name,
   homepageUrl,
+  favicon,
+  tags,
 } = {}) {
   const stationId = parseInternetRadioId(id) || String(id || '').trim()
   if (!stationId) throw new Error('电台不存在')
@@ -256,6 +258,9 @@ export async function updateInternetRadioStation(userId, {
     name,
   }
   if (homepageUrl !== undefined) patch.homepage = homepageUrl
+  // 柠檬扩展：封面图 URL（与 create 的 favicon / faviconUrl 一致；官方 OpenSubsonic 无此字段）
+  if (favicon !== undefined) patch.favicon = favicon
+  if (tags !== undefined) patch.tags = tags
   const station = updateStation(userId, stationId, patch)
   return toInternetRadioStation(station)
 }

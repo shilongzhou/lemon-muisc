@@ -16,9 +16,11 @@ const README_RAW = `https://raw.githubusercontent.com/${REPO}/${BRANCH}/README.m
 const README_API = `https://api.github.com/repos/${REPO}/contents/README.md?ref=${BRANCH}`
 
 const DEFAULTS = {
-  groupId: '1104393408',
+  groupId: '1126326017',
+  groupId2: '1104393408',
   groupName: '飞牛柠檬🍋muisc',
   qrRel: 'public/qq-group-qr.png',
+  qrRel2: 'docs/screenshots/QQ2.PNG',
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -36,22 +38,32 @@ function configCachePath() {
   return path.join(configDir(), 'community-readme-cache.json')
 }
 
-function qrCachePath(mime = 'image/png') {
-  const ext = mime.includes('jpeg') || mime.includes('jpg') ? '.jpg'
-    : mime.includes('webp') ? '.webp'
-      : mime.includes('gif') ? '.gif'
-        : '.png'
-  return path.join(configDir(), `community-qr${ext}`)
+function mimeToExt(mime = 'image/png') {
+  if (mime.includes('jpeg') || mime.includes('jpg')) return '.jpg'
+  if (mime.includes('webp')) return '.webp'
+  if (mime.includes('gif')) return '.gif'
+  return '.png'
+}
+
+function qrCachePath(mime = 'image/png', groupId = '') {
+  const ext = mimeToExt(mime)
+  const safe = String(groupId || '').replace(/\D/g, '')
+  const base = safe ? `community-qr-${safe}` : 'community-qr'
+  return path.join(configDir(), `${base}${ext}`)
 }
 
 /** 清除本地二维码落盘（JSON 被删或强制刷新时避免继续侍旧图） */
-function clearQrCacheFiles() {
-  for (const ext of ['.png', '.jpg', '.jpeg', '.webp', '.gif']) {
-    const p = path.join(configDir(), `community-qr${ext}`)
-    try {
-      if (fs.existsSync(p)) fs.unlinkSync(p)
-    } catch {}
-  }
+function clearQrCacheFiles(groupId = '') {
+  const dir = configDir()
+  const safe = String(groupId || '').replace(/\D/g, '')
+  const prefix = safe ? `community-qr-${safe}` : 'community-qr'
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.startsWith(prefix)) continue
+      if (!/\.(png|jpe?g|webp|gif)$/i.test(name)) continue
+      try { fs.unlinkSync(path.join(dir, name)) } catch {}
+    }
+  } catch {}
 }
 
 function decodeMdPath(raw) {
@@ -111,59 +123,125 @@ function publicQrApi(groupId, fetchedAt = 0) {
   return `/api/about/community-qr?${q.toString()}`
 }
 
-function parseReadmeText(text, { source = 'remote' } = {}) {
-  let groupId = DEFAULTS.groupId
-  let groupName = DEFAULTS.groupName
+function resolveQrRef(imgRef, source) {
   let qrOrigin = ''
   let qrPath = ''
+  if (!imgRef) return { qrOrigin, qrPath }
+  const ref = decodeMdPath(imgRef)
+  if (source === 'local') {
+    const abs = path.resolve(PROJECT_ROOT, ref.replace(/^\.?[/\\]+/, ''))
+    if (fs.existsSync(abs) && fs.statSync(abs).isFile()) qrPath = abs
+    else qrOrigin = toGithubRawUrl(ref)
+  } else {
+    qrOrigin = toGithubRawUrl(ref)
+  }
+  return { qrOrigin, qrPath }
+}
 
+function buildGroupEntry(label, id, imgRef, source, fetchedAt) {
+  const { qrOrigin, qrPath } = resolveQrRef(imgRef, source)
+  const mime = sniffMime(qrPath || qrOrigin)
+  return {
+    label,
+    id: String(id),
+    qrOrigin: qrOrigin || '',
+    qrPath: qrPath || '',
+    qrMime: mime,
+    hasQr: Boolean(qrOrigin || qrPath),
+    qrUrl: publicQrApi(id, fetchedAt),
+  }
+}
+
+function parseReadmeText(text, { source = 'remote' } = {}) {
+  let groupName = DEFAULTS.groupName
   const nameMatch = text.match(/QQ\s*互动群\s*[「『"]([^」』"]+)[」』"]/i)
   if (nameMatch?.[1]) groupName = nameMatch[1].trim()
 
-  // 优先 1 群，再 2 群；兼容旧写法「群号 xxxxx」
   const g1 = text.match(/1\s*群[：:号]?\s*\*{0,2}\s*(\d{6,12})/)
   const g2 = text.match(/2\s*群[：:号]?\s*\*{0,2}\s*(\d{6,12})/)
-  if (g1?.[1]) groupId = g1[1]
-  else if (g2?.[1]) groupId = g2[1]
-  else {
-    const idMatch = text.match(/(?:群号)\s*\*{0,2}\s*(\d{6,12})\s*\*{0,2}/)
-    if (idMatch?.[1]) groupId = idMatch[1]
-  }
+  const legacyId = text.match(/(?:群号)\s*\*{0,2}\s*(\d{6,12})\s*\*{0,2}/)?.[1]
 
-  // 优先取标注为 1 群的二维码图，否则取 QQ 段内第一张群图
-  const qqBlock = text.match(/QQ\s*互动群[\s\S]{0,800}?(?=^##\s|\n---\s*$|$)/im)
-  const block = qqBlock?.[0] || text
-  const img1 = block.match(/!\[([^\]]*1\s*群[^\]]*)]\(([^)\s]+)\)/i)
-  const imgAny = block.match(/!\[[^\]]*群[^\]]*]\(([^)\s]+)\)/)
-  const imgRef = img1?.[2] || imgAny?.[1]
-  if (imgRef) {
-    const ref = decodeMdPath(imgRef)
-    if (source === 'local') {
-      const abs = path.resolve(PROJECT_ROOT, ref.replace(/^\.?[/\\]+/, ''))
-      if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
-        qrPath = abs
-      } else {
-        qrOrigin = toGithubRawUrl(ref)
-      }
-    } else {
-      qrOrigin = toGithubRawUrl(ref)
-    }
-  }
+  // 不要用 (?=$)：在 m 模式下会在 QQ 标题行末就截断，漏掉下方二维码图
+  const qqStart = text.search(/QQ\s*互动群/i)
+  const block = qqStart >= 0 ? text.slice(qqStart, qqStart + 1200) : text
+  const img1 = block.match(/!\[[^\]]*1\s*群[^\]]*]\(([^)\s]+)\)/i)?.[1]
+  const img2 = block.match(/!\[[^\]]*2\s*群[^\]]*]\(([^)\s]+)\)/i)?.[1]
+  const allImgs = [...block.matchAll(/!\[[^\]]*群[^\]]*]\(([^)\s]+)\)/gi)].map((m) => m[1])
 
   const fetchedAt = Date.now()
+  /** @type {Array<object>} */
+  const groups = []
+  if (g1?.[1]) {
+    groups.push(buildGroupEntry('1群', g1[1], img1 || allImgs[0], source, fetchedAt))
+  }
+  if (g2?.[1]) {
+    const fallbackImg = img2 || allImgs[groups.length] || allImgs[1] || allImgs[0]
+    groups.push(buildGroupEntry('2群', g2[1], fallbackImg, source, fetchedAt))
+  }
+  if (!groups.length && legacyId) {
+    groups.push(buildGroupEntry('QQ群', legacyId, allImgs[0], source, fetchedAt))
+  }
+  if (!groups.length) {
+    groups.push(buildGroupEntry('1群', DEFAULTS.groupId, 'docs/screenshots/QQ1.png', source, fetchedAt))
+    groups.push(buildGroupEntry('2群', DEFAULTS.groupId2, 'docs/screenshots/QQ2.PNG', source, fetchedAt))
+  }
+
+  const primary = groups[0]
   return {
-    groupId: String(groupId || DEFAULTS.groupId),
+    groupId: String(primary.id || DEFAULTS.groupId),
     groupName: String(groupName || DEFAULTS.groupName),
+    groups,
     /** GitHub raw 原链（仅服务端用加速拉取，不直接给浏览器） */
-    qrOrigin: qrOrigin || '',
+    qrOrigin: primary.qrOrigin || '',
     /** 对外始终走本站接口，避免前端直连 GitHub */
-    qrUrl: publicQrApi(groupId, fetchedAt),
-    qrPath: qrPath || '',
-    qrMime: sniffMime(qrPath || qrOrigin),
-    hasQr: Boolean(qrOrigin || qrPath),
+    qrUrl: publicQrApi(primary.id, fetchedAt),
+    qrPath: primary.qrPath || '',
+    qrMime: primary.qrMime || sniffMime(primary.qrPath || primary.qrOrigin),
+    hasQr: Boolean(primary.hasQr || primary.qrOrigin || primary.qrPath),
     source,
     fetchedAt,
   }
+}
+
+function normalizeGroups(data) {
+  const fetchedAt = Number(data?.fetchedAt) || 0
+  let groups = Array.isArray(data?.groups) ? data.groups.filter((g) => g?.id) : []
+  if (!groups.length && data?.groupId) {
+    groups = [{
+      label: 'QQ群',
+      id: String(data.groupId),
+      qrOrigin: data.qrOrigin || '',
+      qrPath: data.qrPath || '',
+      qrMime: data.qrMime || 'image/png',
+      hasQr: Boolean(data.hasQr || data.qrOrigin || data.qrPath),
+      qrCachedOrigin: data.qrCachedOrigin || '',
+    }]
+  }
+  groups = groups.map((g) => {
+    const id = String(g.id)
+    if (/^https?:\/\//i.test(String(g.qrUrl || ''))) {
+      g.qrOrigin = g.qrOrigin || g.qrUrl
+    }
+    g.qrUrl = publicQrApi(id, fetchedAt)
+    if (!g.qrPath && g.qrOrigin) {
+      const cached = qrCachePath(g.qrMime || 'image/png', id)
+      if (fs.existsSync(cached)) g.qrPath = cached
+    }
+    g.hasQr = Boolean(g.hasQr || g.qrOrigin || g.qrPath)
+    return g
+  })
+  data.groups = groups
+  const primary = groups[0]
+  if (primary) {
+    data.groupId = primary.id
+    data.qrOrigin = primary.qrOrigin || ''
+    data.qrPath = primary.qrPath || ''
+    data.qrMime = primary.qrMime || sniffMime(primary.qrPath || primary.qrOrigin)
+    data.qrCachedOrigin = primary.qrCachedOrigin || data.qrCachedOrigin || ''
+    data.hasQr = Boolean(primary.hasQr || primary.qrOrigin || primary.qrPath)
+    data.qrUrl = publicQrApi(primary.id, fetchedAt)
+  }
+  return data
 }
 
 function readDiskCache() {
@@ -171,18 +249,12 @@ function readDiskCache() {
     const p = configCachePath()
     if (!fs.existsSync(p)) return null
     const data = JSON.parse(fs.readFileSync(p, 'utf8'))
-    if (!data?.groupId) return null
+    if (!data?.groupId && !data?.groups?.length) return null
     // 兼容旧缓存：把 https raw 挪到 qrOrigin，对外改成本站 API
     if (/^https?:\/\//i.test(String(data.qrUrl || ''))) {
       data.qrOrigin = data.qrOrigin || data.qrUrl
     }
-    data.qrUrl = publicQrApi(data.groupId, data.fetchedAt || 0)
-    if (!data.qrPath && data.qrOrigin) {
-      const cached = qrCachePath(data.qrMime)
-      if (fs.existsSync(cached)) data.qrPath = cached
-    }
-    data.hasQr = Boolean(data.hasQr || data.qrOrigin || data.qrPath)
-    return data
+    return normalizeGroups(data)
   } catch {
     return null
   }
@@ -214,17 +286,38 @@ function localFallback() {
     try { return fs.existsSync(p) && fs.statSync(p).isFile() } catch { return false }
   }) || ''
   const fetchedAt = Date.now()
-  return {
+  const qr2 = [
+    path.join(PROJECT_ROOT, DEFAULTS.qrRel2),
+    path.join(PROJECT_ROOT, 'docs', 'screenshots', 'QQ2.PNG'),
+  ].find((p) => {
+    try { return fs.existsSync(p) && fs.statSync(p).isFile() } catch { return false }
+  }) || ''
+  const groups = [
+    buildGroupEntry('1群', DEFAULTS.groupId, qrAbs ? DEFAULTS.qrRel : 'docs/screenshots/QQ1.png', 'local', fetchedAt),
+    buildGroupEntry('2群', DEFAULTS.groupId2, qr2 ? DEFAULTS.qrRel2 : 'docs/screenshots/QQ2.PNG', 'local', fetchedAt),
+  ]
+  if (qrAbs) {
+    groups[0].qrPath = qrAbs
+    groups[0].qrOrigin = ''
+    groups[0].hasQr = true
+  }
+  if (qr2) {
+    groups[1].qrPath = qr2
+    groups[1].qrOrigin = ''
+    groups[1].hasQr = true
+  }
+  return normalizeGroups({
     groupId: DEFAULTS.groupId,
     groupName: DEFAULTS.groupName,
+    groups,
     qrOrigin: '',
-    qrUrl: qrAbs ? publicQrApi(DEFAULTS.groupId, fetchedAt) : '/qq-group-qr.png',
-    qrPath: qrAbs,
+    qrUrl: publicQrApi(DEFAULTS.groupId, fetchedAt),
+    qrPath: qrAbs || '',
     qrMime: 'image/png',
-    hasQr: Boolean(qrAbs),
+    hasQr: Boolean(qrAbs || qr2),
     source: 'default',
     fetchedAt,
-  }
+  })
 }
 
 function isFresh(entry) {
@@ -362,14 +455,25 @@ async function fetchRemoteReadme() {
   return parsed
 }
 
-/** 经加速节点把二维码落到本地 config，供关于页同域加载 */
-async function cacheQrImage(info, { replace = true } = {}) {
-  const origin = String(info?.qrOrigin || '').trim()
-  if (!origin || !/^https?:\/\//i.test(origin)) return info
-
-  // 已有同 origin 的落盘且非强制替换时复用
-  if (!replace && info.qrPath && fs.existsSync(info.qrPath) && info.qrCachedOrigin === origin) {
-    return info
+/** 经加速节点缓存单个群二维码 */
+async function cacheOneGroupQr(group, { replace = true, fetchedAt = 0 } = {}) {
+  const origin = String(group?.qrOrigin || '').trim()
+  if (!origin || !/^https?:\/\//i.test(origin)) {
+    if (group?.qrPath && fs.existsSync(group.qrPath)) {
+      group.hasQr = true
+      group.qrUrl = publicQrApi(group.id, fetchedAt)
+    }
+    return group
+  }
+  if (
+    !replace
+    && group.qrPath
+    && fs.existsSync(group.qrPath)
+    && group.qrCachedOrigin === origin
+  ) {
+    group.hasQr = true
+    group.qrUrl = publicQrApi(group.id, fetchedAt)
+    return group
   }
 
   const candidates = buildGithubAccelerateUrls(origin, {
@@ -387,20 +491,32 @@ async function cacheQrImage(info, { replace = true } = {}) {
     const buf = Buffer.isBuffer(resp.body) ? resp.body : Buffer.from(resp.body)
     const ct = String(resp.headers?.['content-type'] || '')
     const mime = ct.startsWith('image/') ? ct.split(';')[0].trim() : sniffMime(origin)
-    clearQrCacheFiles()
-    const dest = qrCachePath(mime)
+    clearQrCacheFiles(group.id)
+    const dest = qrCachePath(mime, group.id)
     fs.mkdirSync(path.dirname(dest), { recursive: true })
     fs.writeFileSync(dest, buf)
-    info.qrPath = dest
-    info.qrMime = mime
-    info.qrCachedOrigin = origin
-    info.hasQr = true
-    info.qrUrl = publicQrApi(info.groupId, info.fetchedAt)
-    console.log(`[community] 二维码已经加速缓存 (${url.split('/')[2]})`)
+    group.qrPath = dest
+    group.qrMime = mime
+    group.qrCachedOrigin = origin
+    group.hasQr = true
+    group.qrUrl = publicQrApi(group.id, fetchedAt)
+    console.log(`[community] ${group.label || group.id} 二维码已缓存 (${url.split('/')[2]})`)
   } catch (e) {
-    console.warn('[community] 二维码加速拉取失败，将回落代理接口:', e?.message || e)
+    console.warn(`[community] ${group.label || group.id} 二维码拉取失败:`, e?.message || e)
   }
-  return info
+  return group
+}
+
+/** 经加速节点把二维码落到本地 config，供关于页同域加载（支持多群） */
+async function cacheQrImage(info, { replace = true } = {}) {
+  const fetchedAt = Number(info?.fetchedAt) || Date.now()
+  normalizeGroups(info)
+  const groups = Array.isArray(info.groups) ? info.groups : []
+  for (let i = 0; i < groups.length; i += 1) {
+    groups[i] = await cacheOneGroupQr(groups[i], { replace, fetchedAt })
+  }
+  info.groups = groups
+  return normalizeGroups(info)
 }
 
 /** 每天最多拉一次远程 README；失败时保留旧缓存或本地回落 */
@@ -466,70 +582,111 @@ export async function ensureCommunityInfo() {
 }
 
 /** @deprecated 兼容旧调用：同步读缓存，并触发按天刷新 */
+function preferRicherGroups(current) {
+  const cur = normalizeGroups(current || {})
+  const curN = Array.isArray(cur.groups) ? cur.groups.length : 0
+  if (curN >= 2) return cur
+  try {
+    const local = localFallback()
+    const localN = Array.isArray(local.groups) ? local.groups.length : 0
+    if (localN > curN) return local
+  } catch {}
+  return cur
+}
+
 export function parseCommunityFromReadme() {
   const disk = readDiskCache()
   if (!disk) {
     // JSON 被删：不要继续用内存旧值，后台强制重拉
     memory = memory && isFresh(memory) ? null : memory
     refreshCommunityFromGithub({ force: true }).catch(() => {})
-    return memory || localFallback()
+    return preferRicherGroups(memory || localFallback())
   }
   if (!memory) memory = disk
   else if (Number(memory.fetchedAt) !== Number(disk.fetchedAt)) memory = disk
-  if (!isFresh(memory)) {
+  memory = preferRicherGroups(memory)
+  const needUpgrade = !Array.isArray(memory?.groups) || memory.groups.length < 2
+  if (!isFresh(memory) || needUpgrade) {
     refreshCommunityFromGithub({ force: true }).catch(() => {})
   }
   return memory
 }
 
 export function getCommunityPublicInfo() {
-  const c = parseCommunityFromReadme()
-  const qrUrl = publicQrApi(c.groupId, c.fetchedAt)
-    || (c.qrPath ? publicQrApi(c.groupId) : '/qq-group-qr.png')
+  const c = normalizeGroups(parseCommunityFromReadme() || localFallback())
+  const fetchedAt = Number(c.fetchedAt) || 0
+  const groups = (Array.isArray(c.groups) ? c.groups : []).map((g) => ({
+    label: g.label || 'QQ群',
+    id: String(g.id),
+    hasQr: Boolean(g.hasQr || g.qrOrigin || g.qrPath),
+    qrUrl: g.hasQr || g.qrPath || g.qrOrigin
+      ? publicQrApi(g.id, fetchedAt)
+      : (g.id === DEFAULTS.groupId ? '/qq-group-qr.png' : publicQrApi(g.id, fetchedAt)),
+  }))
+  const primary = groups[0] || {
+    label: '1群',
+    id: DEFAULTS.groupId,
+    hasQr: true,
+    qrUrl: '/qq-group-qr.png',
+  }
   return {
-    groupId: c.groupId,
-    groupName: c.groupName,
-    hasQr: Boolean(c.hasQr || c.qrOrigin || c.qrPath),
-    qrUrl: c.hasQr || c.qrPath || c.qrOrigin ? qrUrl : '/qq-group-qr.png',
+    groupId: primary.id,
+    groupName: c.groupName || DEFAULTS.groupName,
+    groups,
+    hasQr: Boolean(primary.hasQr),
+    qrUrl: primary.qrUrl,
     source: c.source || 'default',
-    fetchedAt: c.fetchedAt || 0,
+    fetchedAt,
   }
 }
 
-/** 供 /community-qr：本地落盘且与当前 qrOrigin 一致时复用，否则经加速重拉 */
-export async function loadCommunityQrBuffer() {
-  const c = await ensureCommunityInfo()
-  const origin = String(c?.qrOrigin || '').trim()
-  const pathOk = Boolean(c?.qrPath && fs.existsSync(c.qrPath))
-  const originOk = !origin || c?.qrCachedOrigin === origin || (!c?.qrCachedOrigin && pathOk)
+/** 供 /community-qr：按群号取图；本地落盘优先，否则经加速重拉 */
+export async function loadCommunityQrBuffer(wantedId = '') {
+  const c = normalizeGroups(await ensureCommunityInfo() || localFallback())
+  const groups = Array.isArray(c.groups) ? c.groups : []
+  const want = String(wantedId || '').replace(/\D/g, '')
+  let group = want ? groups.find((g) => String(g.id) === want) : null
+  if (!group) group = groups[0] || null
+  if (!group) return null
+
+  const origin = String(group.qrOrigin || '').trim()
+  const pathOk = Boolean(group.qrPath && fs.existsSync(group.qrPath))
+  const originOk = !origin || group.qrCachedOrigin === origin || (!group.qrCachedOrigin && pathOk)
   if (pathOk && originOk) {
     return {
-      mime: c.qrMime || sniffMime(c.qrPath),
-      buffer: fs.readFileSync(c.qrPath),
+      mime: group.qrMime || sniffMime(group.qrPath),
+      buffer: fs.readFileSync(group.qrPath),
       from: 'cache',
       fetchedAt: c.fetchedAt || 0,
+      groupId: group.id,
     }
   }
   if (!origin) {
     if (pathOk) {
       return {
-        mime: c.qrMime || sniffMime(c.qrPath),
-        buffer: fs.readFileSync(c.qrPath),
+        mime: group.qrMime || sniffMime(group.qrPath),
+        buffer: fs.readFileSync(group.qrPath),
         from: 'cache',
         fetchedAt: c.fetchedAt || 0,
+        groupId: group.id,
       }
     }
     return null
   }
-  const refreshed = await cacheQrImage({ ...c, qrOrigin: origin }, { replace: true })
-  memory = refreshed
-  writeDiskCache(refreshed)
-  if (refreshed.qrPath && fs.existsSync(refreshed.qrPath)) {
+  const refreshedGroup = await cacheOneGroupQr(group, { replace: true, fetchedAt: c.fetchedAt })
+  group = refreshedGroup
+  const idx = groups.findIndex((g) => String(g.id) === String(group.id))
+  if (idx >= 0) groups[idx] = group
+  c.groups = groups
+  memory = normalizeGroups(c)
+  writeDiskCache(memory)
+  if (group.qrPath && fs.existsSync(group.qrPath)) {
     return {
-      mime: refreshed.qrMime || sniffMime(refreshed.qrPath),
-      buffer: fs.readFileSync(refreshed.qrPath),
+      mime: group.qrMime || sniffMime(group.qrPath),
+      buffer: fs.readFileSync(group.qrPath),
       from: 'remote',
-      fetchedAt: refreshed.fetchedAt || 0,
+      fetchedAt: c.fetchedAt || 0,
+      groupId: group.id,
     }
   }
   return null

@@ -2329,8 +2329,12 @@ handlers.createInternetRadioStation = async (req, res) => {
     if (Object.prototype.hasOwnProperty.call(params, 'homepageUrl')) {
       payload.homepageUrl = String(params.homepageUrl || '').trim()
     }
-    if (params.favicon || params.faviconUrl) {
-      payload.favicon = String(params.favicon || params.faviconUrl || '').trim()
+    {
+      const coverKeys = ['favicon', 'faviconUrl', 'cover', 'coverUrl', 'imageUrl']
+      const hitCover = coverKeys.find((k) => Object.prototype.hasOwnProperty.call(params, k))
+      if (hitCover) {
+        payload.favicon = String(params[hitCover] || '').trim()
+      }
     }
     if (params.tags) payload.tags = String(params.tags || '').trim()
     if (params.source) payload.source = String(params.source || '').trim()
@@ -2356,6 +2360,15 @@ handlers.updateInternetRadioStation = async (req, res) => {
     const payload = { id, streamUrl, name }
     if (Object.prototype.hasOwnProperty.call(params, 'homepageUrl')) {
       payload.homepageUrl = String(params.homepageUrl || '').trim()
+    }
+    // 封面图 URL：与 create 对称；兼容 cover / coverUrl / imageUrl / favicon / faviconUrl
+    const coverKeys = ['favicon', 'faviconUrl', 'cover', 'coverUrl', 'imageUrl']
+    const hitCover = coverKeys.find((k) => Object.prototype.hasOwnProperty.call(params, k))
+    if (hitCover) {
+      payload.favicon = String(params[hitCover] || '').trim()
+    }
+    if (Object.prototype.hasOwnProperty.call(params, 'tags')) {
+      payload.tags = String(params.tags || '').trim()
     }
     await updateInternetRadioStation(req.user.id, payload)
     import('../utils/autoUserBackup.js')

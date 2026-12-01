@@ -1,10 +1,11 @@
 /**
- * 日活上报：实例心跳（启动 + 每 15 分钟），带在线时长与上海时区日/小时。
+ * 日活上报：实例心跳（启动 + 默认每 30 分钟），带在线时长与上海时区日/小时。
  *
  * 环境变量：
  *   LEMON_DAU_URL     接收端地址，如 http://host:8099/api/dau/ping
  *   LEMON_DAU_TOKEN   与接收端 DAU_TOKEN 一致
  *   LEMON_DAU_DISABLED=1  关闭上报
+ *   LEMON_DAU_HEARTBEAT_MS  心跳间隔（默认 30 分钟；下限 5 分钟）
  */
 import fs from 'fs'
 import path from 'path'
@@ -23,7 +24,10 @@ import {
 } from './featureUsage.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const HEARTBEAT_MS = 15 * 60 * 1000
+const HEARTBEAT_MS = Math.max(
+  5 * 60 * 1000,
+  Number(process.env.LEMON_DAU_HEARTBEAT_MS) || 30 * 60 * 1000,
+)
 const BOOT_DELAY_MS = 5 * 1000
 const MAX_ACTIVE_SEC = 30 * 60
 const TZ = 'Asia/Shanghai'
@@ -236,7 +240,7 @@ export async function reportDailyActive(opts = {}) {
 }
 
 /**
- * 启动后：若尚未上报过安装完成则先发 install，再 boot；并每 15 分钟 heartbeat。
+ * 启动后：若尚未上报过安装完成则先发 install，再 boot；并按间隔 heartbeat（默认 30 分钟）。
  * Docker / 旧 FPK（安装脚本未 curl）靠首次启动补报安装。
  * @param {{ configPath?: string }} [opts]
  */
@@ -249,7 +253,9 @@ export function startDauReporter(opts = {}) {
     console.info('[dau] 未配置 LEMON_DAU_URL，跳过上报（发行包需在构建时注入）')
     return () => {}
   }
-  console.info(`[dau] 上报已启用 → ${getEndpoint()} · edition=${getDeployEdition()}`)
+  console.info(
+    `[dau] 上报已启用 → ${getEndpoint()} · edition=${getDeployEdition()} · heartbeat=${Math.round(HEARTBEAT_MS / 60000)}m`,
+  )
 
   const configPath = opts.configPath || resolveConfigPath()
   lastBeatAt = Date.now()

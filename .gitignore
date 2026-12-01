@@ -65,6 +65,11 @@ config/community-qr.png
 config/community-qr.jpg
 config/community-qr.webp
 config/community-qr.gif
+config/community-qr-*.png
+config/community-qr-*.jpg
+config/community-qr-*.jpeg
+config/community-qr-*.webp
+config/community-qr-*.gif
 config/download-staging/
 config/ADMIN_CREDENTIALS.txt
 config/desktop-protocol

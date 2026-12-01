@@ -160,27 +160,37 @@
         <div class="community-body">
           <div class="community-info">
             <p class="community-name">{{ communityName }}</p>
-            <p class="community-desc">加群反馈问题、交流用法，或获取安装与更新帮助。</p>
-            <div class="community-id-row">
-              <span class="community-id-label">群号</span>
-              <code class="community-id">{{ qqGroupId }}</code>
-              <button type="button" class="btn-ghost btn-sm" @click="copyGroupId">
-                {{ groupIdCopied ? '已复制' : '复制' }}
-              </button>
-            </div>
-            <a
-              class="btn-primary btn-sm community-join"
-              :href="qqGroupJoinUrl"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              打开 QQ 加群
-            </a>
+            <p class="community-desc">加群反馈问题、交流用法，或获取安装与更新帮助。1 群 / 2 群任选其一即可。</p>
           </div>
-          <figure class="community-qr">
-            <img :src="qqGroupQrUrl" alt="飞牛柠檬 QQ 群二维码" class="community-qr-img" />
-            <figcaption>扫码加入</figcaption>
-          </figure>
+          <div class="community-groups">
+            <div
+              v-for="g in qqGroups"
+              :key="g.id"
+              class="community-group"
+            >
+              <figure class="community-qr">
+                <img :src="g.qrUrl" :alt="`${communityName} ${g.label} 二维码`" class="community-qr-img" />
+                <figcaption>{{ g.label }}</figcaption>
+              </figure>
+              <div class="community-group-meta">
+                <div class="community-id-row">
+                  <span class="community-id-label">群号</span>
+                  <code class="community-id">{{ g.id }}</code>
+                  <button type="button" class="btn-ghost btn-sm" @click="copyGroupId(g.id)">
+                    {{ copiedGroupId === g.id ? '已复制' : '复制' }}
+                  </button>
+                </div>
+                <a
+                  class="btn-primary btn-sm community-join"
+                  :href="qqJoinUrl(g.id)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  打开 QQ 加群
+                </a>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -572,18 +582,42 @@ const lemonApiDocsUrl = '/api/docs'
 const openApiSpecUrl = '/api/openapi.json'
 
 /** 群号 / 二维码：服务端每天从 GitHub README 拉取一次，缺省再回落 */
-const FALLBACK_QQ_GROUP_ID = '1126326017'
+const FALLBACK_QQ_GROUPS = [
+  { label: '1群', id: '1126326017', qrUrl: '/qq-group-qr.png', hasQr: true },
+  { label: '2群', id: '1104393408', qrUrl: '/qq-group-qr.png', hasQr: true },
+]
 const FALLBACK_QQ_GROUP_NAME = '飞牛柠檬🍋muisc'
-const FALLBACK_QQ_GROUP_QR = '/qq-group-qr.png'
 const TIP_QR_LIGHT = '/tip-qr-light.png'
 const TIP_QR_DARK = '/tip-qr-dark.png'
 
-const qqGroupId = computed(() => String(info.value?.community?.groupId || FALLBACK_QQ_GROUP_ID))
 const communityName = computed(() => String(info.value?.community?.groupName || FALLBACK_QQ_GROUP_NAME))
-const qqGroupQrUrl = computed(() => String(info.value?.community?.qrUrl || FALLBACK_QQ_GROUP_QR))
-const qqGroupJoinUrl = computed(() => (
-  `https://qm.qq.com/cgi-bin/qm/qr?_wv=1027&jump_from=webapi&noverify=0&group_code=${qqGroupId.value}`
-))
+const qqGroups = computed(() => {
+  const list = info.value?.community?.groups
+  if (Array.isArray(list) && list.length) {
+    return list
+      .filter((g) => g?.id)
+      .map((g, i) => ({
+        label: String(g.label || `${i + 1}群`),
+        id: String(g.id),
+        qrUrl: String(g.qrUrl || `/api/about/community-qr?v=${encodeURIComponent(g.id)}`),
+        hasQr: Boolean(g.hasQr ?? true),
+      }))
+  }
+  const legacyId = String(info.value?.community?.groupId || '').trim()
+  const legacyQr = String(info.value?.community?.qrUrl || '').trim()
+  if (legacyId) {
+    return [{
+      label: 'QQ群',
+      id: legacyId,
+      qrUrl: legacyQr || `/api/about/community-qr?v=${encodeURIComponent(legacyId)}`,
+      hasQr: true,
+    }]
+  }
+  return FALLBACK_QQ_GROUPS
+})
+function qqJoinUrl(id) {
+  return `https://qm.qq.com/cgi-bin/qm/qr?_wv=1027&jump_from=webapi&noverify=0&group_code=${encodeURIComponent(id)}`
+}
 const tipQrUrl = computed(() => (theme.value === 'light' ? TIP_QR_LIGHT : TIP_QR_DARK))
 
 const info = ref(null)
@@ -591,7 +625,7 @@ const loading = ref(false)
 const serverHealth = ref(null)
 const pwa = ref(getPwaInstallState())
 const pwaInstalling = ref(false)
-const groupIdCopied = ref(false)
+const copiedGroupId = ref('')
 const logDirCopied = ref(false)
 const appLogCopied = ref(false)
 const exportingLogs = ref(false)
@@ -1052,12 +1086,14 @@ async function copyLogPath(kind) {
   })
 }
 
-async function copyGroupId() {
-  const ok = await copyToClipboard(qqGroupId.value)
+async function copyGroupId(id) {
+  const value = String(id || '').trim()
+  if (!value) return
+  const ok = await copyToClipboard(value)
   if (!ok) return
-  groupIdCopied.value = true
+  copiedGroupId.value = value
   if (groupCopyTimer) clearTimeout(groupCopyTimer)
-  groupCopyTimer = setTimeout(() => { groupIdCopied.value = false }, 2000)
+  groupCopyTimer = setTimeout(() => { copiedGroupId.value = '' }, 2000)
 }
 
 async function installPwa() {
@@ -1818,19 +1854,43 @@ function formatDate(iso) {
 
 .community-body {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: stretch;
   gap: 12px;
-  flex-wrap: nowrap;
   min-width: 0;
 }
 
 .community-info {
-  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
+  gap: 6px;
+}
+
+.community-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.community-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 8px;
+  padding: 10px 8px;
+  border: 1px solid var(--border-light);
+  border-radius: 12px;
+  background: var(--bg-elevated, var(--bg-input));
+  min-width: 0;
+}
+
+.community-group-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
 }
 
 .community-name {
@@ -1850,8 +1910,10 @@ function formatDate(iso) {
 .community-id-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  gap: 6px;
   flex-wrap: wrap;
+  width: 100%;
 }
 
 .community-id-label {
@@ -1871,7 +1933,8 @@ function formatDate(iso) {
 }
 
 .community-join {
-  align-self: flex-start;
+  align-self: stretch;
+  text-align: center;
   text-decoration: none;
 }
 
@@ -2482,10 +2545,8 @@ function formatDate(iso) {
     grid-column: auto;
   }
 
-  .community-body {
-    flex-direction: column-reverse;
-    align-items: stretch;
-    flex-wrap: wrap;
+  .community-groups {
+    grid-template-columns: 1fr;
   }
 
   .community-qr {
@@ -2505,11 +2566,6 @@ function formatDate(iso) {
     white-space: normal;
     word-break: break-all;
     text-overflow: unset;
-  }
-
-  .community-join {
-    align-self: stretch;
-    text-align: center;
   }
 
   .tip-body {

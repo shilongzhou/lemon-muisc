@@ -48,8 +48,8 @@
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | `GET` | `/rest/getInternetRadioStations` | 收藏列表 |
-| `GET/POST` | `/rest/createInternetRadioStation` | 添加：`streamUrl` + `name` |
-| `GET/POST` | `/rest/updateInternetRadioStation` | 更新 |
+| `GET/POST` | `/rest/createInternetRadioStation` | 添加：`streamUrl` + `name`；可选封面 URL（`favicon` / `cover` / `coverUrl` 等） |
+| `GET/POST` | `/rest/updateInternetRadioStation` | 更新；可选封面 URL（同上，柠檬扩展） |
 | `GET/POST` | `/rest/deleteInternetRadioStation` | 删除 |
 | `GET` | `/rest/getCoverArt?id=ir-…` / `stream?id=ir-…` | 封面 / 可选代理流 |
 

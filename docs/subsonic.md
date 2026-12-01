@@ -173,8 +173,8 @@ App（Subsonic `/rest`）与柠檬 Web 共用**同一用户账号下的服务端
 | 能力 | 链接 | 主要参数 |
 | --- | --- | --- |
 | 列表 | [`getInternetRadioStations`](http://127.0.0.1:7983/rest/getInternetRadioStations.view) | — |
-| 添加 | [`createInternetRadioStation`](http://127.0.0.1:7983/rest/createInternetRadioStation.view) | `streamUrl`、`name`（官方必填）；或柠檬扩展 `id=rb-…` / `stationUuid` 收藏公共台；可选 `homepageUrl` |
-| 更新 | [`updateInternetRadioStation`](http://127.0.0.1:7983/rest/updateInternetRadioStation.view) | `id`、`streamUrl`、`name`；可选 `homepageUrl` |
+| 添加 | [`createInternetRadioStation`](http://127.0.0.1:7983/rest/createInternetRadioStation.view) | `streamUrl`、`name`（官方必填）；或柠檬扩展 `id=rb-…` / `stationUuid` 收藏公共台；可选 `homepageUrl`、封面图 URL（`favicon` / `faviconUrl` / `cover` / `coverUrl` / `imageUrl`） |
+| 更新 | [`updateInternetRadioStation`](http://127.0.0.1:7983/rest/updateInternetRadioStation.view) | `id`、`streamUrl`、`name`；可选 `homepageUrl`、封面图 URL（同上，柠檬扩展；官方无此字段） |
 | 删除 | [`deleteInternetRadioStation`](http://127.0.0.1:7983/rest/deleteInternetRadioStation.view) | `id` |
 | 封面 | [`getCoverArt`](http://127.0.0.1:7983/rest/getCoverArt.view) | `id` = `ir-…`（有 favicon / 上传封面时） |
 | 播放（可选） | [`stream`](http://127.0.0.1:7983/rest/stream.view) | `id` = `ir-…`；**优先**用列表里的 `streamUrl` 直连 |
@@ -340,7 +340,8 @@ GET /rest/getCoverArt.view?id=ir-<stationId>&size=300&u=...&p=...&v=1.16.1&c=You
 | ID 别混 | 搜索结果用 `rb-…`；收藏后变 `ir-…`，要用**新列表**里的 `coverArt` |
 | 缓存 | 可按 `id` + `size` 缓存；404 也宜短缓存，避免刷 |
 | 占位图 | 404 表示无图，显示默认图标即可，勿反复狂刷 |
-| 收藏公共台 | `createInternetRadioStation` 传 `id=rb-…` 或 `stationUuid`，之后封面走 `ir-…`；若已有 `faviconUrl` 可一并传 `favicon` / `faviconUrl` |
+| 收藏公共台 | `createInternetRadioStation` 传 `id=rb-…` 或 `stationUuid`，之后封面走 `ir-…`；若已有封面 URL 可一并传 `favicon` / `faviconUrl` / `cover` / `coverUrl` |
+| 编辑自定义封面 | 箭头等 App 编辑电台时可填封面图 URL；走 **`updateInternetRadioStation`**（或 create）的柠檬扩展参数写入，**不是**单独的自定义媒体接口；展示仍用 `getCoverArt?id=ir-…` |
 
 ### 4. 示例伪代码
 
