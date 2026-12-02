@@ -1,30 +1,17 @@
-# 柠檬音乐 v1.2.17.29.4
+# 柠檬音乐 v1.2.17.29.9
 
-相对 **v1.2.17.29.3** 的更新（含应用内升级修复）。
+## 修复
+- **网盘挂载访问慢导致整个应用卡死**：音乐库扫描、目录列举、路径探测、标签读取中的同步文件操作会阻塞 Node.js 主线程；WebDAV / FUSE / 远程 NAS 挂载下单次操作可能耗时数秒，导致 Web 页面与 WebSocket 无响应。现在这些重 I/O 统一改走独立工作线程与异步文件 API，主线程不再被慢盘拖住；单个任务超时会自动终止并重建工作线程，并保留主线程回退路径。
+- **FLAC 标签读取极慢**：曲库扫描改为只读文件头解析 STREAMINFO 与 VORBIS 注释，慢挂载上单首标签从 20+ 秒降到约 0.7–1.2 秒；`LEMON_FAST_META=0` 可关闭回退。
+- **全库重复遍历慢盘**：新增目录 mtime 快照，未变化的目录直接复用文件清单、零次 `readdir`；`LEMON_DIR_MTIME_CACHE=0` 可关闭，`LEMON_DIR_SNAPSHOT_TTL_MS` 默认 6 小时。
+- 目录枚举恢复串行 `readdir` + 每 32 目录让出；并发枚举会打满 WebDAV/FUSE 挂载，已确认不可取。
+- `LEMON_SCAN_DIRS_TIMEOUT_MS` 默认放宽到 2 小时，避免慢盘全库扫描超过通用超时后回退主线程重复扫一遍。
+- 后台监测加入慢挂载自适应：单次检测耗时超阈值时自动拉长检测间隔，盘速恢复后自动回到正常间隔。
+- 播放主链路（`play/local`、封面/转码流的 `stat`）改为异步探测，避免慢挂载上单次请求卡住服务。
+- 移除此前添加的 OpenList STRM 功能及相关路由/工具代码。
+- 新增「下载分组 → 拼音归类」：按歌手名的拼音首字母（大写）建 `A`-`Z` / `other` 目录，并在其下按「歌手 / 专辑」分两级，如 `Z/周杰伦/七里香`、`C/陈奕迅/专辑`；多歌手进 `Q/群星`，无歌手进 `other/专辑`。只影响新下载，不移动已有文件。
 
-## 更新内容
+## 配置
+- 新增环境变量 `LEMON_IO_WORKER`、`LEMON_IO_WORKER_TIMEOUT_MS`、`LEMON_SLOW_MOUNT_THRESHOLD_MS`、`LEMON_SLOW_MOUNT_INTERVAL_MS`、`LEMON_SYNC_CACHE_TTL_MS`、`LEMON_FAST_META`、`LEMON_DIR_MTIME_CACHE`、`LEMON_DIR_SNAPSHOT_TTL_MS`、`LEMON_SCAN_DIRS_TIMEOUT_MS`，详见 `.env.example`。
 
-### 应用内在线升级
-- 对照 **v1.2.17.29.1** 与 trim-cli：`immediateStart` 表示升级后是否自动启用，不是「是否启动升级任务」
-- 提交升级任务后轮询任务状态；失败或长时间无进展会明确报错，不再永久卡在「应用即将重启… / 100%」
-- 去掉错误的主动 `process.exit` 与无效 start 探测；仍由应用中心 stop → upgrade → start
-
-### 关于 / 社区
-- 关于页展示 **1 群 / 2 群**（群号复制、加群链接、各自二维码）
-- 从 README 解析双群信息；二维码按群号分别缓存
-
-### Subsonic / 电台
-- `updateInternetRadioStation` / `createInternetRadioStation` 支持封面图 URL（柠檬扩展：`favicon` / `faviconUrl` / `cover` / `coverUrl` / `imageUrl`）
-- 文档补充箭头等客户端「编辑电台自定义封面」说明
-
-### 日活
-- 客户端心跳默认间隔改为 **30 分钟**（可用 `LEMON_DAU_HEARTBEAT_MS` 调整）
-
-## 若仍卡在旧版「即将重启」
-
-请刷新页面后，用本页 FPK 到 **飞牛应用中心 → 手动安装** 一次；装上本版后，后续应用内更新才会走修复逻辑。
-
-## 安装 / 更新
-
-- x86：`lemon-music-1.2.17.29.4-x86.fpk`
-- ARM：`lemon-music-1.2.17.29.4-arm.fpk`
+完整功能与修改说明见 [docs/CUSTOMIZATION.md](CUSTOMIZATION.md)。
