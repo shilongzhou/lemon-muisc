@@ -1,5 +1,7 @@
 # 柠檬音乐 · Lemon Music
 
+> **飞牛 OS 定制版 v1.2.18-D1**（同步上游最新版-D1）：基于上游 `v1.2.18`，含慢挂载优化与「拼音归类」下载分组；完整说明见 [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md)。本定制版默认关闭应用内自动更新，避免被上游包覆盖。
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/jia070310/lemon-muisc)](https://github.com/jia070310/lemon-muisc/releases)
 
@@ -185,9 +187,15 @@ QQ 互动群「飞牛柠檬🍋muisc」（1群：1126326017）（2群号 **11043
 | **文件路径** | 音乐库目录（可多路径）；下载共享目录 + 可选个人目录 |
 | **音源管理** | 导入脚本、启用开关、健康度、标签匹配并发、平台解析开关 |
 | **风格样式** | 主题、配色、封面样式、可视化、歌词颜色、音乐库列数 |
-| **试听下载** | 试听音质、跨平台补源、流畅播放 / 本地转码；下载与内嵌选项 |
+| **试听下载** | 试听音质、跨平台补源、流畅播放 / 本地转码；下载与内嵌选项；下载分组新增「拼音归类」（按歌手拼音首字母大写建 `A`-`Z` / `other`，再按歌手 / 专辑分两级） |
 | **账号管理** | 资料、改密、备份导入导出；Subsonic 地址 / API Key / 连接密码 / 访客凭证；管理员管用户与路径权限 |
 | **关于** | 版本检测、Release / FPK 更新说明、互动群 |
+
+> **网盘 / 慢速挂载**：音乐库目录可以放在 WebDAV、FUSE 或远程 NAS 挂载点上。这类挂载的目录遍历与文件头读取可能非常慢，扫描会在独立 I/O 线程中进行，页面、播放与下载不会被拖住；后台检测到单次扫描耗时过长时，会自动拉长检测间隔，避免反复访问慢盘。相关参数见 `.env.example` 中的 `LEMON_IO_WORKER*` / `LEMON_SLOW_MOUNT*`。
+>
+> **同步缓存**：一次全量比对成功后，TTL（默认 30 分钟）内「同步本地 / 打开音乐库」直接复用 `library_index`，不再逐文件 walk/stat 慢盘，页面秒开。新增文件仍由后台监测（指纹比对）发现并导入；点「刷新库」强制真比对。可用 `LEMON_SYNC_CACHE_TTL_MS` 调整有效期，设为 `0` 禁用缓存（每次都比对）。
+>
+> **快速标签与增量扫描**：曲库扫描只读取 FLAC 文件头即可拿到时长与标签，避免慢盘上完整解析单首要 20+ 秒；目录 mtime 快照让未变化的目录跳过 `readdir`。相关开关见 `.env.example` 的 `LEMON_FAST_META` / `LEMON_DIR_MTIME_CACHE` / `LEMON_DIR_SNAPSHOT_TTL_MS`。
 
 ### 飞牛 NAS
 
@@ -356,6 +364,8 @@ https://github.com/jia070310/lemon-muisc
 ```
 
 即可在应用源中安装 **柠檬音乐**，并随 Releases 自动检查更新（x86 / arm 分架构包）。
+
+飞牛 fnOS 上已签名版本默认支持关于页「立即更新」静默升级；设 `LEMON_ALLOW_INAPP_UPDATE=0` 可关闭。
 
 ---
 
