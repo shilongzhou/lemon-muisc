@@ -2,7 +2,7 @@
   "schema_version": "2",
   "source_info": {
     "name": "柠檬音乐",
-    "author": "jia070310",
+    "author": "jia07",
     "homepage": "https://github.com/jia070310/lemon-muisc",
     "description": "柠檬音乐官方外部应用源：飞牛 NAS 原生 FPK，支持自动检查更新。"
   },
@@ -27,9 +27,9 @@
       ],
       "readme_url": "./README.md",
       "bug_report_url": "https://github.com/jia070310/lemon-muisc/issues",
-      "maintainer": "jia070310",
+      "maintainer": "jia07",
       "maintainer_url": "https://github.com/jia070310/lemon-muisc",
-      "distributor": "jia070310",
+      "distributor": "jia07",
       "distributor_url": "https://github.com/jia070310/lemon-muisc",
       "run_as": "package",
       "install_type": "",
@@ -220,6 +220,23 @@
               "download_url": "https://github.com/jia070310/lemon-muisc/releases/download/v1.2.17.29.4/lemon-music-1.2.17.29.4-arm.fpk",
               "sha256": "3f7d5d87d7ea3561c37ebc27a062e5de7c8eef7fb9a122ef711465ecfca2002b",
               "size": 7039001
+            }
+          }
+        },
+        "1.2.18": {
+          "changelog": "本版重点；**开发者签名 FPK**：飞牛开发者证书签名；应用包名登记后可应用内静默升级（「立即更新」默认开启）；版本号改为纯 `x.y.z`（符合 fnpack / 上架规范；承接原 `1.2.17.29.4` / `1.2.17-294`）；**公共目录本地索引**：服务端静默缓存 Radio Browser 元数据到 SQLite；Web / Subsonic 搜索与热门、国内目录优先读本地，降低外网超时；搜索结果回写索引；页面展示缓存数量与本页本地/外网条数；修复应用内升级在已有向导参数时误判失败；保留 `LEMON_ALLOW_INAPP_UPDATE=0` 可关闭静默升级；若仍在未签名侧载版，建议先到 **应用中心 → 手动安装** 本签名包一次；之后可用关于页「立即更新」。",
+          "updated_at": "2026-12-02T21:41:20+08:00",
+          "os_min_version": "1.1.8",
+          "packages": {
+            "x86": {
+              "download_url": "https://github.com/jia070310/lemon-muisc/releases/download/v1.2.18/lemon-music-1.2.18-x86.fpk",
+              "sha256": "3900442e1f1145f41d328458e1897895db4cd8f90f6a2672ab80e122ab1be1bc",
+              "size": 6864447
+            },
+            "arm": {
+              "download_url": "https://github.com/jia070310/lemon-muisc/releases/download/v1.2.18/lemon-music-1.2.18-arm.fpk",
+              "sha256": "9f9febc7a92e794e8640e385edec9f251fc40c653f83750afc84692d8c63ecd5",
+              "size": 6864455
             }
           }
         }

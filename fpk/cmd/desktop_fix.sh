@@ -362,8 +362,9 @@ PY
       http|https) echo "${forced}"; return 0 ;;
     esac
   fi
-  # 默认：自适应（空）
-  echo ""
+  # 默认：http（飞牛桌面/手机 app 必须有明确协议；空协议会生成 "://host:port" 导致入口打不开）
+  # 需要 https 时可在 config/desktop-protocol 显式写 https
+  echo "http"
 }
 
 patch_ui_config_port() {

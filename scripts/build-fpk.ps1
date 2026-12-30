@@ -232,6 +232,7 @@ try {
 
     Set-Location $FpkDir
     Write-Host ">>> fnpack build ($platform)" -ForegroundColor Cyan
+    # fnpack 1.3.3+：已 import 开发者证书时自动签名；可用 --key/--cert 显式指定，或 --nosign 跳过。
     & $fnpackPath build
 
     $fpk = Join-Path $FpkDir "lemon-music.fpk"

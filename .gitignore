@@ -17,7 +17,11 @@ fpk/app/README.md
 fpk/app/public/
 tools/fnpack
 tools/fnpack.exe
+tools/fnpack-linux*
 tools/regctl.exe
+tools/node/
+tools/git/
+tools/gh/
 # 日活接收端 / 本地日活数据 / 临时联调文件（不进公开仓库）
 tools/dau/
 tools/dau-receiver.mjs

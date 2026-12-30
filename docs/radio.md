@@ -21,9 +21,20 @@
 1. 快捷筛选：**热门**（全球票选）/ **国内**（`countrycode=CN`）；**换一批** 会随机换页并打乱列表
 2. 也可搜索电台名或风格（如 `jazz`、`古典`、`交通`）
 3. **播放** 直接开播，不自动写入收藏；卡片上的 **收藏**，或柠檬电台页「电台信息」右上角心形按钮，才会写入「我的电台」。我的电台空态会引导去 **全球公共频道**（即公共目录）。
-4. 进入电台页时会后台预载热门 / 国内目录到本机缓存，点开公共目录尽量秒开；仅代理检索元数据与解析播放列表，**不缓存**音频内容
+4. 进入电台页时会后台预载热门 / 国内目录到浏览器侧缓存，点开公共目录尽量秒开；仅代理检索元数据与解析播放列表，**不缓存**音频内容
+5. **服务端本地索引**：后台静默分页拉取 Radio Browser（封面、台名、流地址、标签、国家等）写入 SQLite；搜索与公共目录优先读本地，降低外网超时。用户搜索到的结果也会回写索引。条目默认约 **7 天** TTL，过期后预热任务或命中时静默刷新（可用环境变量覆盖，见下）
 
 国内台同样来自社区贡献，覆盖不全且可能失效；央广等官方流若搜不到，可用自建直链添加。部分台可能有地区限制、证书问题或临时下线。
+
+### 本地索引环境变量（可选）
+
+| 变量 | 默认 | 说明 |
+|------|------|------|
+| `LEMON_RADIO_INDEX_TTL_MS` | 7 天 | 索引条目过期时间（≥1 小时） |
+| `LEMON_RADIO_WARM_BOOT_MS` | 12 分钟 | 进程启动后多久挂上预热调度（0=立刻） |
+| `LEMON_RADIO_WARM_INTERVAL_MS` | 3 分钟 | 后台每轮拉取间隔（≥30 秒） |
+| `LEMON_RADIO_WARM_INITIAL_MS` | 12 分钟 | 调度启动后首次拉取再延迟多久 |
+| `LEMON_RADIO_WARM_PAGE_SIZE` | 50 | 每轮拉取条数（10–100） |
 
 ## API（本站 Web / 开放 API）
 
@@ -36,7 +47,8 @@
 | `PATCH` | `/radio/stations/:id` | 更新：`{ name?, url?, homepage?, tags?, favicon?, clearCover? }` |
 | `GET` | `/radio/stations/:id/cover` | 本地上传封面图片 |
 | `DELETE` | `/radio/stations/:id` | 移除 |
-| `GET` | `/radio/search?q=&countrycode=&tag=&limit=&offset=&order=` | 代理 Radio Browser 搜索（`countrycode=CN` 为国内；`offset`/`order` 用于换页与排序） |
+| `GET` | `/radio/search?q=&countrycode=&tag=&limit=&offset=&order=` | 公共目录搜索（本地索引优先，不足再打 Radio Browser 并回写；`countrycode=CN` 为国内） |
+| `GET` | `/radio/index/status` | 本地索引条数 / TTL / 预热进度 |
 | `POST` | `/radio/resolve` | 解析 m3u/pls → 可播直链 |
 
 播放取链与播客类似：`POST /play/url`，`source: "radio"`；已收藏台带 `radioStationId`，未收藏公共台可直接传 `streamUrl` / `url`。
