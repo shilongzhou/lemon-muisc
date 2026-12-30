@@ -62,5 +62,4 @@ export const SEARCH_HISTORY_KEYS = {
   tagFilter: 'lemon-search-history:tag-filter',
   playlistPick: 'lemon-search-history:playlist-pick',
   discoverUrl: 'lemon-search-history:discover-url',
-  radioDirectory: 'lemon-search-history:radio-directory',
 }

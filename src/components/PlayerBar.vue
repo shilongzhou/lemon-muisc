@@ -640,7 +640,7 @@ import {
   playNext, playPrev, togglePlayMode, resumeOrTogglePause, unlockAudioFromGesture,
   removeFromQueue,   clearQueue, playTrackAt, openFullscreenPlayer,
   currentLocalTrackPath, tryFillCoverFromNetwork, showPlayerNotice,
-  exitMoodQueueMode, exitPodcastQueueMode, exitRadioQueueMode, isLiveRadioPlaying,
+  isLiveRadioPlaying,
 } from '../stores/player.js'
 import { onMounted, onUnmounted, ref, computed, watch } from 'vue'
 import { cleanText, formatArtists } from '../utils/text.js'
@@ -652,13 +652,9 @@ import DlnaCastModal from './DlnaCastModal.vue'
 import CastIcon from './CastIcon.vue'
 import FavoriteIcon from './FavoriteIcon.vue'
 import { isFavorite, toggleFavorite } from '../stores/library.js'
-import {
-  moodRadioActive,
-  moodRadioFeedback,
-  moodRadioLike,
-  moodRadioDislike,
-  stopMoodRadio,
-} from '../stores/moodRadio.js'
+// 心情电台/播客/网络电台已移除，保留恒假的占位以兼容模板
+const moodRadioActive = ref(false)
+const moodRadioFeedback = ref('')
 import { openTagEditTrack } from '../utils/tagEdit.js'
 import { isMobileUiContext } from '../utils/device.js'
 import { api } from '../api.js'
@@ -798,36 +794,13 @@ function onToggleFavorite() {
   })
 }
 
-function onMoodLike() {
-  if (!moodRadioActive.value) return
-  moodRadioLike()
-  showPlayerNotice('已喜欢这类心情，将多播相近', 2500)
-}
-
-async function onMoodDislike() {
-  if (!moodRadioActive.value) return
-  showPlayerNotice('已避开这类心情，切换下一首…', 2500)
-  await moodRadioDislike()
-}
-
-function exitMoodListening() {
-  stopMoodRadio({ restoreQueue: false })
-  exitMoodQueueMode({ restore: true })
-  showPlayerNotice('已恢复普通试听列表', 2500)
-}
-
-function exitPodcastListening() {
-  exitPodcastQueueMode({ restore: true })
-  showPlayerNotice('已恢复歌曲试听列表', 2500)
-}
-
-function exitRadioListening() {
-  stopPlay()
-  exitRadioQueueMode({ restore: true })
-  showPlayerNotice('已恢复歌曲试听列表', 2500)
-}
-
 const liveRadioActive = computed(() => isLiveRadioPlaying())
+// 已移除功能的历史模板事件占位（不再渲染）
+function onMoodLike() {}
+async function onMoodDislike() {}
+function exitMoodListening() {}
+function exitPodcastListening() {}
+function exitRadioListening() {}
 
 const SLEEP_STEPS = [0, 15, 30, 45, 60, 90]
 function cycleSleepTimer() {

@@ -408,61 +408,6 @@ export const api = {
     rejectSource: (id) => request(`/download/reject-source/${id}`, { method: 'POST' }),
     clearCompleted: () => request('/download/clear-completed', { method: 'POST' }),
   },
-  podcasts: {
-    list: () => request('/podcasts'),
-    subscribe: (url) => request('/podcasts', { method: 'POST', body: { url }, timeout: 90000 }),
-    get: (id) => request(`/podcasts/${encodeURIComponent(id)}`),
-    episodes: (id, params = {}) => {
-      const q = new URLSearchParams()
-      if (params.page) q.set('page', String(params.page))
-      if (params.limit) q.set('limit', String(params.limit))
-      const qs = q.toString()
-      return request(`/podcasts/${encodeURIComponent(id)}/episodes${qs ? `?${qs}` : ''}`)
-    },
-    refresh: (id) => request(`/podcasts/${encodeURIComponent(id)}/refresh`, { method: 'POST', timeout: 90000 }),
-    refreshAll: () => request('/podcasts/refresh-all', { method: 'POST', timeout: 180000 }),
-    update: (id, body) => request(`/podcasts/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body,
-      timeout: 90000,
-    }),
-    unsubscribe: (id) => request(`/podcasts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    exportAll: () => request('/podcasts/export', { timeout: 60000 }),
-    updates: (limit = 20) => request(`/podcasts/updates?limit=${encodeURIComponent(limit)}`),
-    history: (limit = 20) => request(`/podcasts/history?limit=${encodeURIComponent(limit)}`),
-    favorites: () => request('/podcasts/favorites'),
-    toggleFavorite: (kind, targetId) => request('/podcasts/favorites', {
-      method: 'POST',
-      body: { kind, targetId },
-    }),
-    saveProgress: (body) => request('/podcasts/progress', { method: 'PUT', body }),
-    getProgress: (episodeId) => request(`/podcasts/progress/${encodeURIComponent(episodeId)}`),
-    markRead: (id) => request(`/podcasts/${encodeURIComponent(id)}/read`, { method: 'POST' }),
-  },
-  radio: {
-    stations: () => request('/radio/stations'),
-    addStation: (body) => request('/radio/stations', { method: 'POST', body, timeout: 30000 }),
-    updateStation: (id, body) => request(`/radio/stations/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body,
-      timeout: 30000,
-    }),
-    removeStation: (id) => request(`/radio/stations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    getStation: (id) => request(`/radio/stations/${encodeURIComponent(id)}`),
-    resolve: (url) => request('/radio/resolve', { method: 'POST', body: { url }, timeout: 30000 }),
-    search: (params = {}) => {
-      const q = new URLSearchParams()
-      if (params.q) q.set('q', String(params.q))
-      if (params.tag) q.set('tag', String(params.tag))
-      if (params.country) q.set('country', String(params.country))
-      if (params.countrycode) q.set('countrycode', String(params.countrycode))
-      if (params.limit) q.set('limit', String(params.limit))
-      if (params.offset != null && params.offset !== '') q.set('offset', String(params.offset))
-      if (params.order) q.set('order', String(params.order))
-      const qs = q.toString()
-      return request(`/radio/search${qs ? `?${qs}` : ''}`, { timeout: 30000 })
-    },
-  },
   dlna: {
     devices: (refresh = false) => request(`/dlna/devices${refresh ? '?refresh=1' : ''}`, { timeout: 20000 }),
     play: (body) => request('/dlna/play', { method: 'POST', body, timeout: 60000, retries: 1 }),
@@ -653,32 +598,6 @@ export const api = {
       body: { files },
       timeout: 180000,
     }),
-    moodAnalyzeStart: (force = false, analyzer) => request('/library/mood/analyze-start', {
-      method: 'POST',
-      body: {
-        force,
-        ...(analyzer ? { analyzer } : {}),
-      },
-      timeout: 60000,
-    }),
-    moodAnalyzeStop: () => request('/library/mood/analyze-stop', { method: 'POST' }),
-    moodAnalyzeStatus: () => request('/library/mood/analyze-status'),
-    /** probe=true：启用 AI 时完整检测；默认只读安装进度，不 spawn Python */
-    moodAiStatus: ({ probe = false } = {}) =>
-      request(`/library/mood/ai-status${probe ? '?probe=1' : ''}`),
-    moodAiPrepare: () => request('/library/mood/ai-prepare', { method: 'POST' }),
-    moodAiPrepareStatus: () => request('/library/mood/ai-prepare-status'),
-    moodMap: (params = {}) => {
-      const q = new URLSearchParams()
-      if (params.limit != null) q.set('limit', String(params.limit))
-      const qs = q.toString()
-      return request(`/library/mood-map${qs ? `?${qs}` : ''}`, { timeout: 60000 })
-    },
-    moodMapTracks: (body) => request('/library/mood-map/tracks', {
-      method: 'POST',
-      body,
-      timeout: 60000,
-    }),
     playlists: {
       list: () => request('/library/playlists'),
       save: (playlists) => request('/library/playlists', {
@@ -820,12 +739,12 @@ export const api = {
       add: (dirPath) => request('/tag/dirs', { method: 'POST', body: { dirPath } }),
       remove: (dirPath) => request('/tag/dirs', { method: 'DELETE', body: { dirPath } }),
     },
-    scan: (dirPath, { recursive = true } = {}) => request('/tag/scan', {
+    scan: (dirPath, { recursive = true, force = false } = {}) => request('/tag/scan', {
       method: 'POST',
-      body: { dirPath, recursive },
+      body: { dirPath, recursive, force },
       timeout: 120000,
     }),
-    listDir: (dirPath) => request('/tag/list-dir', { method: 'POST', body: { dirPath }, timeout: 60000 }),
+    listDir: (dirPath, { force = false } = {}) => request('/tag/list-dir', { method: 'POST', body: { dirPath, force }, timeout: 60000 }),
     read: (filePath) => request('/tag/read', { method: 'POST', body: { filePath }, timeout: 60000 }),
     readBatch: (filePaths, lite = true) => request('/tag/read-batch', {
       method: 'POST',
