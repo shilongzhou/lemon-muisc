@@ -7,12 +7,6 @@ export const SUBSONIC_OPEN_EXTENSIONS = [
   { name: 'transcodeOffset', versions: [1] },
   // 结构化歌词：箭头等客户端用 getLyricsBySongId 读内嵌/.lrc，不会改原文件
   { name: 'songLyrics', versions: [1] },
-  // 官方播客扩展：按单集 id 取元数据（见 OpenSubsonic getPodcastEpisode）
-  { name: 'getPodcastEpisode', versions: [1] },
-  // 柠檬情绪地图：getMoodMap / getMoodSongs
-  { name: 'moodMap', versions: [1] },
-  // 柠檬公共电台目录：getPublicRadioStations / searchPublicRadio
-  { name: 'radioBrowser', versions: [1] },
   // 柠檬曲目列表：getNewestSongs / getRecentSongs（专辑级仍用 getAlbumList2）
   { name: 'songLists', versions: [1] },
   // 柠檬播放历史：getRecentArtists（歌曲见 songLists；专辑见标准 getAlbumList2?type=recent）

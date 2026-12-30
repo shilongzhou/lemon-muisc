@@ -7,12 +7,31 @@ import { listAudioFiles, listAudioFilesAsync } from './audioScan.js'
 import { parseFilename, cleanFilenameNoise } from './filenameParse.js'
 import { readMetaLite, isLikelyTagMojibake } from '../meta.js'
 import { mapWithConcurrency } from './asyncPool.js'
+import { runIoJob } from './ioBridge.js'
+import { loadSnapshot, saveSnapshot, checkSnapshotFresh, clearSnapshot } from './dirMtimeCache.js'
 import { splitArtists } from './artistTag.js'
-import { bumpLibraryIndexRevision, getLibraryIndexRevision } from './libraryIndexState.js'
+import {
+  bumpLibraryIndexRevision,
+  getLibraryIndexRevision,
+  getLibraryIndexDirty,
+  isSyncCacheFresh,
+  markLibrarySynced,
+} from './libraryIndexState.js'
 import { isSameSongForLibraryMatch, normalizeSongTitle, normalizeSongArtist } from './sameSong.js'
+import { planScanBlocksAsync, mergeBlockResultsAsync, fallbackRowsFromSnapshot, shouldSplit, isPathUnderAnyPrefix } from './splitScan.js'
 
 let tableReady = false
 let columnsReady = false
+/**
+ * 下载同名检测 / 在线匹配用的「身份索引」缓存。
+ * 背景：findIndexedExistingForDownload 每次调用都要读全库（<=2万行）并逐条做
+ * canonicalizeTitle（繁简转换 + 多次正则 + while 循环），match-online 一次传 120 首
+ * 就是 120×20000 次昂贵规范化，直接把主线程打满（2026-12-13 OS20 卡顿事故）。
+ * 方案：按 library_index revision 缓存「规范化身份 key -> file_path[]」，全库只规范化
+ * 一次；曲库有变更（revision 变化）时自动失效重建。
+ * @type {{ revision: number, map: Map<string, string[]>, pathsByKey: Map<string, Set<string>> } | null}
+ */
+let downloadIdentityIndex = null
 /** @type {{ revision: number, dirsKey: string, tracks: any[], at?: number } | null} */
 let allTracksMemo = null
 /** 全量曲目物化缓存有效期（ms）：默认 60s，0 表示禁用常驻缓存（#61） */
@@ -24,6 +43,16 @@ const CACHE_READ_BATCH = 2000
 const COMPARE_YIELD_EVERY = 300
 const STAT_BATCH = 400
 const yieldToLoop = () => new Promise((resolve) => setImmediate(resolve))
+/**
+ * 慢挂载目录枚举超时：串行 readdir 一个大曲库（数千子目录）可能 legitimately 耗时
+ * 十几分钟，不能被通用 5 分钟 worker 超时误杀（超时会 kill worker 并回退，白跑一遍）。
+ * 仅在 scanDirs（目录枚举 + stat）使用，读标签仍走通用超时。
+ */
+const SCAN_DIRS_TIMEOUT_MS = (() => {
+  const n = Number(process.env.LEMON_SCAN_DIRS_TIMEOUT_MS)
+  // 全库串行遍历数千目录实测约 40 分钟；超时必须大于该值，否则 worker 回退主线程再跑一遍（双倍耗时）。
+  return Number.isFinite(n) && n >= 60000 ? Math.floor(n) : 120 * 60 * 1000
+})()
 /** @type {Promise<any> | null} */
 let syncInFlight = null
 
@@ -234,17 +263,21 @@ function scheduleFileBaseBackfill(db) {
   setImmediate(tick)
 }
 
-function filterIndexedPathsByScope(rows, scope) {
+function filterIndexedPathsByScope(rows, scope, { verifyOnDisk = true } = {}) {
   const found = []
   const seen = new Set()
   for (const row of rows) {
     const fp = normalizePathKey(row.file_path)
     if (!fp || seen.has(fp)) continue
     if (scope.length && !isPathUnderMusicDirs(fp, scope)) continue
-    try {
-      if (!fs.existsSync(fp) || !fs.statSync(fp).isFile()) continue
-    } catch {
-      continue
+    // verifyOnDisk=false：library_index 本身是扫描时已 stat 确认存在的文件索引，
+    // 在线匹配等只读场景无需再次 stat（网盘慢挂载上每次 stat 都是网络往返，会卡死主线程）。
+    if (verifyOnDisk) {
+      try {
+        if (!fs.existsSync(fp) || !fs.statSync(fp).isFile()) continue
+      } catch {
+        continue
+      }
     }
     seen.add(fp)
     found.push(fp)
@@ -283,10 +316,44 @@ export function findIndexedFilesByAudioBase(baseName, { userId = null, roots = n
 }
 
 /**
+ * 构建/获取「身份索引」：规范化身份 key -> file_path[]。
+ * 只在 library_index revision 变化时重建，避免每首歌重复规范化整库。
+ * 语义与 isSameSongForLibraryMatch（ignoreVersion）完全一致：
+ * key = normalizeSongTitle(title) + '\n' + normalizeSongArtist(artist)。
+ */
+function getDownloadIdentityIndex(db) {
+  const revision = getLibraryIndexRevision()
+  if (downloadIdentityIndex && downloadIdentityIndex.revision === revision) {
+    return downloadIdentityIndex
+  }
+  const rows = db.prepare(`
+    SELECT file_path, title, artist FROM library_index
+  `).all()
+  const map = new Map()
+  for (const row of rows || []) {
+    if (!row?.file_path) continue
+    const t = normalizeSongTitle(String(row.title || ''))
+    const a = normalizeSongArtist(String(row.artist || ''))
+    if (!t || !a) continue
+    const key = `${t}\n${a}`
+    let list = map.get(key)
+    if (!list) { list = []; map.set(key, list) }
+    list.push(row.file_path)
+  }
+  downloadIdentityIndex = { revision, map }
+  return downloadIdentityIndex
+}
+
+/** 供测试/失效使用：清空身份索引缓存 */
+export function clearDownloadIdentityIndex() {
+  downloadIdentityIndex = null
+}
+
+/**
  * 下载同名检测专用：多文件名候选 + 歌名/歌手身份匹配（覆盖「06. 歌手 - 歌名」等命名）。
  * @returns {string[]}
  */
-export function findIndexedExistingForDownload(task, { baseName = '', userId = null, roots = null } = {}) {
+export function findIndexedExistingForDownload(task, { baseName = '', userId = null, roots = null, verifyOnDisk = true } = {}) {
   ensureLibraryCacheTable()
   const db = getDB()
   if (!db) return []
@@ -294,7 +361,7 @@ export function findIndexedExistingForDownload(task, { baseName = '', userId = n
   const seen = new Set()
   const out = []
   const pushRows = (rows) => {
-    for (const fp of filterIndexedPathsByScope(rows || [], scope)) {
+    for (const fp of filterIndexedPathsByScope(rows || [], scope, { verifyOnDisk })) {
       if (seen.has(fp)) continue
       seen.add(fp)
       out.push(fp)
@@ -312,26 +379,20 @@ export function findIndexedExistingForDownload(task, { baseName = '', userId = n
     } catch { /* ignore */ }
   }
 
-  // 身份匹配：与查重/同曲统一口径（繁简、尾部杂文）；读索引字段后在 JS 比对
+  // 身份匹配：与查重/同曲统一口径（繁简、尾部杂文）。
+  // 用按 revision 缓存的身份索引直接查 key，避免每首歌重复规范化整库（O(n*m) -> O(n+m)）。
   const wantTitle = String(task?.name || '').trim()
   const wantArtist = String(task?.singer || task?.albumArtist || '').trim()
-  if (wantTitle && wantArtist && normalizeSongTitle(wantTitle) && normalizeSongArtist(wantArtist)) {
+  const wantT = normalizeSongTitle(wantTitle)
+  const wantA = normalizeSongArtist(wantArtist)
+  if (wantTitle && wantArtist && wantT && wantA) {
     try {
-      const rows = db.prepare(`
-        SELECT file_path, title, artist FROM library_index
-        LIMIT 20000
-      `).all()
-      const probe = { name: wantTitle, singer: wantArtist }
+      const { map } = getDownloadIdentityIndex(db)
+      const hits = map.get(`${wantT}\n${wantA}`) || []
       const matched = []
-      for (const row of rows || []) {
-        if (!row?.file_path) continue
-        if (isSameSongForLibraryMatch(probe, {
-          name: row.title || '',
-          singer: row.artist || '',
-        })) {
-          matched.push({ file_path: row.file_path })
-          if (matched.length >= 50) break
-        }
+      for (const fp of hits) {
+        matched.push({ file_path: fp })
+        if (matched.length >= 50) break
       }
       pushRows(matched)
     } catch { /* ignore */ }
@@ -554,31 +615,191 @@ export function buildDiskIndex(dirs) {
   return map
 }
 
-/** 与 buildDiskIndex 等价，stat 按小批同步 + 批间让出事件循环（#60） */
-export async function buildDiskIndexAsync(dirs) {
+/**
+ * 与 buildDiskIndex 等价，但把「目录枚举 + 逐文件 stat」整体放进 I/O 工作线程。
+ * 网盘 WebDAV / FUSE 挂载的 readdir/stat 可能每次数百毫秒到数秒，
+ * 放在主线程会直接阻塞事件循环导致 Web / WS 卡死；worker 卡住只会影响自己。
+ */
+/**
+ * 慢挂载分块扫描开关（默认开）。设为 0 可回退到「整库一次 readdir」旧行为。
+ * 分块扫描把整库 readdir 拆成按一级子目录逐块进行，避免单块超过 worker 超时后
+ * 回退主线程同步 readdir、卡在 FUSE 上导致整个 API 假死（OS20 WebDAV 事故）。
+ */
+const SPLIT_SCAN_ENABLED = String(process.env.LEMON_CHUNKED_SCAN ?? '1') !== '0'
+
+/**
+ * 分块扫描单个音乐根：浅层列出一级子目录，逐块走 worker，合并结果。
+ * 只在 force（后台监测发现变化/手动强制）时调用；非 force 仍走快照快路径。
+ *
+ * @returns {Promise<Map|null>} 成功返回 disk map；不适用（子目录太少）返回 null 交给整库路径
+ */
+async function buildDiskIndexSplitAsync(safeDirs) {
+  // 1) 浅层枚举一级子目录（只 readdir 一层，快）
+  const plan = await planScanBlocksAsync(safeDirs)
+  if (!shouldSplit(plan, safeDirs)) return null
+
+  // 2) 旧快照作为失败兜底：force 绕过快照快路径，但保留它应对 IO 失败，
+  //    避免把「读失败」误判成「文件已删除」而误删曲库。
+  const oldSnap = loadSnapshot(safeDirs)
+
+  // 3) 逐块扫描：每块单目录走 worker。fallback 安全化——worker 超时/失败直接抛错，
+  //    绝不在主线程递归 readdir（假死元凶）。失败块由旧快照兜底。
+  const scanBlock = async (oneDir) => {
+    return runIoJob('scanDirs', { dirs: oneDir }, {
+      timeoutMs: SCAN_DIRS_TIMEOUT_MS,
+      fallback: async () => {
+        const err = new Error(`分块扫描失败：${oneDir[0]}（已禁止主线程回退 readdir）`)
+        err.splitScanFallback = true
+        throw err
+      },
+    })
+  }
+
+  const merged = await mergeBlockResultsAsync(plan, scanBlock)
+  const failedPrefixes = failedPrefixesFrom(plan, merged.failedBlocks)
+
+  // 4) 失败块 + 不可读根：用旧快照兜底，保留旧数据（只增不删的安全语义）
+  let hadFailure = merged.failedBlocks.length > 0 || plan.missing.length > 0
+  const fallback = failedPrefixes.length ? fallbackRowsFromSnapshot(oldSnap, failedPrefixes) : { rows: [], dirMtimes: {} }
+  if (failedPrefixes.length && !fallback.rows.length) {
+    // 有失败块但旧快照无对应数据：宁可标记失败也不误删；该块本次跳过（下次再扫）
+    console.warn(`[split-scan] 失败块无旧快照兜底，本次跳过: ${failedPrefixes.join(', ')}`)
+  }
+
   const map = new Map()
-  for (const dir of dirs) {
-    if (!isUnderConfiguredMusicDir(dir)) continue
-    if (!fs.existsSync(dir)) continue
-    const paths = await listAudioFilesAsync(dir)
-    for (let i = 0; i < paths.length; i += STAT_BATCH) {
-      const end = Math.min(i + STAT_BATCH, paths.length)
-      for (let j = i; j < end; j++) {
-        const fp = paths[j]
-        let st
-        try {
-          st = fs.statSync(fp)
-        } catch {
-          continue
+  for (const row of merged.rows) {
+    if (!row?.filePath) continue
+    map.set(normalizePathKey(row.filePath), {
+      filePath: row.filePath,
+      mtime: row.mtime || 0,
+      size: row.size || 0,
+    })
+  }
+  for (const row of fallback.rows) {
+    if (!row?.filePath || map.has(normalizePathKey(row.filePath))) continue
+    map.set(normalizePathKey(row.filePath), {
+      filePath: row.filePath,
+      mtime: row.mtime || 0,
+      size: row.size || 0,
+    })
+  }
+
+  // 把失败块前缀挂在 map 上作为信号：syncLibraryIndexAsync 据此跳过这些路径的
+  // removed 判定，避免「IO 读失败」被误判成「文件已删除」而误删曲库（只增不删）。
+  if (failedPrefixes.length) map.__unsafeRemovePrefixes = failedPrefixes
+
+  // 5) 快照：只有全部块成功、且确实扫到数据时才刷新（用完整 rootsKey，避免残缺快照）。
+  //    有失败块时不刷新——保留旧快照，下次 force 重扫。
+  if (!hadFailure && map.size) {
+    const allDirMtimes = { ...merged.dirMtimes, ...fallback.dirMtimes }
+    if (Object.keys(allDirMtimes).length) saveSnapshot(safeDirs, allDirMtimes, merged.rows)
+  }
+
+  return map
+}
+
+/** 汇总失败块路径 + 浅层读失败的根，作为旧快照兜底的前缀 */
+function failedPrefixesFrom(plan, failedBlocks) {
+  return [...new Set([...(failedBlocks || []), ...(plan?.missing || [])].filter(Boolean))]
+}
+
+export async function buildDiskIndexAsync(dirs, { force = false } = {}) {
+  const safeDirs = (dirs || []).filter((dir) => dir && isUnderConfiguredMusicDir(dir))
+  const map = new Map()
+
+  // 增量快路径：先 stat 快照里记录的目录（极快），mtime 全部未变则直接复用文件清单，
+  // 完全跳过 readdir（慢挂载上 99% 的时间都在 readdir）。目录变化则走全量扫描。
+  // 注意：这与 TTL 缓存短路是两回事——TTL 短路让"打开页面"不扫盘，增量快照让
+  // "真扫描"也不必重复 readdir 未变化的目录。mtime 校验本身比 readdir 更可靠。
+  //
+  // force=true（后台 watch 指纹已发现变化 / 手动强制全量）时必须绕过快照快路径：
+  // WebDAV/FUSE 挂载下「远端新增文件但父目录 mtime 不刷新」很常见，若仍信快照就会
+  // 复用旧文件清单、跳过 readdir，导致新歌永远进不了 disk → pending 为空 → 不 dirty，
+  // 表现为网盘新歌同步不全。此时强制真 readdir，成功后 saveSnapshot 刷新快照。
+  // force 扫描（后台监测发现变化 / 手动强制）：走分块路径，逐一级子目录 readdir，
+  // 避免整库扫描在慢挂载上超时后回退主线程导致假死。不适用（子目录少）时返回 null
+  // 继续走下面的整库路径。
+  if (force && SPLIT_SCAN_ENABLED && safeDirs.length) {
+    try {
+      const splitMap = await buildDiskIndexSplitAsync(safeDirs)
+      if (splitMap) return splitMap
+    } catch (e) {
+      // 分块规划/合并本身失败（非单块 readdir 失败，那已在块内兜底）。
+      // 关键：绝不 fall through 到下面的整库同步 readdir 路径——那是慢挂载假死元凶
+      // （主线程 readdirSync 卡在 FUSE request_wait_answer，整个 API 假死）。
+      // 降级策略：用旧快照兜底 + 把所有安全根标记为 unsafe 前缀，保证「只增不删」，
+      // 本次宁可不更新，也不假死、不误删曲库。
+      console.warn('[split-scan] 分块规划失败，用旧快照兜底并禁止整库回退:', e?.message || e)
+      const oldSnap = loadSnapshot(safeDirs)
+      if (oldSnap && Array.isArray(oldSnap.files)) {
+        for (const row of oldSnap.files) {
+          if (!row?.filePath) continue
+          map.set(normalizePathKey(row.filePath), {
+            filePath: row.filePath,
+            mtime: row.mtime || 0,
+            size: row.size || 0,
+          })
         }
-        map.set(normalizePathKey(fp), {
-          filePath: fp,
-          mtime: st.mtimeMs || 0,
-          size: st.size || 0,
+      }
+      if (safeDirs.length) map.__unsafeRemovePrefixes = safeDirs.slice()
+      return map
+    }
+  }
+
+  const snap = force ? null : loadSnapshot(safeDirs)
+  if (snap) {
+    const { fresh } = checkSnapshotFresh(snap)
+    if (fresh && Array.isArray(snap.files) && snap.files.length > 0) {
+      for (const row of snap.files) {
+        if (!row?.filePath) continue
+        map.set(normalizePathKey(row.filePath), {
+          filePath: row.filePath,
+          mtime: row.mtime || 0,
+          size: row.size || 0,
         })
       }
-      if (end < paths.length) await yieldToLoop()
+      return map
     }
+  }
+
+  const { rows, dirMtimes } = await runIoJob('scanDirs', { dirs: safeDirs }, {
+    timeoutMs: SCAN_DIRS_TIMEOUT_MS,
+    fallback: async () => {
+      // 回退路径：工作线程不可用时，仍按小批 stat + 批间让出事件循环
+      const fallbackRows = []
+      const fallbackDirs = {}
+      for (const dir of safeDirs) {
+        if (!fs.existsSync(dir)) continue
+        const paths = await listAudioFilesAsync(dir, {
+          onDir: (d, mtime) => { fallbackDirs[d] = mtime },
+        })
+        for (let i = 0; i < paths.length; i += STAT_BATCH) {
+          const end = Math.min(i + STAT_BATCH, paths.length)
+          for (let j = i; j < end; j += 1) {
+            const fp = paths[j]
+            try {
+              const st = fs.statSync(fp)
+              fallbackRows.push({ filePath: fp, mtime: st.mtimeMs || 0, size: st.size || 0 })
+            } catch {}
+          }
+          if (end < paths.length) await yieldToLoop()
+        }
+      }
+      return { rows: fallbackRows, errors: [], dirMtimes: fallbackDirs }
+    },
+  })
+
+  for (const row of rows || []) {
+    if (!row?.filePath) continue
+    map.set(normalizePathKey(row.filePath), {
+      filePath: row.filePath,
+      mtime: row.mtime || 0,
+      size: row.size || 0,
+    })
+  }
+  // 保存新快照供下次增量复用（只在本次确实全量扫描成功后）
+  if (dirMtimes && Object.keys(dirMtimes).length && map.size) {
+    saveSnapshot(safeDirs, dirMtimes, rows)
   }
   return map
 }
@@ -664,8 +885,13 @@ export function syncLibraryIndex(dirs, { partial = false } = {}) {
 /**
  * 与 syncLibraryIndex 语义一致，全流程分片让出事件循环；
  * 并发调用串行化，避免后台监测与手动扫描交错删行（#60）。
+ *
+ * 慢挂载缓存：默认在 LEMON_SYNC_CACHE_TTL_MS（30 分钟）内，
+ * 若索引非空且未被标记 dirty，直接复用 library_index，跳过逐文件 walk/stat。
+ * 这样「同步本地 / 打开音乐库」不再反复走慢盘；后台监测用 force:true
+ * 显式绕过缓存，保证新文件仍能被发现。
  */
-export async function syncLibraryIndexAsync(dirs, { partial = false } = {}) {
+export async function syncLibraryIndexAsync(dirs, { partial = false, force = false } = {}) {
   if (syncInFlight) {
     try {
       await syncInFlight
@@ -676,7 +902,17 @@ export async function syncLibraryIndexAsync(dirs, { partial = false } = {}) {
     const db = getDB()
     const musicDirs = (dirs?.length ? dirs : getMusicPaths()).filter(Boolean)
 
-    const disk = await buildDiskIndexAsync(musicDirs)
+    // 缓存短路：非强制、非部分目录、无待同步变更、索引非空、TTL 未过期
+    if (!force && !partial && isSyncCacheFresh() && getLibraryIndexDirty() !== 1) {
+      const cachedCount = countCachedTracks(musicDirs)
+      if (cachedCount > 0) {
+        return { cached: [], cachedCount, pending: [], removed: [], total: cachedCount, fromCache: true }
+      }
+    }
+
+    // 把 force 传导到增量快照层：强制全量时必须绕过目录 mtime 快照快路径，
+    // 否则 WebDAV「新歌但目录 mtime 未变」会被旧快照挡住，pending 恒为空。
+    const disk = await buildDiskIndexAsync(musicDirs, { force })
     const filter = partial ? buildDirSqlFilter(musicDirs) : null
     const cachedMap = await readCachedRowsMap(db, filter)
 
@@ -705,14 +941,20 @@ export async function syncLibraryIndexAsync(dirs, { partial = false } = {}) {
       }
     }
 
+    // 分块扫描中读失败的块前缀：这些路径可能是 IO 失败而非真的删除，跳过 removed
+    // 判定（只增不删），避免慢挂载抖动时误删整块曲库。
+    const unsafePrefixes = disk?.__unsafeRemovePrefixes || null
     for (const [, row] of cachedMap) {
+      if (isPathUnderAnyPrefix(row.file_path, unsafePrefixes)) continue
       if (!partial || isPathUnderMusicDirs(row.file_path, musicDirs)) {
         removed.push(row.file_path)
       }
     }
 
     deleteRemovedCacheRows(db, removed)
-    return { cached: [], cachedCount, pending, removed, total: disk.size }
+    // 全量比对成功：记录时间戳，供后续 TTL 内复用索引（部分目录扫描不刷新）
+    if (!partial) markLibrarySynced()
+    return { cached: [], cachedCount, pending, removed, total: disk.size, fromCache: false }
   })()
 
   syncInFlight = task
@@ -839,66 +1081,104 @@ export function renameCachePath(oldPath, newPath) {
   return true
 }
 
+/** 把 worker 返回的一行扫描结果物化成缓存条目（DB 写入留在主线程） */
+function finalizeScannedRow(row) {
+  const fp = String(row?.filePath || '')
+  if (row?.error === '文件不存在') {
+    return { filePath: fp, ok: false, error: '文件不存在' }
+  }
+  const mtime = Number(row?.mtime) || 0
+  const size = Number(row?.size) || 0
+  const errorText = String(row?.error || '读取失败')
+
+  if (row?.ok && row.meta) {
+    const fileName = path.basename(fp)
+    const parsed = parseFilename(fileName)
+    const file = {
+      filePath: fp,
+      fileName,
+      mtime,
+      size,
+      ok: true,
+      parsedTitle: parsed.title,
+      parsedArtist: parsed.artist,
+      ...row.meta,
+    }
+    const { filePath: _, mtime: __, size: ___, ok: ____, ...metaOnly } = file
+    upsertCacheEntry(fp, mtime, size, metaOnly)
+    return file
+  }
+
+  // 写入后立刻读可能被文件锁挡住：不要用文件名 stub 覆盖已有标签缓存
+  const existing = getCacheEntry(fp)
+  if (existing && (existing.album || existing.year || existing.genre
+    || (existing.title && existing.title !== existing.parsedTitle)
+    || (existing.artist && existing.artist !== existing.parsedArtist))) {
+    return { ...existing, filePath: fp, ok: false, error: errorText }
+  }
+  const stub = buildStubEntry(fp)
+  stub.mtime = mtime
+  stub.size = size
+  stub.ok = false
+  stub.error = errorText
+  const { filePath: _a, mtime: _b, size: _c, ok: _d, error: _e, ...metaOnly } = stub
+  upsertCacheEntry(fp, mtime, size, metaOnly)
+  return stub
+}
+
+/**
+ * 批量读标签并写入索引。
+ * exists/stat/读文件头这类慢 I/O 全部在 worker 内做；主线程只负责文件名解析与 DB 写入。
+ */
 export async function scanBatchAndCache(files) {
   ensureLibraryCacheTable()
-  const entries = (files || []).filter(f => f?.filePath)
+  const entries = (files || []).filter((f) => f?.filePath)
   if (!entries.length) return []
 
-  return mapWithConcurrency(entries, 4, async (entry) => {
-    const fp = entry.filePath
-    if (!fp || !fs.existsSync(fp)) {
-      return { filePath: fp, ok: false, error: '文件不存在' }
-    }
+  const payloadFiles = entries.map((entry) => ({
+    filePath: entry.filePath,
+    mtime: Number(entry.mtime) || 0,
+    size: Number(entry.size) || 0,
+  }))
 
-    let mtime = entry.mtime || 0
-    let size = entry.size || 0
-    try {
-      const st = fs.statSync(fp)
-      mtime = st.mtimeMs || mtime
-      size = st.size || size
-    } catch {}
-
-    let lastErr = null
-    for (let attempt = 0; attempt < 2; attempt++) {
+  const rows = await runIoJob('scanMetaFiles', { files: payloadFiles }, {
+    fallback: async () => mapWithConcurrency(payloadFiles, 4, async (entry) => {
+      const fp = entry.filePath
+      let exists = false
       try {
-        const meta = await readMetaLite(fp)
-        const fileName = path.basename(fp)
-        const parsed = parseFilename(fileName)
-        const file = {
-          filePath: fp,
-          fileName,
-          mtime,
-          size,
-          ok: true,
-          parsedTitle: parsed.title,
-          parsedArtist: parsed.artist,
-          ...meta,
-        }
-        const { filePath: _, mtime: __, size: ___, ok: ____, ...metaOnly } = file
-        upsertCacheEntry(fp, mtime, size, metaOnly)
-        return file
-      } catch (e) {
-        lastErr = e
-        if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 120))
-      }
-    }
+        exists = fs.existsSync(fp)
+      } catch {}
+      if (!exists) return { filePath: fp, ok: false, error: '文件不存在' }
 
-    // 写入后立刻读可能被文件锁挡住：不要用文件名 stub 覆盖已有标签缓存
-    const existing = getCacheEntry(fp)
-    if (existing && (existing.album || existing.year || existing.genre
-      || (existing.title && existing.title !== existing.parsedTitle)
-      || (existing.artist && existing.artist !== existing.parsedArtist))) {
-      return { ...existing, filePath: fp, ok: false, error: lastErr?.message || '读取失败' }
-    }
-    const stub = buildStubEntry(fp)
-    stub.mtime = mtime
-    stub.size = size
-    stub.ok = false
-    stub.error = lastErr?.message || '读取失败'
-    const { filePath: _, mtime: __, size: ___, ok: ____, error: _____, ...metaOnly } = stub
-    upsertCacheEntry(fp, mtime, size, metaOnly)
-    return stub
+      let mtime = entry.mtime || 0
+      let size = entry.size || 0
+      try {
+        const st = fs.statSync(fp)
+        mtime = st.mtimeMs || mtime
+        size = st.size || size
+      } catch {}
+
+      let lastErr = null
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const meta = await readMetaLite(fp)
+          return { filePath: fp, ok: true, mtime, size, meta }
+        } catch (e) {
+          lastErr = e
+          if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 120))
+        }
+      }
+      return {
+        filePath: fp,
+        ok: false,
+        mtime,
+        size,
+        error: String(lastErr?.message || lastErr || '读取失败'),
+      }
+    }),
   })
+
+  return (rows || []).map(finalizeScannedRow)
 }
 
 const TAG_WRITE_CACHE_KEYS = ['title', 'artist', 'albumArtist', 'album', 'year', 'genre', 'comment']
@@ -1175,6 +1455,130 @@ export function enrichFilesFromCache(files) {
     if (!fp) return file
     const cached = getCacheEntry(fp)
     if (!cached || !isDiskEntryFresh(cached, fp) || needsAlbumCacheRefresh(cached)) return file
+    return {
+      ...file,
+      ...cached,
+      filePath: fp,
+      fileName: file.fileName || cached.fileName || path.basename(fp),
+    }
+  })
+}
+
+/**
+ * 批量从 library_index 取元数据（mtime/size/title/artist...），全程不碰磁盘 stat。
+ * 用于文件管理列表：库内文件直接信任索引元数据，避免网盘 FUSE 上逐文件 stat 造成的卡顿。
+ * 返回 Map<原始传入路径, entry>；未命中的路径不在 Map 中，由调用方 stat 兜底。
+ */
+export function getCacheMetaBatch(filePaths) {
+  ensureLibraryCacheTable()
+  const db = getDB()
+  const out = new Map()
+  const list = [...new Set((filePaths || []).map(String).filter(Boolean))]
+  if (!db || !list.length) return out
+  // normalizeKey -> 原始输入路径列表（兼容相对路径/带 ./ 的写法）
+  const keyToInputs = new Map()
+  for (const fp of list) {
+    const k = normalizePathKey(fp)
+    if (!keyToInputs.has(k)) keyToInputs.set(k, [])
+    keyToInputs.get(k).push(fp)
+  }
+  const normKeys = [...keyToInputs.keys()]
+  const CHUNK = 400 // SQLite 绑定变量上限保守值
+  for (let i = 0; i < normKeys.length; i += CHUNK) {
+    const chunk = normKeys.slice(i, i + CHUNK)
+    const ph = chunk.map(() => '?').join(',')
+    let rows
+    try {
+      rows = db.prepare(`
+        SELECT file_path, mtime, size, meta_json, has_picture, has_lyrics, track_id
+        FROM library_index WHERE file_path IN (${ph})
+      `).all(...chunk)
+    } catch {
+      continue
+    }
+    for (const row of rows) {
+      const file = rowToFile(row)
+      file.hasPicture = Boolean(file.hasPicture || row.has_picture)
+      file.hasLyrics = Boolean(file.hasLyrics || row.has_lyrics)
+      const k = normalizePathKey(row.file_path)
+      for (const input of (keyToInputs.get(k) || [])) out.set(input, file)
+    }
+  }
+  return out
+}
+
+/**
+ * 从 library_index 推导单层目录列举（文件管理目录树快路径，零 readdir）。
+ * 返回 { dirs:[{name,path}], audioFiles:[绝对路径], covered:boolean }。
+ * covered=true 表示库里有该目录的记录，可安全用 DB 结果代替真实 readdir；
+ * covered=false 时调用方应回退真实扫描（这样新目录/新文件仍能被发现）。
+ */
+export function listDirFromDb(dirPath) {
+  ensureLibraryCacheTable()
+  const db = getDB()
+  const dirs = []
+  const audioFiles = []
+  const empty = { dirs, audioFiles, covered: false }
+  if (!db || !dirPath) return empty
+  const base = String(dirPath).replace(/\/+$/, '') + '/'
+  const prefix = escapeLike(base)
+  let paths
+  try {
+    paths = db.prepare(
+      `SELECT file_path FROM library_index WHERE file_path LIKE ? ESCAPE '\\' LIMIT 50000`,
+    ).all(prefix + '%').map((r) => r.file_path)
+  } catch {
+    return empty
+  }
+  if (!paths.length) return empty
+  const seenDirs = new Set()
+  for (const fp of paths) {
+    const rel = fp.slice(base.length)
+    if (!rel) continue
+    const slash = rel.indexOf('/')
+    if (slash >= 0) {
+      const name = rel.slice(0, slash)
+      if (name && !seenDirs.has(name)) {
+        seenDirs.add(name)
+        dirs.push({ name, path: base + name })
+      }
+    } else {
+      audioFiles.push(fp)
+    }
+  }
+  dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+  audioFiles.sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  return { dirs, audioFiles, covered: true }
+}
+
+/**
+ * 从 library_index 递归列出目录下所有音频文件（scan 快路径，零 readdir）。
+ * 返回 { filePaths:[绝对路径], covered:boolean }。
+ */
+export function listAudioFilesFromDb(dirPath) {
+  ensureLibraryCacheTable()
+  const db = getDB()
+  if (!db || !dirPath) return { filePaths: [], covered: false }
+  const base = String(dirPath).replace(/\/+$/, '') + '/'
+  const prefix = escapeLike(base)
+  let filePaths
+  try {
+    filePaths = db.prepare(
+      `SELECT file_path FROM library_index WHERE file_path LIKE ? ESCAPE '\\' ORDER BY file_path LIMIT 300000`,
+    ).all(prefix + '%').map((r) => r.file_path)
+  } catch {
+    return { filePaths: [], covered: false }
+  }
+  return { filePaths, covered: filePaths.length > 0 }
+}
+
+/** 用 getCacheMetaBatch 的结果富化 stub：库内文件秒补元数据，不做磁盘 stat/新鲜度检查 */
+export function enrichFilesFromDbMeta(files, metaMap) {
+  return (files || []).map((file) => {
+    const fp = file?.filePath
+    if (!fp) return file
+    const cached = metaMap?.get(fp)
+    if (!cached || needsAlbumCacheRefresh(cached)) return file
     return {
       ...file,
       ...cached,

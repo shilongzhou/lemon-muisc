@@ -69,7 +69,8 @@ async function runScanJob(precomputed, scanDirs) {
     scanState.error = ''
     emitProgress({ text: '比对文件' })
 
-    const syncResult = precomputed || (await syncLibraryIndexAsync(dirs, { partial: isPartialScan(dirs) }))
+    // 无预计算结果、直接启动扫描任务时，强制真比对绕过缓存短路
+    const syncResult = precomputed || (await syncLibraryIndexAsync(dirs, { partial: isPartialScan(dirs), force: true }))
     if (!precomputed && syncResult.removed?.length) {
       notifyLibraryRemoved(syncResult.removed)
     }
@@ -96,10 +97,6 @@ async function runScanJob(precomputed, scanDirs) {
         revision,
         updated: 0,
       })
-      try {
-        const { scheduleMoodAutoAnalyze } = await import('./moodAnalyzeJob.js')
-        scheduleMoodAutoAnalyze({ delayMs: 1500 })
-      } catch {}
       return
     }
 
@@ -134,10 +131,6 @@ async function runScanJob(precomputed, scanDirs) {
       updated: 0,
     })
     if (pending.length > 0) {
-      try {
-        const { scheduleMoodAutoAnalyze } = await import('./moodAnalyzeJob.js')
-        scheduleMoodAutoAnalyze({ delayMs: 2000 })
-      } catch {}
     }
   } catch (e) {
     scanState.phase = 'error'

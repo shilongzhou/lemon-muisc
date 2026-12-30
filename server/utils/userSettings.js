@@ -18,6 +18,7 @@ export const GLOBAL_SETTING_KEYS = new Set([
   'download.lrcFormat',
   'download.isSavePathGroupByListName',
   'download.savePathGroupBy',
+  'download.artistGroupMode',
   'source.fault',
   'source.fallbackMode',
   'file.paths',
@@ -102,21 +103,48 @@ export function isUserSettingKey(key) {
   return USER_SETTING_KEYS.has(key) || isAppSettingKey(key)
 }
 
+// ===== 设置读取缓存 =====
+// 搜索链路 isSourcePlatformEnabled 会对每个音源×每个平台调用一次
+// getMergedSettings → getGlobalSettings/getUserSettings（同步全表 SELECT）。
+// 40 音源 × 多平台 × 批量搜索会放大成每秒数百次全表查询，把事件循环堵死、
+// 表现为 API 连续超时/假死。这里加短 TTL 缓存，写入时主动失效。
+const SETTINGS_CACHE_TTL_MS = 1500
+let _globalCache = null // { at, data }
+const _userCache = new Map() // userId -> { at, data }
+
+/** 使设置缓存失效；userId 为空时清全部。写入设置后调用。 */
+export function invalidateSettingsCache(userId = null) {
+  _globalCache = null
+  if (userId) _userCache.delete(userId)
+  else _userCache.clear()
+}
+
 export function getGlobalSettings() {
+  const now = Date.now()
+  if (_globalCache && now - _globalCache.at < SETTINGS_CACHE_TTL_MS) {
+    return { ..._globalCache.data }
+  }
   const db = getDB()
   const rows = db.prepare('SELECT key, value FROM settings').all()
   const settings = {}
   for (const row of rows) settings[row.key] = row.value
-  return settings
+  _globalCache = { at: now, data: settings }
+  return { ...settings }
 }
 
 export function getUserSettings(userId) {
-  const db = getDB()
   if (!userId) return {}
+  const now = Date.now()
+  const hit = _userCache.get(userId)
+  if (hit && now - hit.at < SETTINGS_CACHE_TTL_MS) {
+    return { ...hit.data }
+  }
+  const db = getDB()
   const rows = db.prepare('SELECT key, value FROM user_settings WHERE user_id = ?').all(userId)
   const settings = {}
   for (const row of rows) settings[row.key] = row.value
-  return settings
+  _userCache.set(userId, { at: now, data: settings })
+  return { ...settings }
 }
 
 export function getMergedSettings(userId) {
@@ -133,6 +161,7 @@ export function setGlobalSettings(entries) {
     for (const [key, value] of items) upsert.run(key, String(value))
   })
   tx(Object.entries(entries))
+  invalidateSettingsCache()
 }
 
 export function setUserSettings(userId, entries) {
@@ -146,4 +175,5 @@ export function setUserSettings(userId, entries) {
     for (const [key, value] of items) upsert.run(userId, key, String(value))
   })
   tx(Object.entries(entries))
+  invalidateSettingsCache(userId)
 }

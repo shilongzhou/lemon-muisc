@@ -12,6 +12,9 @@ const KNOWN_MUSIC_PLATFORMS = new Set([
 const PROBE_KEY = 'source.probe'
 const WINDOW = 12
 const FAIL_STREAK_DISABLE = 3
+// 时间衰减：超过该时长的旧结果不再参与"连续失败"判定，陈旧格子降级为 unknown。
+// 探测默认每 6 小时一轮，24h 可容忍漏跑 1-2 轮仍视为有效。
+const STALE_AFTER_MS = 24 * 60 * 60 * 1000
 
 function readRaw() {
   const row = getDB().prepare('SELECT value FROM settings WHERE key = ?').get(PROBE_KEY)
@@ -70,24 +73,48 @@ function emptyCell() {
   }
 }
 
-function summarizeCell(cell) {
+/**
+ * 从 outcomes 尾部现算「连续失败数」并带时间衰减：
+ *  - 一旦遇到成功就停止（新成功会重置连续失败，不再被历史失败永久染色）
+ *  - 结果时间距 now 超过 STALE_AFTER_MS 视为陈旧，停止累加并忽略
+ *  - 天然受 WINDOW 长度约束，不依赖跨轮次累积的 failStreak 字段
+ * @returns {{ streak: number, lastAtMs: number, stale: boolean }}
+ */
+export function computeRecentFailStreak(outcomes, now = Date.now()) {
+  const list = Array.isArray(outcomes) ? outcomes : []
+  let streak = 0
+  let lastAtMs = 0
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const o = list[i]
+    if (!o || o.ok) break
+    const t = Date.parse(o.at || '')
+    if (!lastAtMs && Number.isFinite(t)) lastAtMs = t
+    if (Number.isFinite(t) && now - t > STALE_AFTER_MS) break
+    streak += 1
+  }
+  const stale = lastAtMs > 0 && now - lastAtMs > STALE_AFTER_MS
+  return { streak, lastAtMs, stale }
+}
+
+function summarizeCell(cell, now = Date.now()) {
   const outcomes = Array.isArray(cell?.outcomes) ? cell.outcomes : []
   const sampleCount = outcomes.length
   const okCount = outcomes.filter((x) => x && x.ok).length
   const failCount = sampleCount - okCount
   const okRatio = sampleCount ? okCount / sampleCount : 0
-  const recentOk = outcomes.length ? Boolean(outcomes[outcomes.length - 1]?.ok) : null
+  const last = outcomes.length ? outcomes[outcomes.length - 1] : null
+  const recentOk = last ? Boolean(last.ok) : null
   const latencies = outcomes.filter((x) => x?.ok && Number(x.ms) > 0).map((x) => Number(x.ms))
   const avgMs = latencies.length
     ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length)
     : 0
-  const lastMs = outcomes.length ? Number(outcomes[outcomes.length - 1]?.ms) || 0 : 0
-  const lastError = outcomes.length && !outcomes[outcomes.length - 1]?.ok
-    ? String(outcomes[outcomes.length - 1]?.error || '')
-    : ''
+  const lastMs = last ? Number(last.ms) || 0 : 0
+  const lastError = last && !last.ok ? String(last.error || '') : ''
+  const { streak: failStreak, stale } = computeRecentFailStreak(outcomes, now)
+
   let level = 'unknown'
-  if (sampleCount >= 1) {
-    if (recentOk === false && (cell?.failStreak || 0) >= FAIL_STREAK_DISABLE) level = 'down'
+  if (sampleCount >= 1 && !stale) {
+    if (recentOk === false && failStreak >= FAIL_STREAK_DISABLE) level = 'down'
     else if (recentOk === false) level = 'fail'
     else if (okRatio >= 0.7) level = 'ok'
     else if (okRatio >= 0.4) level = 'watch'
@@ -101,7 +128,8 @@ function summarizeCell(cell) {
     avgMs,
     lastMs,
     recentOk,
-    failStreak: Number(cell?.failStreak) || 0,
+    failStreak,
+    stale,
     level,
     lastError: lastError.slice(0, 160),
     updatedAt: cell?.updatedAt || '',
@@ -122,7 +150,8 @@ export function recordProbeOutcome(sourceId, platform, { ok, ms = 0, error = '' 
   const data = readRaw()
   const key = probeCellKey(sid, plat)
   const prev = data.cells[key] || emptyCell()
-  const outcomes = Array.isArray(prev.outcomes) ? [...prev.outcomes] : []
+  const prevOutcomes = Array.isArray(prev.outcomes) ? prev.outcomes : []
+  const outcomes = [...prevOutcomes]
   outcomes.push({
     ok: ok ? 1 : 0,
     ms: Math.max(0, Math.round(Number(ms) || 0)),
@@ -131,7 +160,10 @@ export function recordProbeOutcome(sourceId, platform, { ok, ms = 0, error = '' 
   })
   while (outcomes.length > WINDOW) outcomes.shift()
 
-  const failStreak = ok ? 0 : (Number(prev.failStreak) || 0) + 1
+  // 连续失败数一律从 outcomes 尾部现算（带时间衰减），不再读/写跨轮次累积字段，
+  // 避免服务假死期的旧失败把格子永久染成 down / 误触发自动关闭。
+  const failStreak = ok ? 0 : computeRecentFailStreak(outcomes).streak
+  const prevFailStreak = computeRecentFailStreak(prevOutcomes).streak
   const cell = {
     outcomes,
     failStreak,
@@ -141,7 +173,7 @@ export function recordProbeOutcome(sourceId, platform, { ok, ms = 0, error = '' 
   writeRaw(data)
 
   const summary = summarizeCell(cell)
-  const crossed = !ok && failStreak >= FAIL_STREAK_DISABLE && (Number(prev.failStreak) || 0) < FAIL_STREAK_DISABLE
+  const crossed = !ok && failStreak >= FAIL_STREAK_DISABLE && prevFailStreak < FAIL_STREAK_DISABLE
   return { shouldDisable: crossed, summary, failStreak }
 }
 

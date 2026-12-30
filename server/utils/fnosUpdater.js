@@ -59,6 +59,17 @@ export function isFnOSHost() {
   return process.platform === 'linux' && Boolean(resolveDaemonSocket())
 }
 
+/**
+ * 应用内静默升级开关。
+ * 定制版默认关闭；设置 1/true/on/yes 才开启。
+ */
+export function isInAppUpdateAllowed() {
+  const raw = String(process.env.LEMON_ALLOW_INAPP_UPDATE || '').trim().toLowerCase()
+  // 定制版默认关闭：避免被上游签名包自动覆盖；设置 1 可显式开启
+  if (!raw) return false
+  return !['0', 'false', 'off', 'no'].includes(raw)
+}
+
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -116,8 +127,14 @@ function rpcCall(route, body, timeoutMs = RPC_TIMEOUT_MS) {
             return
           }
           if (envelope.code !== 0) {
-            const err = new Error(envelope.msg || `应用中心返回错误码 ${envelope.code}`)
-            err.daemonCode = envelope.code
+            const code = envelope.code
+            let msg = String(envelope.msg || `应用中心返回错误码 ${code}`).trim()
+            // 10030：升级任务/向导参数被拒；签名与包名登记通过后通常可静默升级
+            if (code === 10030 && !/手动安装/.test(msg)) {
+              msg = `${msg}。若持续失败，请到应用中心手动安装本次 FPK`
+            }
+            const err = new Error(msg)
+            err.daemonCode = code
             finish(err)
             return
           }
@@ -141,13 +158,17 @@ async function stagePackage(fpkPath) {
   const task = await rpcCall('/rpc/v1/download/task', {
     packageSourceType: 'file',
     path: fpkPath,
+    language: 'zh-CN',
   })
-  const taskId = String(task?.downloadTaskId || '')
+  const taskId = String(task?.downloadTaskId || task?.taskId || '')
   if (!taskId) throw new Error('应用中心未返回暂存任务 ID')
 
   const deadline = Date.now() + DOWNLOAD_TIMEOUT_MS
   while (Date.now() < deadline) {
-    const status = await rpcCall('/rpc/v1/download/status', { downloadTaskId: taskId })
+    const status = await rpcCall('/rpc/v1/download/status', {
+      downloadTaskId: taskId,
+      language: 'zh-CN',
+    })
     const phase = status?.status
     if (phase === 2) {
       if (!status?.appName || !status?.version) {
@@ -195,6 +216,7 @@ function pickTaskPhase(status) {
 
 function isTaskSuccess(phase, status) {
   if (status?.success === true || status?.finished === true) return true
+  // FnDepot：status===2 且 progress>=100 视为成功
   if (phase === 2 || phase === '2') return true
   const s = String(phase || '').toLowerCase()
   return ['success', 'succeeded', 'done', 'completed', 'finish', 'finished', 'ok'].includes(s)
@@ -202,6 +224,8 @@ function isTaskSuccess(phase, status) {
 
 function isTaskFailed(phase, status) {
   if (status?.failed === true || status?.success === false) return true
+  // FnDepot：3/4/5 = 失败 / 终止
+  if (phase === 3 || phase === 4 || phase === 5 || phase === '3' || phase === '4' || phase === '5') return true
   if (typeof phase === 'number' && phase !== 0 && phase !== 1 && phase !== 2) return true
   const s = String(phase || '').toLowerCase()
   return ['fail', 'failed', 'error', 'canceled', 'cancelled', 'timeout'].includes(s)
@@ -216,10 +240,12 @@ function isTaskRunning(phase) {
 async function queryTaskStatus(taskId) {
   const id = String(taskId || '').trim()
   if (!id) return null
+  // 对齐 FnDepot：POST { taskId, language }
   const bodies = [
+    { taskId: id, language: 'zh-CN' },
     { taskId: id },
-    { taskID: id },
-    { id },
+    { taskID: id, language: 'zh-CN' },
+    { id, language: 'zh-CN' },
   ]
   const routes = [
     '/rpc/v1/update/status',
@@ -299,7 +325,8 @@ async function resolveUpdateInfo({ version, packageType, onStep }) {
       continue
     }
 
-    if (info?.hasWizard && (!Array.isArray(info?.customParameters) || info.customParameters.length)) {
+    // 有向导但拿不到可复用参数时，才要求改手动安装（此前误把「已有参数」当成失败）
+    if (info?.hasWizard && (!Array.isArray(info?.customParameters) || info.customParameters.length === 0)) {
       throw new Error('该版本需要在飞牛应用中心确认升级向导参数，请改用手动安装 FPK')
     }
     if (info?.hasLicense) {
@@ -310,14 +337,15 @@ async function resolveUpdateInfo({ version, packageType, onStep }) {
 }
 
 async function submitUpdateTask({ version, packageType, installVolumeID, dataVolumeId, apiScope, customParameters }) {
+  // 字段对齐 FnDepot 客户端（拆包自 fndepot.v0.4.6）：
+  // agreedToProtocol + immediateStart + apiScope:{} + dataVolumeId
   const systemParameters = {
     agreedToProtocol: true,
     installVolumeID,
     dataVolumeId,
-    // true = 升级完成后自动启用（CLI 默认）；false 对应 --no-start，升完可能停用
     immediateStart: true,
+    apiScope: (apiScope && typeof apiScope === 'object') ? apiScope : {},
   }
-  if (apiScope != null && apiScope !== '') systemParameters.apiScope = apiScope
 
   const task = await rpcCall('/rpc/v1/update/task', {
     appName: APP_NAME,
@@ -327,7 +355,7 @@ async function submitUpdateTask({ version, packageType, installVolumeID, dataVol
     customParameters: Array.isArray(customParameters) ? customParameters : [],
     language: 'zh-CN',
   })
-  const taskId = String(task?.taskId || '')
+  const taskId = String(task?.taskId || task?.updateTaskId || '')
   if (!taskId) throw new Error('应用中心未返回升级任务 ID')
   return taskId
 }

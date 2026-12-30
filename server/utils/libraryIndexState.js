@@ -2,6 +2,17 @@ import { getDB } from '../db.js'
 
 const REVISION_KEY = 'library.indexRevision'
 const DIRTY_KEY = 'library.indexDirty'
+const LAST_SYNC_KEY = 'library.lastSyncAt'
+
+/** 比对结果缓存有效期（ms）：TTL 内「同步本地」直接复用索引，不再逐文件 walk/stat 慢挂载盘 */
+const SYNC_CACHE_TTL_MS = (() => {
+  const v = Number(process.env.LEMON_SYNC_CACHE_TTL_MS)
+  return Number.isFinite(v) && v >= 0 ? Math.floor(v) : 30 * 60 * 1000
+})()
+
+export function getSyncCacheTtlMs() {
+  return SYNC_CACHE_TTL_MS
+}
 
 function getSetting(key) {
   try {
@@ -48,6 +59,20 @@ export function markLibraryIndexDirty() {
 
 export function clearLibraryIndexDirty() {
   setSetting(DIRTY_KEY, '0')
+}
+
+/** 记录一次成功全量比对的时间，供「同步本地」TTL 缓存短路使用 */
+export function markLibrarySynced() {
+  setSetting(LAST_SYNC_KEY, String(Date.now()))
+}
+
+/** 索引缓存是否仍在有效期内（未扫过返回 false） */
+export function isSyncCacheFresh() {
+  if (SYNC_CACHE_TTL_MS <= 0) return false
+  const raw = getSetting(LAST_SYNC_KEY)
+  const at = Number(raw || 0)
+  if (!Number.isFinite(at) || at <= 0) return false
+  return Date.now() - at < SYNC_CACHE_TTL_MS
 }
 
 export function bumpLibraryIndexRevision() {

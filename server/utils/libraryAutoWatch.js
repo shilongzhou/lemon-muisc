@@ -26,6 +26,31 @@ let ticksSinceFullSync = 0
 /** 每 N 次监测强制全量 sync 一次（默认间隔 5min 时约 1 小时） */
 const FORCE_FULL_EVERY_TICKS = 12
 
+/**
+ * 慢挂载自适应：网盘 WebDAV / FUSE 挂载的一次目录遍历可能要几十秒。
+ * 若某次检测耗时超过阈值，就把后续检测间隔拉长到 SLOW_INTERVAL_MS，
+ * 避免后台反复 walk 慢盘把整个应用拖垮；盘速恢复后会自动回到正常间隔。
+ */
+const SLOW_THRESHOLD_MS = (() => {
+  const n = Number(process.env.LEMON_SLOW_MOUNT_THRESHOLD_MS)
+  return Number.isFinite(n) && n >= 1000 ? Math.floor(n) : 5000
+})()
+const SLOW_INTERVAL_MS = (() => {
+  const n = Number(process.env.LEMON_SLOW_MOUNT_INTERVAL_MS)
+  return Number.isFinite(n) && n >= 60000 ? Math.floor(n) : 15 * 60 * 1000
+})()
+let lastTickDurationMs = 0
+let slowMountDetected = false
+
+export function getLibraryWatchHealth() {
+  return {
+    slowMountDetected,
+    lastTickDurationMs,
+    slowThresholdMs: SLOW_THRESHOLD_MS,
+    slowIntervalMs: SLOW_INTERVAL_MS,
+  }
+}
+
 async function tick({ forceFull = false } = {}) {
   if (tickInFlight) return
   if (!getLibraryWatchEnabled()) return
@@ -35,6 +60,7 @@ async function tick({ forceFull = false } = {}) {
   if (!dirs.length) return
 
   tickInFlight = true
+  const tickStartedAt = Date.now()
   try {
     ticksSinceFullSync += 1
 
@@ -63,7 +89,8 @@ async function tick({ forceFull = false } = {}) {
       if (fpBeforeSync) lastListingFp = fpBeforeSync
     }
 
-    const syncResult = await syncLibraryIndexAsync(dirs, { partial: isPartialScan(dirs) })
+    // 后台监测已用指纹确认「有变化」，强制真比对，绕过 TTL 缓存缓存短路
+    const syncResult = await syncLibraryIndexAsync(dirs, { partial: isPartialScan(dirs), force: true })
     ticksSinceFullSync = 0
     // sync 不改磁盘：可复用比对前指纹，避免同轮再全量 walk（#59）
     try {
@@ -82,26 +109,49 @@ async function tick({ forceFull = false } = {}) {
   } catch (e) {
     console.warn('[library-watch] 检测失败:', e?.message || e)
   } finally {
+    lastTickDurationMs = Date.now() - tickStartedAt
+    if (lastTickDurationMs >= SLOW_THRESHOLD_MS) {
+      if (!slowMountDetected) {
+        console.warn(
+          `[library-watch] 检测到慢速挂载：本次检测耗时 ${lastTickDurationMs}ms，` +
+          `后台间隔自动调整为 ${Math.round(SLOW_INTERVAL_MS / 1000)}s`,
+        )
+      }
+      slowMountDetected = true
+    } else if (slowMountDetected && lastTickDurationMs < SLOW_THRESHOLD_MS / 2) {
+      // 盘速恢复：连续快速检测后回到正常间隔
+      slowMountDetected = false
+    }
     tickInFlight = false
   }
 }
 
 function clearTimer() {
   if (timer) {
-    clearInterval(timer)
+    clearTimeout(timer)
     timer = null
   }
+}
+
+/** 用 setTimeout 串行调度：上一轮没结束时不会叠加新的检测任务 */
+function scheduleNextTick() {
+  if (!started || !getLibraryWatchEnabled()) return
+  const baseMs = getLibraryWatchIntervalMs()
+  const delay = slowMountDetected ? Math.max(baseMs, SLOW_INTERVAL_MS) : baseMs
+  timer = setTimeout(() => {
+    timer = null
+    tick()
+      .catch(() => {})
+      .finally(() => scheduleNextTick())
+  }, delay)
+  if (typeof timer.unref === 'function') timer.unref()
 }
 
 /** 按当前设置重启定时器（保存设置后调用） */
 export function restartLibraryAutoWatch() {
   clearTimer()
   if (!getLibraryWatchEnabled()) return
-  const ms = getLibraryWatchIntervalMs()
-  timer = setInterval(() => {
-    tick().catch(() => {})
-  }, ms)
-  if (typeof timer.unref === 'function') timer.unref()
+  scheduleNextTick()
 }
 
 export function startLibraryAutoWatch() {

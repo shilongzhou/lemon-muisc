@@ -51,50 +51,6 @@
             <span v-if="libraryTrackTotal > 0" class="nav-badge">{{ libraryTrackTotal }}</span>
             <span class="nav-tooltip">音乐库</span>
           </router-link>
-          <router-link
-            to="/library/mood"
-            class="nav-item"
-            active-class="active"
-            :class="{ pending: navPending('/library/mood') }"
-            @click="onNavIntent('/library/mood')"
-          >
-            <svg class="mood-map-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="#E53935" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
-              <path fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M4.8 12h3.2l1.35-3.3 2.15 6.6 1.4-3.3h6.3"/>
-            </svg>
-            <span class="nav-item-text">情绪地图</span>
-            <span class="nav-tooltip">情绪地图</span>
-          </router-link>
-          <router-link
-            to="/podcasts"
-            class="nav-item"
-            :class="{ active: isPodcastNav, pending: navPending('/podcasts') }"
-            @click="onNavIntent('/podcasts')"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/>
-              <circle cx="12" cy="12" r="5.4" fill="none" stroke="currentColor" stroke-width="2"/>
-              <circle cx="12" cy="10" r="1.85" fill="currentColor"/>
-              <path fill="currentColor" d="M8.55 18.9c.55-2.35 1.85-3.55 3.45-3.55s2.9 1.2 3.45 3.55C14.35 20.25 13.3 21 12 21s-2.35-.75-3.45-2.1z"/>
-            </svg>
-            <span class="nav-item-text">播客</span>
-            <span class="nav-tooltip">播客</span>
-          </router-link>
-          <router-link
-            to="/radio"
-            class="nav-item"
-            :class="{ active: isRadioNav, pending: navPending('/radio') }"
-            @click="onNavIntent('/radio')"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M5 8.5 12.5 4l1.8 3.2"/>
-              <rect x="2.5" y="9" width="19" height="11.5" rx="2.2"/>
-              <circle cx="8.2" cy="14.8" r="2.4"/>
-              <path d="M13.5 12.5h5M13.5 15h5M13.5 17.5h3.5"/>
-            </svg>
-            <span class="nav-item-text">电台</span>
-            <span class="nav-tooltip">网络电台</span>
-          </router-link>
         </div>
         <p class="nav-label nav-label-gap">工具与设置</p>
         <span class="nav-divider nav-divider-gap" aria-hidden="true"></span>
@@ -519,38 +475,6 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
         <span>音乐库</span>
       </router-link>
-      <router-link
-        to="/podcasts"
-        class="tab-item"
-        :class="{ active: isPodcastNav, pending: navPending('/podcasts') }"
-        @click="onNavIntent('/podcasts')"
-        @touchstart.passive="onTabPrefetch('/podcasts')"
-        @mousedown="onTabPrefetch('/podcasts')"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="2"/>
-          <circle cx="12" cy="12" r="5.4" fill="none" stroke="currentColor" stroke-width="2"/>
-          <circle cx="12" cy="10" r="1.85" fill="currentColor"/>
-          <path fill="currentColor" d="M8.55 18.9c.55-2.35 1.85-3.55 3.45-3.55s2.9 1.2 3.45 3.55C14.35 20.25 13.3 21 12 21s-2.35-.75-3.45-2.1z"/>
-        </svg>
-        <span>播客</span>
-      </router-link>
-      <router-link
-        to="/radio"
-        class="tab-item"
-        :class="{ active: isRadioNav, pending: navPending('/radio') }"
-        @click="onNavIntent('/radio')"
-        @touchstart.passive="onTabPrefetch('/radio')"
-        @mousedown="onTabPrefetch('/radio')"
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M5 8.5 12.5 4l1.8 3.2"/>
-          <rect x="2.5" y="9" width="19" height="11.5" rx="2.2"/>
-          <circle cx="8.2" cy="14.8" r="2.4"/>
-          <path d="M13.5 12.5h5M13.5 15h5M13.5 17.5h3.5"/>
-        </svg>
-        <span>电台</span>
-      </router-link>
       <div class="tab-more-wrap" ref="mobileMoreRef">
         <button
           type="button"
@@ -582,20 +506,6 @@
               <span class="mobile-more-account-name">{{ currentUser.displayName || currentUser.username }}</span>
               <span class="mobile-more-account-role">{{ currentUser.role === 'admin' ? '管理员' : '用户' }}</span>
             </span>
-          </router-link>
-          <router-link
-            to="/library/mood"
-            class="mobile-more-item"
-            :class="{ active: isMoodPage }"
-            role="menuitem"
-            @click="onNavIntent('/library/mood'); closeMobileMore()"
-            @touchstart.passive="onTabPrefetch('/library/mood')"
-          >
-            <svg class="mood-map-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path fill="#E53935" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
-              <path fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M4.8 12h3.2l1.35-3.3 2.15 6.6 1.4-3.3h6.3"/>
-            </svg>
-            <span>情绪</span>
           </router-link>
           <router-link
             v-if="canUseDownload"
@@ -800,16 +710,16 @@ const isTagPage = computed(() => {
   const tab = route.query.tab
   return !tab || tab === 'tag'
 })
-const isMoodPage = computed(() => route.path === '/library/mood')
-const isRadioPage = computed(() => route.path === '/radio' || route.path.startsWith('/radio/'))
+// 情绪地图 / 播客 / 网络电台已移除，保留恒假占位以兼容模板
+const isMoodPage = computed(() => false)
+const isRadioPage = computed(() => false)
 const isSettingsPage = computed(() => route.path === '/settings')
 const isDiscoverNav = computed(() => route.path === '/discover' || route.path.startsWith('/discover/'))
-const isLibraryNav = computed(() => route.path === '/library' || (route.path.startsWith('/library/') && route.path !== '/library/mood'))
-const isPodcastNav = computed(() => route.path === '/podcasts' || route.path.startsWith('/podcasts/'))
-const isRadioNav = computed(() => route.path === '/radio' || route.path.startsWith('/radio/'))
+const isLibraryNav = computed(() => route.path === '/library' || route.path.startsWith('/library/'))
+const isPodcastNav = computed(() => false)
+const isRadioNav = computed(() => false)
 const isMobileMoreNav = computed(() => (
   isFileManagerNav.value
-  || isMoodPage.value
   || route.path === '/download'
   || route.path === '/settings'
   || route.path === '/about'
@@ -2012,36 +1922,6 @@ html:not([data-theme="light"]) .nav-item.pending svg:not(.mood-map-icon) { color
   flex: 1;
   min-height: 0;
 }
-/* 情绪地图：桌面收紧边距；网络电台自带底栏样式，不预留全局播放栏高度 */
-@media (min-width: 769px) {
-  .content-fixed:has(.mood-page) {
-    padding: 12px 16px 88px;
-  }
-  .content-fixed:has(.radio-page) {
-    padding: 0;
-    /* 电台页内部滚动，避免矮窗口把底部播放坞裁掉 */
-    overflow: hidden;
-  }
-  .content-fixed:has(.radio-page) > .route-view-host,
-  .content-fixed:has(.radio-page) > .route-view-host > .radio-page {
-    min-height: 0;
-    height: 100%;
-  }
-}
-@media (max-width: 768px) {
-  .content-fixed:has(.radio-page) {
-    /* 顶栏留给页面自管；底栏用电台坞 + 手机 Tab，不再预留全局播放栏 */
-    padding: calc(52px + env(safe-area-inset-top, 0px)) 0 0;
-    min-height: calc(100dvh - var(--mobile-nav-height, 56px));
-    overflow: visible;
-  }
-  .content-fixed:has(.radio-page) > .route-view-host,
-  .content-fixed:has(.radio-page) > .route-view-host > .radio-page {
-    height: auto;
-    min-height: 0;
-  }
-}
-
 .app-notice-stack {
   position: fixed;
   z-index: 200;

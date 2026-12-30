@@ -114,6 +114,31 @@ export function songDupKey(title, artist) {
   return `${t}\n${a}`
 }
 
+/**
+ * 歌单严格身份键：同歌名（保留 Live/现场/Remix/DJ 等版本标记）+ 同主歌手。
+ * 与 songDupKey 的区别：songDupKey 剥版本，用于曲库查重归组；
+ * 歌单里「晴天」与「晴天 (Live)」是两首不同的歌，不能被判为重复或互相覆盖。
+ */
+export function playlistIdentityKey(title, artist) {
+  const t = normalizeSongTitle(title)
+  const a = normalizeSongArtist(artist)
+  if (!t || !a) return ''
+  return `${t}\n${a}`
+}
+
+export function isSamePlaylistSong(a, b) {
+  if (!a || !b) return false
+  const ka = playlistIdentityKey(
+    a.name || a.title || a.parsedTitle || '',
+    a.singer || a.artist || a.parsedArtist || '',
+  )
+  const kb = playlistIdentityKey(
+    b.name || b.title || b.parsedTitle || '',
+    b.singer || b.artist || b.parsedArtist || '',
+  )
+  return Boolean(ka && ka === kb)
+}
+
 function extractVersionTags(name) {
   const text = String(name || '')
   const tags = new Set()
