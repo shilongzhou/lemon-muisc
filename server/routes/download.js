@@ -2402,10 +2402,6 @@ async function downloadTask(task, settings, abortSignal = null) {
               if (rows?.length) bumpLibraryIndexRevision()
             }).catch(() => {})
             notifyLibraryChanged([filePath], { reason: 'download' })
-            try {
-              const { scheduleMoodAutoAnalyze } = await import('../utils/moodAnalyzeJob.js')
-              scheduleMoodAutoAnalyze({ delayMs: 3000 })
-            } catch {}
             return
           } catch (e) {
             // 音质升级：落盘未完成时还原原文件（已标 completed 则不再回滚）

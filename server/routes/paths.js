@@ -32,7 +32,7 @@ const STATS_CACHE_TTL_MS = 60_000
 /** @type {Map<string, { at: number, data: object }>} */
 const statsCache = new Map()
 
-function getMusicLibraryStats(roots, { probeDisk = false } = {}) {
+async function getMusicLibraryStats(roots, { probeDisk = false } = {}) {
   const musicPaths = roots || getSharedMusicPaths()
   const dirs = []
   let totalTracks = 0
@@ -43,7 +43,8 @@ function getMusicLibraryStats(roots, { probeDisk = false } = {}) {
     // 默认不每次打开页面都 stat 音乐根目录（索引计数已够用）；probeDisk 才碰盘
     if (probeDisk) {
       try {
-        readable = fs.existsSync(dir) && fs.statSync(dir).isDirectory()
+        const st = await fs.promises.stat(dir)
+        readable = st.isDirectory()
       } catch (e) {
         readable = false
         error = e.message || '不可读'
@@ -67,7 +68,7 @@ function getMusicLibraryStats(roots, { probeDisk = false } = {}) {
   }
 }
 
-pathsRouter.get('/stats', (req, res) => {
+pathsRouter.get('/stats', async (req, res) => {
   const info = pathsPayload(req.user?.id)
   // 管理员设置页统计共用库；普通用户统计当前生效库
   const roots = req.user?.role === 'admin' ? info.sharedMusicPaths : info.musicPaths
@@ -77,19 +78,23 @@ pathsRouter.get('/stats', (req, res) => {
   if (hit && Date.now() - hit.at < STATS_CACHE_TTL_MS) {
     return res.json({ ok: true, data: hit.data })
   }
-  const data = getMusicLibraryStats(roots, { probeDisk })
+  const data = await getMusicLibraryStats(roots, { probeDisk })
   statsCache.set(cacheKey, { at: Date.now(), data })
   res.json({ ok: true, data })
 })
 
-pathsRouter.get('/', (req, res) => {
-  const info = pathsPayload(req.user?.id)
-  res.json({
-    ok: true,
-    data: info.musicPaths,
-    ...info,
-    setup: getSetupStatus(),
-  })
+pathsRouter.get('/', async (req, res) => {
+  try {
+    const info = pathsPayload(req.user?.id)
+    res.json({
+      ok: true,
+      data: info.musicPaths,
+      ...info,
+      setup: await getSetupStatus(),
+    })
+  } catch (e) {
+    res.status(500).json({ error: e.message })
+  }
 })
 
 /** 添加音乐库路径：管理员改共用；普通用户在专属模式下改自己的 */

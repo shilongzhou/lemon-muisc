@@ -6,7 +6,6 @@ import { requireAdmin } from '../middleware/auth.js'
 import {
   buildUserBackupPayload,
   EXPORTABLE_USER_KEYS,
-  restorePodcastFeeds,
   restoreSourceScripts,
   runManualUserDataBackup,
   getAutoBackupQuietMinutes,
@@ -87,13 +86,11 @@ backupRouter.post('/import', (req, res) => {
     const recentPlays = Array.isArray(data.recentPlays) ? data.recentPlays : null
     const playStats = Array.isArray(data.playStats) ? data.playStats : null
     const settingsIn = data.settings && typeof data.settings === 'object' ? data.settings : {}
-    const podcastFeedsIn = Array.isArray(data.podcastFeeds) ? data.podcastFeeds : null
 
-    // 音源是全局数据，仅管理员可恢复；播客按当前用户恢复
+    // 音源是全局数据，仅管理员可恢复
     const canRestoreSources = req.user.role === 'admin' && Boolean(sourcesIn?.length)
-    const hasPodcastFeeds = Boolean(podcastFeedsIn?.length)
 
-    if (!playlists && !favorites && !favoriteAlbums && !favoriteArtists && !recentPlays && !playStats && !Object.keys(settingsIn).length && !canRestoreSources && !hasPodcastFeeds) {
+    if (!playlists && !favorites && !favoriteAlbums && !favoriteArtists && !recentPlays && !playStats && !Object.keys(settingsIn).length && !canRestoreSources) {
       return res.status(400).json({ error: '备份中没有可导入的数据' })
     }
 
@@ -180,7 +177,6 @@ backupRouter.post('/import', (req, res) => {
 
     // replace：用备份覆盖同 id 音源；merge：保留现有，仅补新增
     const sourcesRestored = canRestoreSources ? restoreSourceScripts(sourcesIn, { mode }) : null
-    const podcastsRestored = hasPodcastFeeds ? restorePodcastFeeds(req.user.id, podcastFeedsIn) : null
 
     notifyLibraryUserDataChanged(req.user.id)
     res.json({
@@ -194,7 +190,6 @@ backupRouter.post('/import', (req, res) => {
         playStats: playStats?.length || 0,
         settings: Object.keys(toSet).length,
         sources: sourcesRestored ? sourcesRestored.added + sourcesRestored.updated : 0,
-        podcasts: podcastsRestored?.added || 0,
         mode,
       },
     })

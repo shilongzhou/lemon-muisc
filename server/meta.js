@@ -725,6 +725,85 @@ function readFlacNativeTags(filePath) {
   }
 }
 
+/**
+ * 慢挂载快速标签读取：只读文件头就拿到 FLAC 的标签 + 时长，避免 music-metadata
+ * 对 WebDAV/FUSE 上的大文件做全量解析（实测单首要 20+ 秒，全库无法完成）。
+ * 返回 null 表示不适用（非 FLAC / 头损坏），由调用方回退常规路径。
+ */
+export function readFlacMetaFromHead(filePath) {
+  try {
+    const stat = fs.statSync(filePath)
+    const readLen = Math.min(stat.size, 128 * 1024)
+    const fd = fs.openSync(filePath, 'r')
+    let buf
+    try {
+      buf = Buffer.alloc(readLen)
+      fs.readSync(fd, buf, 0, readLen, 0)
+    } finally {
+      fs.closeSync(fd)
+    }
+    if (buf.length < 42 || buf.slice(0, 4).toString() !== 'fLaC') return null
+
+    // 容错解析元数据块：块超出已读缓冲就停止（大封面块跳过，不影响标签/时长）
+    const blocks = []
+    let offset = 4
+    let isLast = false
+    while (!isLast && offset + 4 <= buf.length) {
+      const header = buf[offset]
+      isLast = (header & 0x80) !== 0
+      const type = header & 0x7f
+      const length = (buf[offset + 1] << 16) | (buf[offset + 2] << 8) | buf[offset + 3]
+      offset += 4
+      if (type > 126 || length < 0 || offset + length > buf.length) break
+      blocks.push({ type, data: buf.slice(offset, offset + length) })
+      offset += length
+    }
+    const stream = blocks.find((b) => b.type === 0)
+    if (!stream || stream.data.length < 34) return null
+
+    // STREAMINFO 块内容布局:
+    // [0..1] min block, [2..3] max block, [4..6] min frame, [7..9] max frame,
+    // [10..11]+[12]高4位 = 20bit 采样率, [12]低4位 = 声道+位深,
+    // [13]低4位 + [14..17] = 36bit 总采样数（用乘法避免 JS 32 位溢出）
+    const d = stream.data
+    const sampleRate = (d[10] * 4096) + (d[11] * 16) + (d[12] >> 4)
+    const low = (d[14] * 16777216) + (d[15] * 65536) + (d[16] * 256) + d[17]
+    const totalSamples = (d[13] & 0x0f) * 4294967296 + low
+    const duration = sampleRate > 0 && totalSamples > 0
+      ? Math.round((totalSamples / sampleRate) * 1000) / 1000
+      : 0
+
+    const commentBlock = blocks.find((b) => b.type === 4)
+    const tags = commentBlock ? parseVorbisCommentBlock(commentBlock.data) : {}
+    const lyricKeyOrder = ['SYNCEDLYRICS', 'LYRICS', 'LYRIC', 'LRC', 'UNSYNCEDLYRICS', 'DESCRIPTION']
+    const rawLyric = lyricKeyOrder.map((k) => {
+      const v = tags[k]
+      return Array.isArray(v) ? v[0] : v
+    }).find(Boolean) || ''
+
+    const meta = buildEmptyMeta(filePath)
+    meta.title = normalizeTagText(Array.isArray(tags.TITLE) ? tags.TITLE[0] : tags.TITLE)
+    meta.artist = normalizeTagText(vorbisArtistDisplay(tags))
+    meta.albumArtist = normalizeTagText(vorbisAlbumArtistDisplay(tags))
+    meta.album = normalizeTagText(Array.isArray(tags.ALBUM) ? tags.ALBUM[0] : tags.ALBUM)
+    meta.year = normalizeTagText(Array.isArray(tags.DATE) ? tags.DATE[0] : (tags.DATE || tags.YEAR))
+    meta.genre = normalizeTagText(Array.isArray(tags.GENRE) ? joinArtists(tags.GENRE) : tags.GENRE)
+    meta.comment = normalizeTagText(Array.isArray(tags.COMMENT) ? tags.COMMENT[0] : (tags.COMMENT || tags.DESCRIPTION))
+    const trackRaw = Array.isArray(tags.TRACKNUMBER) ? tags.TRACKNUMBER[0] : tags.TRACKNUMBER
+    meta.track = normalizeTagText(trackRaw)
+    meta.duration = duration
+    meta.sampleRate = sampleRate
+    meta.hasPicture = blocks.some((b) => b.type === 6 && b.data.length > 0)
+    meta.hasLyrics = Boolean(rawLyric) || hasExternalLrc(filePath)
+    meta.lyric = ''
+    meta.pictureBase64 = ''
+    meta.pictureMime = ''
+    return normalizeMetaFields(meta, { keepAlbumSameAsTitle: Boolean(meta.album) })
+  } catch {
+    return null
+  }
+}
+
 function readMp3NativeTags(filePath) {
   try {
     const tags = NodeID3.read(filePath)
@@ -931,6 +1010,15 @@ function buildEmptyMeta(filePath) {
 
 async function readMetaCore(filePath, { lite = false } = {}) {
   const ext = filePath.match(/\.[^.]+$/)?.[0]?.toLowerCase() || ''
+
+  // 慢挂载（WebDAV/FUSE）快速路径：FLAC 只读文件头即可拿到标签 + 时长。
+  // music-metadata 的 parseFile 会顺序读完整文件，网盘上单首要 20+ 秒，全库无法完成。
+  // LEMON_FAST_META=0 可关闭回退到常规解析。仅 lite（曲库扫描）启用，写标签走完整路径。
+  if (lite && ext === '.flac' && String(process.env.LEMON_FAST_META ?? '1') !== '0') {
+    const fast = readFlacMetaFromHead(filePath)
+    if (fast) return fast
+  }
+
   let base = buildEmptyMeta(filePath)
   let metadata = null
   let native = null
@@ -1001,8 +1089,92 @@ function extractPicture(metadata) {
   }
 }
 
-/** 读取内嵌封面（用于 /api/tag/cover） */
+/**
+ * 定长读取文件头部（单次 readSync），供封面直解复用。
+ * 网盘 FUSE / WebDAV 挂载下，music-metadata 的流式全文件扫描会产生大量小 read
+ * 网络往返而极慢；内嵌封面几乎都在文件头 1MB 内，一次读完即可解析。
+ */
+function readHeadBuffer(filePath, maxBytes) {
+  const stat = fs.statSync(filePath)
+  if (!stat.size) return null
+  const readLen = Math.min(stat.size, maxBytes)
+  const data = Buffer.alloc(readLen)
+  const fd = fs.openSync(filePath, 'r')
+  try {
+    let got = 0
+    while (got < readLen) {
+      const n = fs.readSync(fd, data, got, readLen - got, got)
+      if (!n) break
+      got += n
+    }
+    return got > 0 ? data.subarray(0, got) : null
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/** 从 FLAC 元数据块中取 PICTURE（内嵌封面）。data 为已读入的头部 buffer。 */
+export function extractFlacPicture(data) {
+  try {
+    const parsed = parseFlacBlocks(data)
+    const picBlock = parsed.blocks.find(b => b.type === 6 && b.data.length > 32)
+    if (!picBlock) return null
+    const block = picBlock.data
+    let off = 4
+    if (off + 4 > block.length) return null
+    const mimeLen = block.readUInt32BE(off); off += 4
+    if (off + mimeLen > block.length) return null
+    off += mimeLen
+    if (off + 4 > block.length) return null
+    const descLen = block.readUInt32BE(off); off += 4
+    if (off + descLen + 16 + 4 > block.length) return null
+    off += descLen + 16
+    const picLen = block.readUInt32BE(off); off += 4
+    if (picLen > 0 && off + picLen <= block.length) {
+      const buffer = block.subarray(off, off + picLen)
+      if (buffer.length) return { buffer, mime: detectImageMime(buffer) }
+    }
+  } catch {}
+  return null
+}
+
+/** 从 MP3 头部 buffer 取 ID3v2 内嵌封面。 */
+export function extractMp3Picture(data) {
+  try {
+    const tags = NodeID3.read(data)
+    const buf = tags?.image?.imageBuffer
+    if (buf?.length) {
+      const buffer = Buffer.isBuffer(buf) ? buf : Buffer.from(buf)
+      return { buffer, mime: detectImageMime(buffer) }
+    }
+  } catch {}
+  return null
+}
+
+/**
+ * 读取内嵌封面（用于 /api/tag/cover）。
+ * 策略：先定长读文件头直接解析（快，网盘挂载友好）；失败再用 music-metadata
+ * 全文件流式扫描兜底（兼容非常规布局，如封面在文件尾部的 m4a/wav/ape 等）。
+ */
 export async function readEmbeddedCover(filePath) {
+  const ext = filePath.match(/\.[^.]+$/)?.[0]?.toLowerCase() || ''
+
+  // —— 快路径：单次 readSync 读头部 + 格式直解 ——
+  // FLAC 封面块都在头部，1MB 足够；MP3 的 ID3v2 封面较大，取 2MB。
+  try {
+    const headLimit = ext === '.flac' ? 1024 * 1024
+      : ext === '.mp3' ? 2 * 1024 * 1024 : 0
+    if (headLimit) {
+      const data = readHeadBuffer(filePath, headLimit)
+      if (data) {
+        const fast = ext === '.flac' ? extractFlacPicture(data)
+          : ext === '.mp3' ? extractMp3Picture(data) : null
+        if (fast?.buffer?.length) return fast
+      }
+    }
+  } catch {}
+
+  // —— 兜底：music-metadata 全文件扫描（兼容其它格式/非常规布局）——
   try {
     const { parseFile } = await import('music-metadata')
     const metadata = await parseFileWithRetry(filePath, { duration: false })
@@ -1014,44 +1186,6 @@ export async function readEmbeddedCover(filePath) {
       }
     }
   } catch {}
-
-  const ext = filePath.match(/\.[^.]+$/)?.[0]?.toLowerCase() || ''
-  if (ext === '.mp3') {
-    try {
-      const tags = NodeID3.read(filePath)
-      const buf = tags?.image?.imageBuffer
-      if (buf?.length) {
-        const buffer = Buffer.isBuffer(buf) ? buf : Buffer.from(buf)
-        return { buffer, mime: detectImageMime(buffer) }
-      }
-    } catch {}
-  }
-
-  if (ext === '.flac') {
-    try {
-      const stat = fs.statSync(filePath)
-      const readLen = Math.min(stat.size, 1024 * 1024)
-      const data = Buffer.alloc(readLen)
-      const fd = fs.openSync(filePath, 'r')
-      try { fs.readSync(fd, data, 0, readLen, 0) } finally { fs.closeSync(fd) }
-      const parsed = parseFlacBlocks(data)
-      const picBlock = parsed.blocks.find(b => b.type === 6 && b.data.length > 32)
-      if (picBlock) {
-        const block = picBlock.data
-        let off = 4
-        const mimeLen = block.readUInt32BE(off); off += 4 + mimeLen
-        const descLen = block.readUInt32BE(off); off += 4 + descLen
-        off += 16
-        if (off + 4 <= block.length) {
-          const picLen = block.readUInt32BE(off); off += 4
-          if (picLen > 0 && off + picLen <= block.length) {
-            const buffer = block.slice(off, off + picLen)
-            if (buffer.length) return { buffer, mime: detectImageMime(buffer) }
-          }
-        }
-      }
-    } catch {}
-  }
 
   return null
 }

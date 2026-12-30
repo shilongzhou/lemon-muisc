@@ -34,11 +34,6 @@ import { initDB, getDB } from './db.js'
 import { migrateFilePaths } from './utils/filePaths.js'
 import { apiRouter } from './routes/index.js'
 import { subsonicRouter } from './routes/subsonic.js'
-import {
-  absApiRouter,
-  absRootRouter,
-  absStreamRouter,
-} from './routes/audiobookshelf.js'
 import { apiVersionHeader } from './routes/openApi.js'
 import { initDownloadQueue } from './routes/download.js'
 import { setupWebSocket } from './ws.js'
@@ -119,11 +114,7 @@ try {
 }
 // 音源元数据刷新 / 沙箱加载放到 listen 之后后台跑，避免拖慢「应用可打开」
 
-// Audiobookshelf 兼容（有声书入口 → 柠檬播客）：须在柠檬 /api 之前认领 ABS 路径
 app.use(express.urlencoded({ extended: true }))
-app.use(absRootRouter)
-app.use('/api', absApiRouter)
-app.use('/abs/stream', absStreamRouter)
 
 // 兼容 Web：/api；开放客户端优先：/api/v1（同一路由器）
 app.use('/api/v1', apiRouter)
@@ -147,7 +138,10 @@ if (fs.existsSync(publicIndex)) {
     next()
   })
   app.use(express.static(publicDir))
-  app.get(/^\/(?!api|ws|rest|abs|login|logout|status|ping).*/, (_req, res) => {
+  // 注意：/login 与 /change-account 是前端公开页面路由（见 src/router.js），
+  // 必须走 SPA fallback 返回 index.html；此前误将 login 列入排除项，
+  // 导致未登录跳转 /login 时被 Express 默认 404（Cannot GET /login）。
+  app.get(/^\/(?!api|ws|rest|abs|logout|status|ping).*/, (_req, res) => {
     res.sendFile(publicIndex)
   })
 }
@@ -271,13 +265,6 @@ server.listen(PORT, '::', () => {
     }
   }, 5 * 60 * 1000).unref?.()
 
-  // 3) ~8min：播客订阅自动刷新
-  setTimeout(() => {
-    import('./utils/podcastAutoRefresh.js')
-      .then(({ startPodcastAutoRefresh }) => startPodcastAutoRefresh())
-      .catch(() => {})
-  }, 8 * 60 * 1000).unref?.()
-
   // 4) ~10min：音源状态监测
   setTimeout(() => {
     import('./utils/sourceProbeRunner.js')
@@ -291,19 +278,12 @@ server.listen(PORT, '::', () => {
     startLibraryAutoWatch()
   }, 15 * 60 * 1000).unref?.()
 
-  // 6) ~30min：发现页预热（内部默认再隔 6h）
+  // 7) ~30min：发现页预热（内部默认再隔 6h）
   setTimeout(() => {
     import('./utils/discoverFeedWarm.js')
       .then(({ startDiscoverFeedWarm }) => startDiscoverFeedWarm())
       .catch(() => {})
   }, 30 * 60 * 1000).unref?.()
-
-  // 7) ~35min：情绪分析补跑（最耗 CPU，最后）
-  setTimeout(() => {
-    import('./utils/moodAnalyzeJob.js')
-      .then(({ scheduleMoodAutoAnalyze }) => scheduleMoodAutoAnalyze({ delayMs: 5000 }))
-      .catch(() => {})
-  }, 35 * 60 * 1000).unref?.()
 
   // 9) 日活上报（需自行配置 LEMON_DAU_URL / LEMON_DAU_TOKEN；未配置则跳过）
   setTimeout(() => {

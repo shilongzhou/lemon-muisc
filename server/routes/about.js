@@ -13,6 +13,7 @@ import {
   getBootId,
   installFpkInApp,
   isFnOSHost,
+  isInAppUpdateAllowed,
   readLastUpdateState,
   writeLastUpdateState,
 } from '../utils/fnosUpdater.js'
@@ -567,36 +568,58 @@ function readAutoUpdateState() {
   return last
 }
 
-aboutRouter.get('/', async (_req, res) => {
-  const currentVersion = getCurrentVersion()
-  let latestVersion = null
-  let releaseUrl = REPO_URL
-  let publishedAt = null
-  let releaseName = null
-  let releaseNotes = ''
-  let fpkAssets = []
-  let checkError = null
-  let fpkUpdateDir = ''
+/** 最新版本检查缓存：避免每次打开应用都同步请求 GitHub（冷启动可达 1.8s） */
+let latestReleaseCache = null
+const LATEST_RELEASE_TTL_MS = 5 * 60 * 1000
+const LATEST_RELEASE_ERR_TTL_MS = 60 * 1000
 
+async function getLatestReleaseInfo(forceRefresh = false) {
+  const now = Date.now()
+  const ttl = latestReleaseCache?.ok ? LATEST_RELEASE_TTL_MS : LATEST_RELEASE_ERR_TTL_MS
+  if (!forceRefresh && latestReleaseCache && now - latestReleaseCache.at < ttl) {
+    return latestReleaseCache.data
+  }
+  const data = {
+    latestVersion: null,
+    releaseUrl: REPO_URL,
+    publishedAt: null,
+    releaseName: null,
+    releaseNotes: '',
+    fpkAssets: [],
+    checkError: null,
+    ok: false,
+  }
   try {
     const release = await fetchGithubJson(`https://api.github.com/repos/${REPO}/releases/latest`)
     if (release?.tag_name) {
-      latestVersion = release.tag_name.replace(/^v/i, '')
-      releaseUrl = release.html_url || REPO_URL
-      publishedAt = release.published_at || null
-      releaseName = release.name || release.tag_name || null
-      releaseNotes = normalizeReleaseNotes(release.body)
-      fpkAssets = pickFpkAssets(release.assets)
+      data.latestVersion = release.tag_name.replace(/^v/i, '')
+      data.releaseUrl = release.html_url || REPO_URL
+      data.publishedAt = release.published_at || null
+      data.releaseName = release.name || release.tag_name || null
+      data.releaseNotes = normalizeReleaseNotes(release.body)
+      data.fpkAssets = pickFpkAssets(release.assets)
     } else {
       const tags = await fetchGithubJson(`https://api.github.com/repos/${REPO}/tags?per_page=1`)
       if (Array.isArray(tags) && tags[0]?.name) {
-        latestVersion = tags[0].name.replace(/^v/i, '')
-        releaseUrl = `${REPO_URL}/releases/tag/${encodeURIComponent(tags[0].name)}`
+        data.latestVersion = tags[0].name.replace(/^v/i, '')
+        data.releaseUrl = `${REPO_URL}/releases/tag/${encodeURIComponent(tags[0].name)}`
       }
     }
+    data.ok = true
   } catch (e) {
-    checkError = e.message || '无法连接 GitHub'
+    data.checkError = e.message || '无法连接 GitHub'
   }
+  latestReleaseCache = { at: now, ok: data.ok, data }
+  return data
+}
+
+aboutRouter.get('/', async (req, res) => {
+  const currentVersion = getCurrentVersion()
+  const {
+    latestVersion, releaseUrl, publishedAt, releaseName,
+    releaseNotes, fpkAssets, checkError,
+  } = await getLatestReleaseInfo(String(req.query?.refresh || '') === '1')
+  let fpkUpdateDir = ''
 
   try {
     fpkUpdateDir = peekFpkUpdateDir()
@@ -618,10 +641,9 @@ aboutRouter.get('/', async (_req, res) => {
   res.json({
     name: 'Lemon Music',
     displayName: '柠檬音乐',
-    description: '音乐搜索、试听、下载、网络电台与标签管理，适用于飞牛 NAS。',
+    description: '音乐搜索、试听、下载与标签管理，适用于飞牛 NAS。',
     features: [
       '搜索 / 试听 / 下载与标签管理',
-      '网络电台：拟物收音机、我的收藏、公共目录搜索',
       '多音源同时激活，批量下载自动降档',
       '飞牛 NAS 原生应用（FPK）',
     ],
@@ -637,7 +659,13 @@ aboutRouter.get('/', async (_req, res) => {
     fpkAssets,
     fpkUpdateDir,
     hostArch: detectHostArch(),
-    canAutoUpdate: isFnOSHost(),
+    // 开发者签名 + 应用包名登记后，飞牛 fnOS 默认可静默升级；设 LEMON_ALLOW_INAPP_UPDATE=0 可关闭。
+    canAutoUpdate: isFnOSHost() && isInAppUpdateAllowed(),
+    autoUpdateDisabledReason: !isFnOSHost()
+      ? '当前环境不支持应用内自动安装（仅飞牛 fnOS 原生应用可用）；可保存安装包后到应用中心手动安装。'
+      : (isInAppUpdateAllowed()
+        ? ''
+        : '已通过环境变量关闭应用内自动安装；可保存安装包后到「应用中心 → 手动安装」，或去掉 LEMON_ALLOW_INAPP_UPDATE=0。'),
     lastAutoUpdate: readAutoUpdateState(),
     installHints: latestVersion ? buildInstallHints(latestVersion, fpkAssets) : null,
     publishedAt,
@@ -799,6 +827,11 @@ aboutRouter.post('/install-update', requireAdmin, async (req, res) => {
   try {
     if (!isFnOSHost()) {
       return res.status(400).json({ error: '当前环境不支持应用内升级，请保存安装包后到应用中心手动安装' })
+    }
+    if (!isInAppUpdateAllowed()) {
+      return res.status(400).json({
+        error: '应用内升级已关闭（LEMON_ALLOW_INAPP_UPDATE=0）。请保存 FPK 后到应用中心手动安装，或去掉该环境变量。',
+      })
     }
     const arch = detectHostArch()
     if (arch === 'other') return res.status(400).json({ error: '无法识别当前系统架构' })

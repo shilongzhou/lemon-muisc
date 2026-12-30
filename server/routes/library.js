@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import fs from 'node:fs'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import {
   getMusicPaths,
   getMusicPathsForUser,
@@ -14,7 +15,7 @@ import {
   getEffectivePathsMode,
   getUserAccessibleRoots,
 } from '../utils/filePaths.js'
-import { listAudioFiles } from '../utils/audioScan.js'
+import { listAudioFilesDbFirst } from '../utils/safeDirScan.js'
 import {
   getAllCachedTracks,
   syncLibraryIndexAsync,
@@ -29,9 +30,6 @@ import {
   queryGenres,
   queryTracksByPaths,
   countCachedTracks,
-  getMoodAnalyzeStats,
-  queryMoodMapPoints,
-  queryMoodTracksInRegion,
   getTrackById,
   findIndexedExistingForDownload,
 } from '../utils/libraryCache.js'
@@ -41,22 +39,7 @@ import {
   getLibraryScanStatus,
   startLibraryScanJob,
 } from '../utils/libraryScanJob.js'
-import { getLibraryIndexState, bumpLibraryIndexRevision } from '../utils/libraryIndexState.js'
-import {
-  getMoodAnalyzeStatus,
-  startMoodAnalyzeJob,
-  stopMoodAnalyzeJob,
-} from '../utils/moodAnalyzeJob.js'
-import { getActiveMoodAlgoVersion } from '../utils/moodAnalyze.js'
-import {
-  probeEssentiaAi,
-  getMoodModelsStatus,
-} from '../utils/moodAiEssentia.js'
-import {
-  runMoodAiPrepareWizard,
-  getMoodAiInstallStatus,
-  getMoodAiSetupSnapshot,
-} from '../utils/moodAiInstall.js'
+import { getLibraryIndexState, getLibraryIndexRevision, bumpLibraryIndexRevision } from '../utils/libraryIndexState.js'
 import {
   getLibraryScanSettings,
   setLibraryScanSettings,
@@ -64,7 +47,12 @@ import {
   isPartialScan,
 } from '../utils/libraryScanSettings.js'
 import { restartLibraryAutoWatch } from '../utils/libraryAutoWatch.js'
-import { splitArtists } from '../utils/artistTag.js'
+import { getUserSettings } from '../utils/userSettings.js'
+import {
+  safeBaseName,
+  resolveOrganizeDestSegments,
+  resolveOrganizeGroupMode,
+} from '../utils/organizePath.js'
 import {
   notifyLibraryRemoved,
   notifyLibraryChanged,
@@ -103,6 +91,14 @@ libraryRouter.get('/tracks', (req, res) => {
     const userDirs = getMusicPathsForUser(req.user?.id)
     const wantAll = String(req.query.all || '') === '1'
     if (wantAll) {
+      // 全量曲库响应可达数十 MB。用曲库 revision + 用户可见目录 + 曲目总数生成
+      // ETag，命中 If-None-Match 时直接 304，避免每次都序列化全量数据计算默认 ETag。
+      const revision = getLibraryIndexRevision()
+      const dirsSig = createHash('sha1').update(JSON.stringify(userDirs)).digest('hex').slice(0, 16)
+      const etag = `"lib-${revision}-${countCachedTracks(userDirs)}-${dirsSig}"`
+      res.set('ETag', etag)
+      res.set('Cache-Control', 'no-cache')
+      if (req.fresh) return res.status(304).end()
       const data = getAllCachedTracks(userDirs)
       return res.json({ ok: true, data, total: data.length })
     }
@@ -509,22 +505,23 @@ libraryRouter.post('/scan-start', async (req, res) => {
         dirs,
       })
     }
-    const partial = isPartialScan(dirs, userId)
-    const syncResult = await syncLibraryIndexAsync(dirs, { partial })
-    if (syncResult.removed.length) {
-      notifyLibraryRemoved(syncResult.removed)
-    }
-    const scan = startLibraryScanJob({ force, syncResult, dirs })
+    // 立刻返回、把「比对文件 + 读标签」都放到服务端后台任务里。
+    // 慢挂载（WebDAV/FUSE）的一次串行 walk 可能要十几分钟，若在这里 await
+    // syncLibraryIndexAsync，HTTP 会被客户端 120s 超时掐断，前端误以为扫描失败；
+    // 后台任务（runScanJob）在没有 precomputed 时会自己 force 真比对，完成后再
+    // 通过 scan-status / WebSocket 通知前端进度。startLibraryScanJob 明确设计为
+    // 「关闭页面后仍继续」，这里直接用它即可，无需内联等待。
+    const scan = startLibraryScanJob({ force, dirs })
     res.json({
       ok: true,
       data: {
-        // 不再下发全量 cached/pending，避免前端持有整库
+        // 不再下发全量 cached/pending，避免前端持有整库；实时数量看 scan-status
         cached: [],
         pending: [],
-        removed: syncResult.removed || [],
-        cachedCount: syncResult.cachedCount || 0,
-        pendingCount: syncResult.pending?.length || 0,
-        total: syncResult.total || 0,
+        removed: [],
+        cachedCount: indexed,
+        pendingCount: 0,
+        total: indexed,
       },
       scan,
       state: getLibraryIndexState(),
@@ -546,139 +543,6 @@ libraryRouter.get('/scan-status', (_req, res) => {
       updated: state.dirty,
       dirty: state.dirty,
     })
-  } catch (e) {
-    res.status(500).json({ error: e.message })
-  }
-})
-
-/** 启动本地情绪分析（SensMe 风格） */
-libraryRouter.post('/mood/analyze-start', async (req, res) => {
-  try {
-    const { assertFfmpegFeatureReady } = await import('../utils/apePlay.js')
-    await assertFfmpegFeatureReady('进行情绪分析')
-    const force = Boolean(req.body?.force)
-    const analyzer = String(req.body?.analyzer || '').toLowerCase()
-    const useEssentia = analyzer === 'essentia'
-    if (useEssentia) {
-      const probe = await probeEssentiaAi()
-      if (!probe.ready) {
-        return res.status(400).json({
-          error: probe.hint || 'AI 情绪分析未就绪',
-          probe,
-        })
-      }
-    }
-    const mood = startMoodAnalyzeJob({
-      force,
-      analyzer: useEssentia ? 'essentia' : (analyzer === 'heuristic' ? 'heuristic' : undefined),
-    })
-    if (mood.blocked) {
-      return res.status(409).json({ error: mood.errorMsg || '曲库正在扫描', mood })
-    }
-    // 记住用户偏好
-    if (analyzer === 'essentia' || analyzer === 'heuristic') {
-      try {
-        const { setUserSettings } = await import('../utils/userSettings.js')
-        if (req.user?.id) setUserSettings(req.user.id, { 'mood.analyzer': analyzer })
-      } catch {}
-    }
-    res.json({ ok: true, mood })
-  } catch (e) {
-    const status = /未找到 ffmpeg|尚未启用|尚未检测到 ffmpeg/i.test(String(e?.message || '')) ? 400 : 500
-    res.status(status).json({ error: e.message })
-  }
-})
-
-libraryRouter.post('/mood/analyze-stop', (_req, res) => {
-  try {
-    const mood = stopMoodAnalyzeJob()
-    res.json({ ok: true, mood })
-  } catch (e) {
-    res.status(500).json({ error: e.message })
-  }
-})
-
-libraryRouter.get('/mood/analyze-status', (_req, res) => {
-  try {
-    res.json({ ok: true, mood: getMoodAnalyzeStatus() })
-  } catch (e) {
-    res.status(500).json({ error: e.message })
-  }
-})
-
-/** AI 情绪分析状态；?probe=1 时才做 Python/Essentia 完整检测（启用时用，装包/进页默认不探测） */
-libraryRouter.get('/mood/ai-status', async (req, res) => {
-  try {
-    const doProbe = req.query.probe === '1' || req.query.probe === 'true'
-    const snapshot = await getMoodAiSetupSnapshot({ probe: doProbe })
-    res.json({
-      ok: true,
-      data: {
-        ...snapshot,
-        models: getMoodModelsStatus(),
-        analyzer: (await import('../utils/moodAnalyze.js')).getMoodAnalyzer(),
-        algoVersion: getActiveMoodAlgoVersion(),
-      },
-    })
-  } catch (e) {
-    res.status(500).json({ error: e.message })
-  }
-})
-
-/** 一键准备：便携 Python + venv + pip essentia + 模型（异步，前端轮询状态） */
-libraryRouter.post('/mood/ai-prepare', async (_req, res) => {
-  try {
-    // 异步跑向导，立刻返回当前进度；前端轮询 /mood/ai-prepare-status
-    runMoodAiPrepareWizard().catch(() => {})
-    res.json({ ok: true, data: getMoodAiInstallStatus() })
-  } catch (e) {
-    res.status(500).json({ error: e.message || '准备失败' })
-  }
-})
-
-libraryRouter.get('/mood/ai-prepare-status', (_req, res) => {
-  try {
-    res.json({ ok: true, data: getMoodAiInstallStatus() })
-  } catch (e) {
-    res.status(500).json({ error: e.message })
-  }
-})
-
-/** 情绪地图散点 */
-libraryRouter.get('/mood-map', (req, res) => {
-  try {
-    const limit = Number.parseInt(req.query.limit, 10) || 5000
-    const userDirs = getMusicPathsForUser(req.user?.id)
-    const data = queryMoodMapPoints({ limit, dirs: userDirs })
-    const stats = getMoodAnalyzeStats({ algoVersion: getActiveMoodAlgoVersion(), dirs: userDirs })
-    res.json({
-      ok: true,
-      data: {
-        ...data,
-        stats,
-        algoVersion: getActiveMoodAlgoVersion(),
-      },
-    })
-  } catch (e) {
-    res.status(500).json({ error: e.message })
-  }
-})
-
-/** 圈选区域查轨 */
-libraryRouter.post('/mood-map/tracks', (req, res) => {
-  try {
-    const { bbox, polygon, limit } = req.body || {}
-    if (!bbox && !(Array.isArray(polygon) && polygon.length >= 3)) {
-      return res.status(400).json({ error: '请提供 bbox 或 polygon' })
-    }
-    const userDirs = getMusicPathsForUser(req.user?.id)
-    const data = queryMoodTracksInRegion({
-      bbox: bbox || null,
-      polygon: Array.isArray(polygon) ? polygon : null,
-      limit: Number.parseInt(limit, 10) || 500,
-      dirs: userDirs,
-    })
-    res.json({ ok: true, data })
   } catch (e) {
     res.status(500).json({ error: e.message })
   }
@@ -778,7 +642,7 @@ libraryRouter.get('/duplicates', (req, res) => {
 })
 
 /** 扫描小于阈值的音频（常为试听片段）；maxBytes 默认 1MB，上限 50MB */
-libraryRouter.post('/scan-small-files', (req, res) => {
+libraryRouter.post('/scan-small-files', async (req, res) => {
   try {
     const raw = Number(req.body?.maxBytes)
     const maxBytes = Math.min(
@@ -810,7 +674,7 @@ libraryRouter.post('/scan-small-files', (req, res) => {
     try {
       const dl = getDownloadSavePath(req.user?.id)
       if (dl && fs.existsSync(dl)) {
-        for (const fp of listAudioFiles(dl)) {
+        for (const fp of (await listAudioFilesDbFirst(dl)).filePaths) {
           const resolved = path.resolve(fp)
           if (byPath.has(resolved)) continue
           const size = fileSizeOrZero(resolved)
@@ -909,7 +773,7 @@ function collectFakeFlacScanRoots(userId = null) {
 }
 
 /** 扫描音乐库 / 下载目录中扩展名为 .flac、但文件头不符（或过小）的伪无损 */
-libraryRouter.post('/scan-fake-flac', (req, res) => {
+libraryRouter.post('/scan-fake-flac', async (req, res) => {
   try {
     const dirRaw = String(req.body?.dirPath || '').trim()
     let roots = collectFakeFlacScanRoots(req.user?.id)
@@ -936,7 +800,7 @@ libraryRouter.post('/scan-fake-flac', (req, res) => {
     const fakes = []
     for (const root of roots) {
       if (!fs.existsSync(root)) continue
-      const files = listAudioFiles(root)
+      const files = (await listAudioFilesDbFirst(root)).filePaths
       for (const fp of files) {
         if (path.extname(fp).toLowerCase() !== '.flac') continue
         scanned += 1
@@ -1205,7 +1069,9 @@ libraryRouter.post('/match-online', (req, res) => {
       const key = String(song.key || song.id || `${name}::${singer}::${i}`)
       const paths = findIndexedExistingForDownload(
         { name, singer },
-        { userId, roots },
+        // 在线匹配是只读预览：library_index 已在扫描时 stat 确认存在，无需再次
+        // 对网盘慢挂载逐个 stat（否则 120 首 × N 路径的 FUSE stat 会卡死主线程）。
+        { userId, roots, verifyOnDisk: false },
       )
       if (!paths.length) continue
       matches[key] = {
@@ -1271,66 +1137,6 @@ libraryRouter.put('/playlists', (req, res) => {
     res.status(500).json({ error: e.message })
   }
 })
-
-/** 多歌手合辑归档目录名 */
-const VARIOUS_ARTISTS_DIR = '群星 (Various Artists)'
-
-function sanitizeArtistDirSegment(name) {
-  const cleaned = String(name || '')
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
-    .replace(/[. ]+$/g, '')
-    .trim()
-    .slice(0, 80)
-  return cleaned || '未知歌手'
-}
-
-/** 将歌手/专辑艺术家安全化为目录名；多歌手统一归档到「群星 (Various Artists)」 */
-function artistToDirName(singerRaw) {
-  const artists = splitArtists(singerRaw)
-  if (artists.length >= 2) return VARIOUS_ARTISTS_DIR
-  return sanitizeArtistDirSegment(artists[0] || '未知歌手')
-}
-
-/** 多歌手取第一位（合唱归主唱专辑） */
-function primaryArtistToDirName(singerRaw) {
-  const artists = splitArtists(singerRaw)
-  return sanitizeArtistDirSegment(artists[0] || '未知歌手')
-}
-
-/** 专辑目录名 */
-function albumToDirName(albumRaw) {
-  const raw = String(albumRaw || '').trim()
-  if (!raw || raw === '未知专辑') return '未知专辑'
-  const cleaned = raw
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
-    .replace(/[. ]+$/g, '')
-    .trim()
-    .slice(0, 80)
-  return cleaned || '未知专辑'
-}
-
-/**
- * 优先专辑艺术家，否则歌手；再配专辑名 → 目标/<艺术家>/<专辑>/
- * @param {'primary'|'various'} mode primary=多歌手取第一位；various=多歌手进群星（旧行为）
- */
-function resolveOrganizeDestDirs(cached = {}, mode = 'primary') {
-  const albumArtist = String(cached.albumArtist || '').trim()
-  const singer = cached.artist || cached.singer || cached.parsedArtist || ''
-  const raw = albumArtist || singer
-  const artistMode = mode === 'various' ? 'various' : 'primary'
-  return {
-    artistDir: artistMode === 'various' ? artistToDirName(raw) : primaryArtistToDirName(raw),
-    albumDir: albumToDirName(cached.album),
-  }
-}
-
-function safeBaseName(fileName) {
-  return String(fileName || '')
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
-    .replace(/[. ]+$/g, '')
-    .trim()
-    .slice(0, 200) || 'untitled'
-}
 
 /** 目录目标：允许音乐库根的子目录或外部目录；禁止根目录/音乐库根/音乐库根的上层目录 */
 function assertOrganizeTargetAllowed(targetDir, userId = null) {
@@ -1417,7 +1223,7 @@ function pruneEmptyDirsAfterOrganize(movedFromPaths, targetDir, userId = null) {
 }
 
 /** 解析整理范围，返回待整理的文件路径数组 */
-function resolveOrganizeFiles(body = {}, userId = null) {
+async function resolveOrganizeFiles(body = {}, userId = null) {
   const mode = body.scope || 'all' // all | files | dir
   const input = body.filePaths || body.files
   const userDirs = userId ? getMusicPathsForUser(userId) : getMusicPaths()
@@ -1448,7 +1254,8 @@ function resolveOrganizeFiles(body = {}, userId = null) {
     if (!isPathUnderMusicDirs(dir, userDirs) && !isAllowedMediaPath(dir, { userId, allowMissing: true })) {
       throw new Error('该文件夹不在你的音乐库路径内')
     }
-    return listAudioFiles(dir) // 递归列出该目录下全部音频
+    // 统一走 DB 优先快路径：库内目录零 readdir，未覆盖才进 worker 真扫描
+    return (await listAudioFilesDbFirst(dir)).filePaths
   }
 
   // all / 默认：当前用户生效音乐库
@@ -1472,8 +1279,12 @@ libraryRouter.post('/organize', async (req, res) => {
     const targetDir = assertOrganizeTargetAllowed(rawDir, userId)
 
     const artistMode = String(req.body?.artistMode || '').trim() === 'various' ? 'various' : 'primary'
+    // 归类结构：auto=跟随下载设置（pinyin 时按 A-Z/歌手/专辑），fixed=歌手/专辑，pinyin=强制拼音归类
+    const groupModeRaw = String(req.body?.groupMode || 'auto').trim()
+    const groupMode = ['fixed', 'pinyin'].includes(groupModeRaw) ? groupModeRaw : 'auto'
+    const userSettings = getUserSettings(userId)
 
-    const srcPaths = resolveOrganizeFiles(req.body || {}, userId)
+    const srcPaths = await resolveOrganizeFiles(req.body || {}, userId)
     if (!srcPaths.length) {
       return res.status(400).json({ error: '音乐库为空，无可整理的歌曲' })
     }
@@ -1511,8 +1322,9 @@ libraryRouter.post('/organize', async (req, res) => {
       }
 
       const cached = tracksByPath.get(path.resolve(src)) || {}
-      const { artistDir, albumDir } = resolveOrganizeDestDirs(cached, artistMode)
-      const albumFolder = path.join(targetDir, artistDir, albumDir)
+      const { segments, initialDir, artistDir, albumDir, groupMode: resolvedMode } =
+        resolveOrganizeDestSegments(cached, { artistMode, groupMode }, userSettings)
+      const albumFolder = path.join(targetDir, ...segments)
       const srcExt = path.extname(src).toLowerCase()
       const fileName = safeBaseName(path.basename(src, srcExt)) + srcExt
       let dest = path.join(albumFolder, fileName)
@@ -1532,7 +1344,7 @@ libraryRouter.post('/organize', async (req, res) => {
       try {
         fs.mkdirSync(albumFolder, { recursive: true })
         moveFile(src, dest)
-        moved.push({ from: src, to: dest, artist: artistDir, album: albumDir })
+        moved.push({ from: src, to: dest, artist: artistDir, album: albumDir, initial: initialDir })
       } catch (e) {
         failed.push({ filePath: src, error: e.message || '迁移失败' })
       }
@@ -1572,6 +1384,7 @@ libraryRouter.post('/organize', async (req, res) => {
       ok: true,
       data: {
         targetDir,
+        groupMode: resolveOrganizeGroupMode(groupMode, userSettings),
         moved: moved.length,
         failed: failed.length,
         skipped: skipped.length,
