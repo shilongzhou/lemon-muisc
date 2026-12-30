@@ -1,9 +1,11 @@
 import { ref, computed } from 'vue'
 import {
+  createTrackMatchIndex,
   findLocalMatchForTrack,
   findSameSongIndex,
   isLocalPlaylistTrack,
   mergeSameSongSnapshots,
+  playlistIdentityKey,
 } from '../utils/trackMatch.js'
 import { withStreamAuth } from '../utils/streamAuth.js'
 import { currentUser } from '../utils/auth.js'
@@ -877,6 +879,8 @@ let userDataSyncReady = false
 let skipNextUserDataPersist = false
 let userDataPersistTimer = null
 let pendingUserDataPersist = false
+/** 网络歌单批量自动同步期间抑制逐首写回，结束后统一保存一次用户数据 */
+let autoSyncBatchDepth = 0
 /** 最近一次已应用的服务端 revision，用于识别 Subsonic 写入 */
 let lastAppliedServerRev = 0
 /** 上次服务端收藏键，用于调和「服务端取消 / 本端新增」 */
@@ -1064,6 +1068,10 @@ function scheduleUserDataPersist() {
   // 仅登出清空时跳过；远程同步不得再吞本地收藏上传
   if (skipNextUserDataPersist) {
     skipNextUserDataPersist = false
+    return
+  }
+  if (autoSyncBatchDepth > 0) {
+    pendingUserDataPersist = true
     return
   }
   if (userDataPersistTimer) clearTimeout(userDataPersistTimer)
@@ -2730,12 +2738,21 @@ async function fetchPlatformPlaylistTracks(api, input, source, onProgress) {
   }
 }
 
-export function syncPlaylistLocalTracks(playlistId) {
+export function syncPlaylistLocalTracks(playlistId, libraryOverride = null, options = {}) {
+  // 默认严格按「同歌名（含 Live/Remix/DJ 等版本）+ 同主歌手」匹配，
+  // 避免 Live 版被剥版本兜底并到原版上；仅在显式传 strictVersion:false 时放宽。
+  const strictVersion = options.strictVersion !== false
   const pl = getCustomPlaylist(playlistId)
   if (!pl) return { matched: 0, playlist: null }
   const keys = [...(pl.trackKeys || [])]
   const snapshots = { ...(pl.trackSnapshots || {}) }
-  const library = libraryTracks.value
+  // libraryTracks 是分页工作集（默认 50 首），直接用它匹配网盘歌单会几乎全漏。
+  // 调用方传入全量曲库时优先使用；未传时保持旧行为（兼容内部同步调用）。
+  const isIndex = Boolean(libraryOverride && !Array.isArray(libraryOverride) && libraryOverride.libraryTracks)
+  const library = isIndex ? libraryOverride.libraryTracks
+    : (Array.isArray(libraryOverride) ? libraryOverride : libraryTracks.value)
+  // 整次歌单匹配共用一份身份索引，避免每首网络曲目线性扫描全库
+  const matchIndex = isIndex ? libraryOverride : createTrackMatchIndex(library)
   const newKeys = []
   const seen = new Set()
   let matched = 0
@@ -2757,7 +2774,7 @@ export function syncPlaylistLocalTracks(playlistId) {
       singer: snap.singer,
       source: snap.source,
     }
-    const local = findLocalMatchForTrack(onlineTrack, library)
+    const local = findLocalMatchForTrack(onlineTrack, matchIndex || library, undefined, { strictVersion })
     if (local) {
       const localKey = getLibraryTrackKey(local)
       const onlinePic = snap.picUrl || snap.img || ''
@@ -2778,7 +2795,22 @@ export function syncPlaylistLocalTracks(playlistId) {
           hasPicture: true,
         }
       }
+      // 记录「这条本地曲目是从哪个网络曲目同步来的」。网络歌单刷新时凭它
+      // 识别已同步曲目，避免把同一首歌当成新曲目重复添加。
+      const localSnap = snapshots[localKey] || (snapshots[localKey] = {
+        key: localKey,
+        name: local.name || snap.name || '',
+        singer: local.singer || snap.singer || '',
+        album: local.album || snap.album || '',
+        localPath: local.localPath || local.filePath || '',
+        source: 'local',
+      })
       if (!seen.has(localKey)) {
+        const fromKeys = new Set(Array.isArray(localSnap.syncedFromKeys) ? localSnap.syncedFromKeys : [])
+        fromKeys.add(k)
+        localSnap.syncedFromKeys = [...fromKeys]
+        if (snap.songId != null) localSnap.syncedSongId = snap.songId
+        if (snap.songmid) localSnap.syncedSongmid = snap.songmid
         newKeys.push(localKey)
         seen.add(localKey)
       }
@@ -2800,11 +2832,106 @@ export function syncPlaylistLocalTracks(playlistId) {
   return { matched, playlist: next }
 }
 
-export function syncAllImportedPlaylists() {
+/**
+ * 「同步本地」用全量曲库：libraryTracks 只是当前页工作集（50 首），
+ * 拿它去匹配几百首网盘歌单会几乎全部落空。
+ * 优先一次性 all=1 拉全量；服务端拒绝对回退到分页。失败则退回当前工作集。
+ */
+async function loadFullLibraryForMatchOnce(api = libraryApi) {
+  const fallback = () => ({ tracks: libraryTracks.value, isFull: false })
+  if (!api?.library?.tracks) return fallback()
+  try {
+    const allRes = await api.library.tracks({ all: '1' })
+    if (Array.isArray(allRes?.data) && allRes.data.length) {
+      return { tracks: allRes.data.map(fileToLibraryTrack), isFull: true }
+    }
+  } catch {}
+  try {
+    const PAGE = 1000
+    const first = await api.library.tracks({ page: 1, limit: PAGE, sort: 'mtime' })
+    const total = Number(first?.total) || 0
+    const list = [...(first?.data || [])]
+    for (let page = 2; page <= Math.ceil(total / PAGE) && list.length < total; page += 1) {
+      const res = await api.library.tracks({ page, limit: PAGE, sort: 'mtime' })
+      const items = res?.data || []
+      if (!items.length) break
+      list.push(...items)
+    }
+    return list.length ? { tracks: list.map(fileToLibraryTrack), isFull: true } : fallback()
+  } catch {
+    return fallback()
+  }
+}
+
+/**
+ * 全量曲库拉取 + 转换结果复用。
+ * 一次打开应用可能连续同步多个导入歌单，旧逻辑每首歌单都拉一次 28MB 全量曲库
+ * 并重新转换 2.8 万条记录，把服务端和浏览器主线程 CPU 打满。
+ * 这里在 TTL 内复用同一份结果，并对并发请求共享同一个 in-flight Promise；
+ * 曲库扫描/增删事件会立即失效缓存。
+ */
+const FULL_LIBRARY_TTL_MS = 2 * 60 * 1000
+/** 按 api 实例隔离，避免切换账号或不同数据源之间串用全量曲库缓存 */
+let fullLibraryMemos = []
+let fullLibraryInFlight = null
+
+export function invalidateFullLibraryCache() {
+  fullLibraryMemos = []
+}
+
+function findFullLibraryMemo(api) {
+  const memo = fullLibraryMemos.find((m) => m.api === api)
+  if (!memo) return null
+  if (Date.now() - memo.at >= FULL_LIBRARY_TTL_MS) {
+    fullLibraryMemos = fullLibraryMemos.filter((m) => m.api !== api)
+    return null
+  }
+  return memo
+}
+
+export async function fetchFullLibraryForMatch(api = libraryApi) {
+  const memo = findFullLibraryMemo(api)
+  if (memo) return memo.tracks
+  if (fullLibraryInFlight?.api === api) return fullLibraryInFlight.task
+  const task = (async () => {
+    const { tracks, isFull } = await loadFullLibraryForMatchOnce(api)
+    if (isFull && tracks.length) {
+      fullLibraryMemos = fullLibraryMemos.filter((m) => m.api !== api)
+      fullLibraryMemos.push({ api, at: Date.now(), tracks, matchIndex: null })
+    }
+    return tracks
+  })()
+  fullLibraryInFlight = { api, task }
+  try {
+    return await task
+  } finally {
+    if (fullLibraryInFlight?.task === task) fullLibraryInFlight = null
+  }
+}
+
+/** 与全量曲库共享同一份身份索引，多个导入歌单自动同步时只构建一次 */
+export async function getFullLibraryMatchIndex(api = libraryApi) {
+  const tracks = await fetchFullLibraryForMatch(api)
+  const memo = findFullLibraryMemo(api)
+  if (memo?.tracks === tracks) {
+    if (!memo.matchIndex) memo.matchIndex = createTrackMatchIndex(tracks)
+    return memo.matchIndex
+  }
+  return createTrackMatchIndex(tracks)
+}
+
+/** 全量曲库版「同步本地」：用户点按钮/网络同步后走这里 */
+export async function syncPlaylistLocalTracksFull(playlistId, api = libraryApi) {
+  const library = await getFullLibraryMatchIndex(api)
+  return syncPlaylistLocalTracks(playlistId, library)
+}
+
+export async function syncAllImportedPlaylists(api = libraryApi) {
   let totalMatched = 0
+  const library = await fetchFullLibraryForMatch(api)
   for (const pl of customPlaylists.value) {
     if (!isImportedPlaylist(pl)) continue
-    const { matched } = syncPlaylistLocalTracks(pl.id)
+    const { matched } = syncPlaylistLocalTracks(pl.id, library)
     totalMatched += matched
   }
   return totalMatched
@@ -2834,8 +2961,34 @@ export async function refreshImportedPlaylistFromNetwork(api, playlistId, { onPr
   const existingKeys = new Set(pl.trackKeys || [])
   const snapshots = { ...(pl.trackSnapshots || {}) }
   const playlistCover = info?.img || info?.picUrl || pl.coverUrl || ''
+  // 严格身份键 = 同歌名（保留 Live/Remix/DJ 等版本）+ 同主歌手。
+  // 仅按严格身份判重，Live 版与原版算两首不同的歌，不能互相覆盖或吞掉。
+  const existingIdentityToKey = new Map()
+  for (const key of existingKeys) {
+    const s = snapshots[key]
+    if (!s) continue
+    const idk = playlistIdentityKey(s.name || '', s.singer || '')
+    if (idk && !existingIdentityToKey.has(idk)) existingIdentityToKey.set(idk, key)
+  }
+  // 已同步为本地曲目的网络 key（含同步时记录的来源 key + 旧版本按严格身份回填的快照）。
+  // 网络歌单刷新时这些曲目虽然已不在 trackKeys（换成了 local:key），
+  // 但仍是远端列表的一员，必须识别为「已存在」而不能重复加回。
+  const syncedOnlineToLocal = new Map() // 网络 key / songId / songmid → 当前 local key
+  const syncedIdentityKeys = new Map() // 旧数据兜底：严格身份键 → local key
+  for (const [key, snap] of Object.entries(snapshots)) {
+    if (!key.startsWith('local:') || !snap) continue
+    for (const from of (snap.syncedFromKeys || [])) syncedOnlineToLocal.set(from, key)
+    if (snap.syncedSongId != null) syncedOnlineToLocal.set(`songId:${snap.syncedSongId}`, key)
+    if (snap.syncedSongmid) syncedOnlineToLocal.set(`songmid:${snap.syncedSongmid}`, key)
+    // 旧数据兜底：没有显式来源记录时，用严格身份键识别
+    if (!snap.syncedFromKeys?.length) {
+      const idk = playlistIdentityKey(snap.name || '', snap.singer || '')
+      if (idk) syncedIdentityKeys.set(idk, key)
+    }
+  }
   const newTracks = []
-  let coversUpdated = 0
+  const addedIdentities = new Set()
+  let snapshotsUpdated = 0
   for (const track of list) {
     const snap = trackToSnapshot(track, pl.importSource)
     if (!snap) continue
@@ -2849,28 +3002,60 @@ export async function refreshImportedPlaylistFromNetwork(api, playlistId, { onPr
       snap.img = ''
       snap.hasPicture = Boolean(snap.hasPicture)
     }
-    if (existingKeys.has(snap.key)) {
-      const prev = snapshots[snap.key]
-      if (prev && ownPic && !trackHasOwnCover(prev, playlistCover)) {
-        snapshots[snap.key] = {
-          ...prev,
-          picUrl: ownPic,
-          img: ownPic,
-          hasPicture: true,
-          albumId: snap.albumId || prev.albumId,
-          albumMid: snap.albumMid || prev.albumMid,
+
+    // 该网络曲目对应歌单中已有的快照 key；命中任一形式都视为「已存在」，只补数据不重复添加。
+    const idk = playlistIdentityKey(snap.name || '', snap.singer || '')
+    let targetKey = null
+    if (existingKeys.has(snap.key)) targetKey = snap.key
+    else if (syncedOnlineToLocal.has(snap.key)) targetKey = syncedOnlineToLocal.get(snap.key)
+    else if (snap.songId != null && syncedOnlineToLocal.has(`songId:${snap.songId}`)) targetKey = syncedOnlineToLocal.get(`songId:${snap.songId}`)
+    else if (snap.songmid && syncedOnlineToLocal.has(`songmid:${snap.songmid}`)) targetKey = syncedOnlineToLocal.get(`songmid:${snap.songmid}`)
+    else if (idk && existingIdentityToKey.has(idk)) targetKey = existingIdentityToKey.get(idk)
+    else if (idk && syncedIdentityKeys.has(idk)) targetKey = syncedIdentityKeys.get(idk)
+
+    if (targetKey) {
+      const prev = snapshots[targetKey]
+      if (prev) {
+        const next = { ...prev }
+        let changed = false
+        // 与网络歌单保持数据同步：网络快照刷新最新元数据；
+        // 本地快照只补网络 ID 与封面，绝不覆盖本地歌名/歌手/路径。
+        const fields = String(targetKey).startsWith('local:')
+          ? []
+          : ['name', 'singer', 'album', 'duration', 'interval', 'songId', 'songmid', 'albumId', 'albumMid', 'source']
+        for (const f of fields) {
+          if (snap[f] != null && snap[f] !== next[f]) {
+            next[f] = snap[f]
+            changed = true
+          }
         }
-        coversUpdated += 1
+        if (String(targetKey).startsWith('local:')) {
+          if (snap.songId != null && next.syncedSongId !== snap.songId) { next.syncedSongId = snap.songId; changed = true }
+          if (snap.songmid && next.syncedSongmid !== snap.songmid) { next.syncedSongmid = snap.songmid; changed = true }
+        }
+        if (ownPic && !trackHasOwnCover(prev, playlistCover)) {
+          next.picUrl = ownPic
+          next.img = ownPic
+          next.hasPicture = true
+          changed = true
+        }
+        if (changed) {
+          snapshots[targetKey] = next
+          snapshotsUpdated += 1
+        }
       }
       continue
     }
+    // 网络歌单自身可能含重复曲目，按严格身份只加一次
+    if (idk && addedIdentities.has(idk)) continue
+    if (idk) addedIdentities.add(idk)
     newTracks.push({ ...track, picUrl: ownPic || '', img: ownPic || '' })
     existingKeys.add(snap.key)
   }
 
   const patch = {
     lastRemoteSyncedAt: Date.now(),
-    ...(coversUpdated ? { trackSnapshots: snapshots } : {}),
+    ...(snapshotsUpdated ? { trackSnapshots: snapshots } : {}),
   }
   const coverUrl = playlistCover
   if (coverUrl && pl.coverMode !== 'custom') {
@@ -2889,7 +3074,7 @@ export async function refreshImportedPlaylistFromNetwork(api, playlistId, { onPr
     added = res.added
   }
 
-  const { matched, playlist } = syncPlaylistLocalTracks(playlistId)
+  const { matched, playlist } = await syncPlaylistLocalTracksFull(playlistId, api)
   return { added, total: list.length, matched, playlist }
 }
 
@@ -2909,6 +3094,7 @@ export async function maybeAutoSyncImportedPlaylists(api) {
   if (!due.length) return { synced: 0, added: 0 }
 
   playlistRemoteSyncRunning.value = true
+  autoSyncBatchDepth += 1
   let synced = 0
   let totalAdded = 0
   const updatedNames = []
@@ -2930,6 +3116,11 @@ export async function maybeAutoSyncImportedPlaylists(api) {
       showLibraryHotNotice(label)
     }
   } finally {
+    autoSyncBatchDepth -= 1
+    if (autoSyncBatchDepth === 0 && pendingUserDataPersist) {
+      pendingUserDataPersist = false
+      scheduleUserDataPersist()
+    }
     playlistRemoteSyncRunning.value = false
   }
   return { synced, added: totalAdded }
@@ -2954,7 +3145,7 @@ export async function importPlaylistFromUrl(api, { url, source, name = '', onPro
 }
 
 /** 将已加载的平台歌单曲目导入为音乐库「网络歌单」 */
-export function importPlaylistFromLoaded({
+export async function importPlaylistFromLoaded({
   name = '',
   source = '',
   url = '',
@@ -2988,7 +3179,7 @@ export function importPlaylistFromLoaded({
 
   onProgress?.(`正在写入 ${list.length} 首歌曲…`)
   addTracksToPlaylist(pl.id, list, source)
-  const { matched, playlist } = syncPlaylistLocalTracks(pl.id)
+  const { matched, playlist } = await syncPlaylistLocalTracksFull(pl.id)
   return {
     playlist,
     total: list.length,
@@ -4162,9 +4353,11 @@ export function initLibraryHotReload(api, { onWS } = {}) {
   if (!onWS) return () => {}
 
   offLibraryChanged = onWS('library:changed', (payload) => {
+    invalidateFullLibraryCache()
     queueLibraryHotReload(payload?.filePaths)
   })
   offLibraryRemoved = onWS('library:removed', (payload) => {
+    invalidateFullLibraryCache()
     const paths = payload?.filePaths || []
     const removed = removeLibraryTracks(paths)
     const n = removed || paths.length
@@ -4180,6 +4373,7 @@ export function initLibraryHotReload(api, { onWS } = {}) {
     applyServerScanProgress(payload)
   })
   offScanComplete = onWS('library:scan-complete', async (payload) => {
+    invalidateFullLibraryCache()
     if (!hotReloadApi) return
     if (payload?.trackCount != null) applyLibraryTrackCount(payload.trackCount)
     else if (payload?.totalTracks != null) applyLibraryTrackCount(payload.totalTracks)

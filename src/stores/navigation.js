@@ -38,10 +38,6 @@ const ROUTE_PAGE_MAP = {
   LibraryGenre: 'library',
   LibraryArtists: 'library',
   LibraryArtist: 'library',
-  LibraryMood: 'library',
-  Podcasts: 'podcasts',
-  PodcastFeed: 'podcasts',
-  Radio: 'radio',
   Download: 'download',
   FileManager: 'file-manager',
   TagEditTrack: 'tag',
@@ -54,8 +50,6 @@ const PATH_PAGE_MAP = {
   '/search': 'search',
   '/discover': 'discover',
   '/library': 'library',
-  '/podcasts': 'podcasts',
-  '/radio': 'radio',
   '/download': 'download',
   '/file-manager': 'file-manager',
   '/tag': 'file-manager',
@@ -68,9 +62,6 @@ const prefetchers = {
   '/search': () => import('../views/Search.vue'),
   '/discover': () => import('../views/Discover.vue'),
   '/library': () => import('../views/Library.vue'),
-  '/library/mood': () => import('../views/LibraryMood.vue'),
-  '/podcasts': () => import('../views/Podcasts.vue'),
-  '/radio': () => import('../views/Radio.vue'),
   '/download': () => import('../views/Download.vue'),
   '/file-manager': () => import('../views/FileManager.vue'),
   '/tag': () => import('../views/FileManager.vue'),
@@ -87,8 +78,6 @@ function resolvePage(to) {
     if (PATH_PAGE_MAP[path]) return PATH_PAGE_MAP[path]
     if (path.startsWith('/discover')) return 'discover'
     if (path.startsWith('/library')) return 'library'
-    if (path.startsWith('/podcasts')) return 'podcasts'
-    if (path.startsWith('/radio')) return 'radio'
     if (path.startsWith('/tag')) return 'tag'
     if (path.startsWith('/file-manager')) return 'file-manager'
     if (path.startsWith('/settings')) return 'settings'
@@ -199,7 +188,7 @@ export function prefetchRoute(path) {
 
 /** 登录后空闲预拉主 Tab 的 JS+CSS，减少首次点进时样式半截 */
 export function prefetchMainTabs() {
-  const tabs = ['/library', '/search', '/discover', '/podcasts', '/radio', '/download', '/settings', '/file-manager']
+  const tabs = ['/library', '/search', '/discover', '/download', '/settings', '/file-manager']
   const kick = () => {
     for (const path of tabs) prefetchRoute(path)
   }
@@ -210,4 +199,4 @@ export function prefetchMainTabs() {
   setTimeout(kick, 900)
 }
 
-export const MAIN_TAB_NAMES = ['Search', 'Discover', 'Library', 'LibraryMood', 'Podcasts', 'PodcastFeed', 'Radio', 'Download', 'FileManager', 'Settings', 'About']
+export const MAIN_TAB_NAMES = ['Search', 'Discover', 'Library', 'Download', 'FileManager', 'Settings', 'About']
