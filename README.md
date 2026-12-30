@@ -1,6 +1,6 @@
 # 柠檬音乐 · Lemon Music
 
-> **飞牛 OS 定制版 v1.2.18-D1**（同步上游最新版-D1）：基于上游 `v1.2.18`，含慢挂载优化与「拼音归类」下载分组；完整说明见 [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md)。本定制版默认关闭应用内自动更新，避免被上游包覆盖。
+> **飞牛 OS 定制版 v1.2.18.16**：面向慢挂载网盘曲库深度优化，含打开卡顿根治、严格歌单查重与增量同步、本地内联 LOGO 与「拼音归类」下载分组；完整说明见 [docs/CUSTOMIZATION.md](docs/CUSTOMIZATION.md) 与 [docs/RELEASE-NOTES.md](docs/RELEASE-NOTES.md)。本定制版默认关闭应用内自动更新，避免被上游包覆盖；飞牛应用中心显示名为纯「柠檬音乐」。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/jia070310/lemon-muisc)](https://github.com/jia070310/lemon-muisc/releases)
@@ -8,7 +8,9 @@
 面向飞牛 NAS、Docker 与自托管的 **Web 音乐工具**：本地音乐库、标签整理、试听播放、播客订阅，并兼容落雪（LX Music）、澜音、MusicFree、BakaMusic 音源插件。浏览器内完成「找歌 → 试听 → 下载 → 整理」；亦可作为 **Subsonic / OpenSubsonic** 服务端，供箭头音乐、Symfonium、Amperfy、Ultrasonic、Flacbox 等客户端连接曲库与播客。
 
 > **空壳软件，不内置任何在线音源与版权曲库。**  
-> 搜歌 / 试听 / 下载依赖你自行导入的兼容音源脚本；未导入时仍可使用本地曲库、标签、播放、播客等本地能力。基于落雪音乐修改，与落雪桌面版无官方从属关系。
+> 搜歌 / 试听 / 下载依赖你自行导入的兼容音源脚本；未导入时仍可使用本地曲库、标签、播放等本地能力。基于落雪音乐修改，与落雪桌面版无官方从属关系。
+>
+> **注意**：自 `v1.2.18.9` 起本定制版已移除「网络电台 / 播客 / 情绪地图」模块及相关路由，下文对应章节与截图为历史说明，不代表当前版本功能。
 
 当前版本见 [Releases](https://github.com/jia070310/lemon-muisc/releases) · 开源协议：**[MIT](LICENSE)**  
 飞牛应用中心显示名：**柠檬音乐**  
