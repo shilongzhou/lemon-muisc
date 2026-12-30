@@ -136,7 +136,7 @@
               <template v-if="isAdminUser">
                 <div class="account-block-title" style="margin-top: 1rem">自动备份（全站）</div>
                 <p class="account-block-desc">
-                  歌单、收藏、音源、播客等变更后，停止操作一段时间再写入下载目录下的 <code>lemon-backups</code>；也可立刻手动备份一份。
+                  歌单、收藏、音源等变更后，停止操作一段时间再写入下载目录下的 <code>lemon-backups</code>；也可立刻手动备份一份。
                 </p>
                 <div class="setting-item">
                   <div class="setting-item-info">
@@ -167,9 +167,7 @@
             <div>
               <h4 class="account-zone-title">Subsonic / OpenSubsonic 连接</h4>
               <p class="account-zone-desc">
-                用 Symfonium、箭头、Ultrasonic、Flacbox 等连接本机音乐库与播客。客户端一般只填「服务根地址」，多数 App 会自动加 <code>/rest</code>，不必手填路径。
-                <br />
-                播客走 <b>OpenSubsonic 播客协议</b>（<code>getPodcasts</code> / <code>getPodcastEpisode</code> 等）；请先在柠檬 Web 播客页订阅。说明见文档「播客接口」。
+                用 Symfonium、箭头、Ultrasonic、Flacbox 等连接本机音乐库。客户端一般只填「服务根地址」，多数 App 会自动加 <code>/rest</code>，不必手填路径。
               </p>
             </div>
             <button class="btn-ghost btn-sm" type="button" :disabled="subsonicBusy" @click="loadSubsonicInfo">刷新</button>
@@ -404,7 +402,7 @@
             <header class="paths-zone-head">
               <div>
                 <h4 class="paths-section-title">ffmpeg</h4>
-                <p class="paths-zone-desc">APE / DSD（DSF、DFF）试听与情绪分析按需使用。装包不会下载；有系统自带时一般无需操作。</p>
+                <p class="paths-zone-desc">APE / DSD（DSF、DFF）试听按需使用。装包不会下载；有系统自带时一般无需操作。</p>
               </div>
             </header>
             <div class="paths-inner">
@@ -1604,7 +1602,7 @@
           <div class="setting-item">
             <div class="setting-item-info">
               <div class="setting-item-label">下载分组</div>
-              <div class="setting-item-desc">在下载目录下创建子文件夹；按歌手时多位歌手归档到「群星 (Various Artists)」；歌手/专辑为两级目录。专辑名为空或「未知专辑」时不单独建专辑文件夹（落到歌手目录或下载根）。请把「下载目录」设在分组根（如 download），不要选进已生成的专辑/歌手子文件夹，否则容易一层层套娃</div>
+              <div class="setting-item-desc">在下载目录下创建子文件夹；歌手/专辑为两级目录；拼音归类按歌手名的拼音首字母（大写）建 A-Z / other 目录，并在其下按歌手 / 专辑分两级，如 Z/周杰伦/七里香、C/陈奕迅/专辑（只影响新下载，已有文件不会移动）。多歌手如何归档见下方「多歌手归属」。专辑名为空或「未知专辑」时不单独建专辑文件夹（落到歌手目录或下载根）。请把「下载目录」设在分组根（如 download），不要选进已生成的专辑/歌手子文件夹，否则容易一层层套娃</div>
             </div>
             <div class="setting-item-action">
               <AppSelect
@@ -1612,6 +1610,20 @@
                 :options="downloadGroupOptions"
                 min-width="180px"
                 @change="saveDownloadGroupBy"
+              />
+            </div>
+          </div>
+          <div class="setting-item">
+            <div class="setting-item-info">
+              <div class="setting-item-label">多歌手归属</div>
+              <div class="setting-item-desc">与「文件管理 → 整理」的多歌手归属同一口径，影响按歌手 / 歌手专辑 / 拼音归类下载时的目录：取第一位歌手时合唱归到主唱目录（如 A和B 合唱归 A）；归档到群星时多歌手统一进「群星 (Various Artists)」。单歌手不受影响，已有文件不会移动</div>
+            </div>
+            <div class="setting-item-action">
+              <AppSelect
+                v-model="settings[DOWNLOAD_ARTIST_MODE_KEY]"
+                :options="downloadArtistModeOptions"
+                min-width="220px"
+                @change="saveDownloadArtistMode"
               />
             </div>
           </div>
@@ -2115,6 +2127,7 @@ const downloadGroupOptions = [
   { value: 'artist', label: '按歌手' },
   { value: 'album', label: '按专辑' },
   { value: 'artist-album', label: '按歌手/专辑' },
+  { value: 'pinyin', label: '拼音归类' },
 ]
 const existFileModeOptions = [
   { value: 'ask', label: '询问确认' },
@@ -2127,6 +2140,12 @@ const librarySongColumnsOptions = [
   { value: '4', label: '四列' },
 ]
 const DOWNLOAD_GROUP_BY_KEY = 'download.savePathGroupBy'
+/** 多歌手下载目录归属：与文件管理→整理的多歌手归属口径一致 */
+const DOWNLOAD_ARTIST_MODE_KEY = 'download.artistGroupMode'
+const downloadArtistModeOptions = [
+  { value: 'various', label: '多歌手归档到「群星 (Various Artists)」' },
+  { value: 'primary', label: '取第一位歌手（合唱归主唱，推荐）' },
+]
 const AUTO_MATCH_ON_PLAY_KEY = PLAYER_AUTO_MATCH_ON_PLAY_KEY
 /** Subsonic：播客是否映射为专辑（默认关） */
 const lyricStyleOptions = [
@@ -3146,7 +3165,7 @@ const ffmpegStatusLabel = computed(() => {
     if (ffmpegStatus.value.source === 'managed') return '可用 · 便携版回退'
     return '可用'
   }
-  return '未就绪（不用 APE / DSD / 情绪分析可忽略；要用时再点「检测并准备」）'
+  return '未就绪（不用 APE / DSD 可忽略；要用时再点「检测并准备」）'
 })
 const ffmpegStatusClass = computed(() => {
   if (ffmpegInstall.value.phase === 'error') return 'ffmpeg-bad'
@@ -3813,7 +3832,6 @@ async function onImportBackupFile(ev) {
       `设置 ${imported.settings || 0}`,
     ]
     if (imported.sources) parts.push(`音源 ${imported.sources}`)
-    if (imported.podcasts) parts.push(`播客 ${imported.podcasts}`)
     showToast(`导入完成：${parts.join('、')}`, 'success')
     if (imported.sources) {
       reloadSearchSources()
@@ -4166,6 +4184,8 @@ onMounted(async () => {
     if (!settings[DOWNLOAD_GROUP_BY_KEY]) {
       settings[DOWNLOAD_GROUP_BY_KEY] = settings['download.isSavePathGroupByListName'] === 'true' ? 'album' : 'none'
     }
+    // 多歌手归属缺省为 various（旧行为），保持老配置不变
+    if (!settings[DOWNLOAD_ARTIST_MODE_KEY]) settings[DOWNLOAD_ARTIST_MODE_KEY] = 'various'
     if (!settings['download.playlistBatchSize'] || !['50', '100', '200', '300', '500', '1000'].includes(String(settings['download.playlistBatchSize']))) {
       settings['download.playlistBatchSize'] = '50'
     }
@@ -4753,6 +4773,18 @@ async function saveDownloadGroupBy() {
       [DOWNLOAD_GROUP_BY_KEY]: mode,
       'download.isSavePathGroupByListName': settings['download.isSavePathGroupByListName'],
     })
+  } catch (e) {
+    showToast(e.message, 'error')
+  }
+}
+
+async function saveDownloadArtistMode() {
+  const mode = ['various', 'primary'].includes(settings[DOWNLOAD_ARTIST_MODE_KEY])
+    ? settings[DOWNLOAD_ARTIST_MODE_KEY]
+    : 'various'
+  settings[DOWNLOAD_ARTIST_MODE_KEY] = mode
+  try {
+    await api.settings.update({ [DOWNLOAD_ARTIST_MODE_KEY]: mode })
   } catch (e) {
     showToast(e.message, 'error')
   }
