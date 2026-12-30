@@ -84,7 +84,7 @@
           </div>
           <template v-else>
             <p class="update-install-line auto-unavailable">
-              当前环境不支持应用内自动安装（仅飞牛 fnOS 原生应用可用）；可保存安装包后到应用中心手动安装。
+              {{ info.autoUpdateDisabledReason || '当前无法应用内自动安装；请保存安装包后到应用中心手动安装。' }}
             </p>
             <div v-if="fpkAssets.length" class="fpk-actions">
               <template v-for="asset in fpkAssets" :key="asset.name">
@@ -360,7 +360,7 @@
       <h2 class="section-title">开放协议 · 可作为服务器</h2>
       <p class="protocol-intro">
         柠檬音乐不只是 Web 前端，本身也可作为服务端运行：第三方播放器可通过
-        <b>Subsonic / OpenSubsonic</b> 连接曲库与播客；社区客户端可通过
+        <b>Subsonic / OpenSubsonic</b> 连接曲库；社区客户端可通过
         <b>柠檬开放 API</b> 对接完整能力。两者与本站 Web 并存，互不影响。
       </p>
       <div class="protocol-grid">
@@ -371,7 +371,7 @@
           </div>
           <p class="protocol-desc">
             兼容 Symfonium、Amperfy、Ultrasonic、Flacbox、箭头音乐等客户端。
-            支持曲库浏览 / 搜索 / 流媒体、歌单收藏、播客（OpenSubsonic）、情绪地图扩展；
+            支持曲库浏览 / 搜索 / 流媒体、歌单收藏；
             鉴权可用登录密码、连接密码（Token）或 API Key，也可发放访客凭证。
           </p>
           <ul class="protocol-points">
@@ -380,7 +380,6 @@
           </ul>
           <div class="protocol-links">
             <a class="btn-ghost btn-sm" :href="subsonicDocUrl" target="_blank" rel="noopener">协议文档</a>
-            <a class="btn-ghost btn-sm" :href="subsonicPodcastDocUrl" target="_blank" rel="noopener">播客接口</a>
             <RouterLink class="btn-primary btn-sm" to="/settings">去配置</RouterLink>
           </div>
         </article>
@@ -392,17 +391,15 @@
           </div>
           <p class="protocol-desc">
             柠檬自有协议，面向社区原生客户端与脚本（如 iOS / Android 客户端）。
-            提供登录、曲库、搜索、播放票、下载、播客、网络电台等完整能力；请在请求中带
+            提供登录、曲库、搜索、播放票、下载等完整能力；请在请求中带
             <code>X-Lemon-Client</code> 便于统计区分各 App。
           </p>
           <ul class="protocol-points">
             <li>推荐前缀 <code>/api/v1</code>（与 Web 使用的 <code>/api</code> 同源）</li>
             <li>本机可直接打开交互式 Swagger 文档，无需额外部署</li>
-            <li>网络电台（自建流 / Radio Browser）见文档链接</li>
           </ul>
           <div class="protocol-links">
             <a class="btn-primary btn-sm" :href="lemonApiDocsUrl" target="_blank" rel="noopener">交互文档</a>
-            <a class="btn-ghost btn-sm" :href="radioDocUrl" target="_blank" rel="noopener">网络电台</a>
             <a class="btn-ghost btn-sm" :href="openApiDocUrl" target="_blank" rel="noopener">说明文档</a>
             <a class="btn-ghost btn-sm" :href="openApiSpecUrl" target="_blank" rel="noopener">OpenAPI</a>
           </div>
@@ -454,15 +451,24 @@
       <pre v-if="info.releaseNotes" class="notes-modal-body">{{ info.releaseNotes }}</pre>
       <p v-else class="notes-modal-empty">本次发布暂无更新说明，可直接更新。</p>
       <p v-if="!canAutoUpdate" class="notes-modal-warn">
-        当前环境不支持应用内自动安装（仅飞牛 fnOS 原生应用可用）；可先保存安装包后到应用中心手动安装。
+        {{ info.autoUpdateDisabledReason || '当前无法应用内自动安装；请先保存安装包后到应用中心手动安装。' }}
       </p>
       <p v-else-if="!info.fpkAssets?.length" class="notes-modal-warn">
         该版本尚未上传 FPK 安装包，暂时无法自动更新，请稍后再试。
       </p>
       <div class="notes-modal-foot">
         <a :href="info.releaseUrl || REPO_URL" target="_blank" rel="noopener" class="btn-ghost btn-sm">打开 Release</a>
-        <button type="button" class="btn-primary btn-sm" :disabled="!canStartAutoUpdate" @click="confirmUpdate">
+        <button
+          v-if="canAutoUpdate"
+          type="button"
+          class="btn-primary btn-sm"
+          :disabled="!canStartAutoUpdate"
+          @click="confirmUpdate"
+        >
           {{ autoUpdateBusy ? '更新中…' : '立即更新' }}
+        </button>
+        <button v-else type="button" class="btn-primary btn-sm" @click="notesOpen = false">
+          去保存 FPK
         </button>
       </div>
     </div>
@@ -575,9 +581,7 @@ import { onWS } from '../ws.js'
 import { formatRuntimeLogText, downloadTextFile, logRuntime } from '../utils/runtimeLog.js'
 
 const subsonicDocUrl = `${REPO_URL}/blob/main/docs/subsonic.md`
-const subsonicPodcastDocUrl = `${REPO_URL}/blob/main/docs/subsonic.md#podcast-api`
 const openApiDocUrl = `${REPO_URL}/blob/main/docs/open-api.md`
-const radioDocUrl = `${REPO_URL}/blob/main/docs/radio.md`
 const lemonApiDocsUrl = '/api/docs'
 const openApiSpecUrl = '/api/openapi.json'
 

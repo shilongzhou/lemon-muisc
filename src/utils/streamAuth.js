@@ -10,7 +10,6 @@ const STREAM_PREFIXES = [
 export function needsStreamAuth(url) {
   if (!url) return false
   const s = String(url)
-  if (/\/api\/(?:v1\/)?podcasts\/[^/?#]+\/cover(?:\?|#|$)/i.test(s)) return true
   return STREAM_PREFIXES.some((prefix) => s.includes(prefix))
 }
 

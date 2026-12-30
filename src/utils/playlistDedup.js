@@ -1,36 +1,40 @@
-import { cleanText } from './text.js'
-import { isLocalPlaylistTrack } from './trackMatch.js'
+import { isLocalPlaylistTrack, normalizeSongTitle, playlistIdentityKey } from './trackMatch.js'
 
-/** 规范化歌名，用于判断「同曲」；忽略歌手差异 */
-export function normalizeSongTitle(name) {
-  return cleanText(String(name || ''))
-    .toLowerCase()
-    .replace(/[\s\-—–_·•~·\.\,\!\?\'\"\`\:\;\/\\\|（）()\[\]【】「」『』《》<>]/g, '')
-    .replace(/^(?:歌曲|单曲)/, '')
-}
+export { normalizeSongTitle }
 
 export function isPlaylistTrackLocal(track) {
   return Boolean(track?.isLocal) || isLocalPlaylistTrack(track)
 }
 
+/** 歌单严格身份键：同歌名（保留 Live/Remix/DJ 等版本）+ 同主歌手 */
+export function normalizePlaylistTrackKey(track) {
+  return playlistIdentityKey(
+    track?.name || track?.title || '',
+    track?.singer || track?.artist || '',
+  )
+}
+
 /**
- * 按歌名分组找出重复曲目（不同歌手也算一组）。
+ * 按「同歌名 + 同歌手」分组找出重复曲目。
+ * 版本标记（Live / 现场 / Remix / DJ版 / 伴奏等）保留在歌名中，
+ * 因此「晴天」与「晴天 (Live)」视为两首不同的歌，不会被判为重复；
+ * 不同歌手翻唱的同名歌也不算重复。
  * @returns {{ title: string, titleKey: string, items: { track: object, index: number }[] }[]}
  */
 export function findPlaylistDuplicateGroups(tracks = []) {
-  const byTitle = new Map()
+  const byIdentity = new Map()
   for (let index = 0; index < tracks.length; index += 1) {
     const track = tracks[index]
-    const titleKey = normalizeSongTitle(track?.name)
+    const titleKey = normalizePlaylistTrackKey(track)
     if (!titleKey || !track?.key) continue
-    if (!byTitle.has(titleKey)) byTitle.set(titleKey, [])
-    byTitle.get(titleKey).push({ track, index })
+    if (!byIdentity.has(titleKey)) byIdentity.set(titleKey, [])
+    byIdentity.get(titleKey).push({ track, index })
   }
-  return [...byTitle.values()]
+  return [...byIdentity.values()]
     .filter((items) => items.length > 1)
     .map((items) => ({
       title: items[0].track.name || '未知歌曲',
-      titleKey: normalizeSongTitle(items[0].track.name),
+      titleKey: normalizePlaylistTrackKey(items[0].track),
       items,
     }))
 }

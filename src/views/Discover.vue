@@ -1378,7 +1378,7 @@ async function confirmImportPlaylist() {
 
   importingPlaylist.value = true
   try {
-    const result = importPlaylistFromLoaded({
+    const result = await importPlaylistFromLoaded({
       name: pending.name,
       source: discoverState.activeSource,
       url: String(discoverState.url || '').trim(),

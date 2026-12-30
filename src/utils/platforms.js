@@ -27,7 +27,7 @@ export const platformLabelEpoch = ref(0)
 
 export function isValidPlatformKey(key) {
   const k = String(key || '').trim()
-  if (!k || k === 'local' || k === 'podcast') return false
+  if (!k || k === 'local') return false
   return PLATFORM_KEY_RE.test(k)
 }
 

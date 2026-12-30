@@ -128,12 +128,6 @@ html.player-fs-open body {
   overscroll-behavior: none;
 }
 
-html.radio-page-fullscreen,
-html.radio-page-fullscreen body {
-  overflow: hidden !important;
-  overscroll-behavior: none;
-}
-
 a { color: var(--accent); text-decoration: none; }
 a:hover { color: var(--accent-hover); }
 

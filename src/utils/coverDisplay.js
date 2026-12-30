@@ -38,7 +38,6 @@ export function toPlayableCoverUrl(url, opts = {}) {
   if (
     raw.includes('/api/play/cover-img')
     || raw.startsWith('/api/tag/cover')
-    || /\/api\/(?:v1\/)?podcasts\/[^/?#]+\/cover/i.test(raw)
   ) {
     return withStreamAuth(withSize(raw))
   }
