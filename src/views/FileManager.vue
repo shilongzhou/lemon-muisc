@@ -389,7 +389,7 @@
             <button
               class="btn-ghost btn-sm"
               :disabled="orgLoadingDirs"
-              @click="loadOrgDirs"
+              @click="loadOrgDirs()"
             >
               {{ orgLoadingDirs ? '加载中…' : '刷新' }}
             </button>
@@ -490,9 +490,22 @@
       <div class="org-form">
         <h3>迁移目标</h3>
         <p class="org-desc">
-          按「目标目录 / 专辑艺术家 / 专辑 / 歌曲文件」整理。无专辑艺术家时用歌手。
-          迁移后目标目录会自动加入音乐库扫描。
+          迁移后目标目录会自动加入音乐库扫描。归类结构可选「歌手/专辑」或「A-Z 字母/歌手/专辑」（后者与下载分组的拼音归类一致）。
         </p>
+        <div class="org-field">
+          <label for="org-group-mode">归类结构</label>
+          <select
+            id="org-group-mode"
+            v-model="organizeGroupMode"
+            class="input"
+            :disabled="organizing"
+          >
+            <option value="auto">跟随下载设置（下载为拼音归类时自动按 A-Z 字母）</option>
+            <option value="fixed">歌手 / 专辑 / 歌曲</option>
+            <option value="pinyin">A-Z 字母 / 歌手 / 专辑 / 歌曲</option>
+          </select>
+          <p class="org-hint">「A-Z 字母」取歌手名拼音首字母（大写），如 Z/周杰伦/七里香；结果与设置里的拼音归类下载目录一致。</p>
+        </div>
         <div class="org-field">
           <label for="org-artist-mode">多歌手归属</label>
           <select
@@ -1277,6 +1290,7 @@ async function deleteFakeSelected() {
 /* ---------- 整理 ---------- */
 const ORG_TARGET_KEY = 'lemon.fileManager.organizeTarget'
 const ORG_ARTIST_MODE_KEY = 'lemon.fileManager.organizeArtistMode'
+const ORG_GROUP_MODE_KEY = 'lemon.fileManager.organizeGroupMode'
 function loadOrganizeTarget() {
   try {
     return String(localStorage.getItem(ORG_TARGET_KEY) || '').trim()
@@ -1304,13 +1318,28 @@ function persistOrganizeArtistMode(value) {
     localStorage.setItem(ORG_ARTIST_MODE_KEY, value === 'various' ? 'various' : 'primary')
   } catch {}
 }
+function loadOrganizeGroupMode() {
+  try {
+    const v = String(localStorage.getItem(ORG_GROUP_MODE_KEY) || '').trim()
+    return ['auto', 'fixed', 'pinyin'].includes(v) ? v : 'auto'
+  } catch {
+    return 'auto'
+  }
+}
+function persistOrganizeGroupMode(value) {
+  try {
+    localStorage.setItem(ORG_GROUP_MODE_KEY, ['auto', 'fixed', 'pinyin'].includes(value) ? value : 'auto')
+  } catch {}
+}
 const organizeTarget = ref(loadOrganizeTarget())
 const organizeArtistMode = ref(loadOrganizeArtistMode())
+const organizeGroupMode = ref(loadOrganizeGroupMode())
 const organizing = ref(false)
 const organizeResult = ref(null)
 
 watch(organizeTarget, (v) => persistOrganizeTarget(v))
 watch(organizeArtistMode, (v) => persistOrganizeArtistMode(v))
+watch(organizeGroupMode, (v) => persistOrganizeGroupMode(v))
 
 // 仅文件模式：勾选文件整理
 
@@ -1361,7 +1390,7 @@ const orgVisibleTree = computed(() => {
   return rows
 })
 
-async function loadOrgDirs() {
+async function loadOrgDirs(force = false) {
   if (orgLoadingDirs.value) return
   orgLoadingDirs.value = true
   try {
@@ -1373,11 +1402,11 @@ async function loadOrgDirs() {
       orgActiveDir.value = orgRootDirs.value[0]
       // 自动展开一级子目录，并加载第一个根下的音频
       for (const root of orgRootDirs.value.slice(0, 2)) {
-        await ensureOrgChildren(root)
+        await ensureOrgChildren(root, force)
         if (orgGetTreeEntry(root).loaded) orgExpanded.value.add(root)
       }
       orgExpanded.value = new Set(orgExpanded.value)
-      await loadOrgFiles(orgActiveDir.value)
+      await loadOrgFiles(orgActiveDir.value, force)
     }
   } catch (e) {
     alert(e.message || '加载目录失败')
@@ -1386,15 +1415,17 @@ async function loadOrgDirs() {
   }
 }
 
-async function ensureOrgChildren(dirPath) {
+async function ensureOrgChildren(dirPath, force = false) {
   const cached = orgGetTreeEntry(dirPath)
-  if (cached.loaded || cached.loading) return
+  if (cached.loaded || cached.loading) {
+    if (!force) return
+  }
   orgTreeCache.value = {
     ...orgTreeCache.value,
     [dirPath]: { ...cached, loading: true },
   }
   try {
-    const res = await api.tag.listDir(dirPath)
+    const res = await api.tag.listDir(dirPath, { force })
     const data = res.data || {}
     orgTreeCache.value = {
       ...orgTreeCache.value,
@@ -1428,9 +1459,9 @@ async function selectOrgFolder(dirPath) {
   await loadOrgFiles(dirPath)
 }
 
-async function loadOrgFiles(dirPath) {
+async function loadOrgFiles(dirPath, force = false) {
   try {
-    const res = await api.tag.scan(dirPath, { recursive: true })
+    const res = await api.tag.scan(dirPath, { recursive: true, force })
     orgFiles.value = (Array.isArray(res.data) ? res.data : []).filter((f) => f.filePath)
   } catch (e) {
     orgFiles.value = []
@@ -1472,9 +1503,14 @@ async function startOrganize() {
   const modeLabel = organizeArtistMode.value === 'various'
     ? '多歌手进「群星」'
     : '多歌手取第一位（合唱归主唱）'
+  const groupLabel = organizeGroupMode.value === 'pinyin'
+    ? '目标目录/A-Z字母/歌手/专辑/歌曲'
+    : organizeGroupMode.value === 'fixed'
+      ? '目标目录/歌手/专辑/歌曲'
+      : '跟随下载设置（拼音归类时按 A-Z 字母）'
   const ok = await appConfirm({
-    title: '按歌手整理',
-    message: `将 ${scopeLabel} 中的歌曲迁移到：\n${target}\n\n结构：目标目录/专辑艺术家/专辑/歌曲\n归属：${modeLabel}`,
+    title: '整理文件',
+    message: `将 ${scopeLabel} 中的歌曲迁移到：\n${target}\n\n结构：${groupLabel}\n归属：${modeLabel}`,
     hint: '建议先备份重要文件。此操作会物理移动文件。',
     confirmText: '开始整理',
   })
@@ -1486,6 +1522,7 @@ async function startOrganize() {
       scope: 'files',
       filePaths,
       artistMode: organizeArtistMode.value,
+      groupMode: organizeGroupMode.value,
     })
     organizeResult.value = res?.data || {}
     alert(`整理完成：迁移 ${organizeResult.value.moved || 0} 首，跳过 ${organizeResult.value.skipped || 0} 首${organizeResult.value.failed ? `，失败 ${organizeResult.value.failed} 首` : ''}${organizeResult.value.cleanedDirs ? `，清理空目录 ${organizeResult.value.cleanedDirs} 个` : ''}`)
@@ -2082,6 +2119,11 @@ async function startOrganize() {
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 8px;
+}
+/* 大目录上千行时跳过视口外 <li> 的布局/绘制；不改变 DOM，全选/已选交互保持正常 */
+.org-file-list > li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 34px;
 }
 .org-file-label {
   display: flex;

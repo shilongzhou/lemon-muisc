@@ -133,9 +133,9 @@
               </template>
               <template v-else>
                 {{ selectedCard.count }} 首
-                <template v-if="canEditSelected && isImportedSelected">
+                <template v-if="canEditSelected">
                   · 本地 {{ trackOrigins.local }} / 网络 {{ trackOrigins.online }}
-                  <template v-if="lastRemoteSyncLabel"> · {{ lastRemoteSyncLabel }}</template>
+                  <template v-if="isImportedSelected && lastRemoteSyncLabel"> · {{ lastRemoteSyncLabel }}</template>
                 </template>
                 <template v-else-if="onlineTrackCount">
                   · 可下载 {{ onlineTrackCount }} 首
@@ -229,7 +229,7 @@
               @click="castBatch"
             >{{ castBusy ? '加入中…' : (selectedCount ? `加入投屏 (${selectedCount})` : '全部加入投屏') }}</button>
             <button
-              v-if="canEditSelected && isImportedSelected"
+              v-if="canEditSelected"
               class="btn-ghost btn-sm"
               :disabled="syncingLocal"
               @click="syncLocal"
@@ -562,7 +562,7 @@
               @click="castBatch"
             >{{ castBusy ? '加入中…' : (selectedCount ? `加入投屏 (${selectedCount})` : '全部加入投屏') }}</button>
             <button
-              v-if="canEditSelected && isImportedSelected"
+              v-if="canEditSelected"
               class="btn-ghost btn-sm"
               :disabled="syncingLocal"
               @click="syncLocal"
@@ -901,7 +901,7 @@ import {
   isCustomPlaylist,
   isImportedPlaylist,
   getCustomPlaylist,
-  syncPlaylistLocalTracks,
+  syncPlaylistLocalTracksFull,
   refreshImportedPlaylistFromNetwork,
   countPlaylistTrackOrigins,
   snapshotToPlayTrack,
@@ -1991,7 +1991,7 @@ async function syncLocal() {
     if (!libraryScanned.value) {
       await scanLibrary(api, { resync: true })
     }
-    const { matched } = syncPlaylistLocalTracks(selectedId.value)
+    const { matched } = await syncPlaylistLocalTracksFull(selectedId.value, api)
     if (matched > 0) showToast(`已匹配本地 ${matched} 首`, 'success')
     else showToast('未发现新的本地匹配', 'info')
   } catch (e) {
