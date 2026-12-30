@@ -28,6 +28,7 @@ import { resolvePathByTrackId } from '../utils/libraryCache.js'
 import { ensureApePlayWav } from '../utils/apePlay.js'
 import { buildMusicCdnHeaders } from '../utils/musicCdnHeaders.js'
 import { ensureSmoothPlayAac, canSmoothOrRepairTranscode, warmSmoothPlayAac } from '../utils/smoothPlay.js'
+import { m4aNeedsBrowserTranscode } from '../utils/audioFormat.js'
 import { ensureDlnaPlayMp3 } from '../utils/dlnaTranscode.js'
 import {
   getDlnaCastSlot,
@@ -38,8 +39,6 @@ import {
 } from '../utils/dlnaCastMedia.js'
 import { isPlatformEnabled } from '../utils/enabledPlatforms.js'
 import { AVAILABLE_SOURCES } from '../musicSdk.js'
-import { getEpisodeForUser } from '../utils/podcastStore.js'
-import { getStationForUser, resolveStreamUrl } from '../utils/radioStore.js'
 
 export const playRouter = Router()
 
@@ -143,27 +142,6 @@ function httpError(status, message, extra = {}) {
 export async function resolvePlayStreamRel(req) {
   const body = req.body || {}
   const { songId, source, quality, sourceApiId, skipSourceIds, refresh } = body
-  const podcastEpisodeId = String(body.podcastEpisodeId || body.episodeId || '').trim()
-  if (source === 'podcast' || podcastEpisodeId) {
-    const ep = getEpisodeForUser(req.user?.id, podcastEpisodeId || String(body.id || '').trim())
-    if (!ep?.audioUrl) throw httpError(404, '播客节目不存在', { code: 'PODCAST_NOT_FOUND' })
-    return { rel: wrapPlayUrl(ep.audioUrl, 'podcast'), extra: { podcast: true } }
-  }
-  const radioStationId = String(body.radioStationId || '').trim()
-  if (source === 'radio' || radioStationId) {
-    const station = getStationForUser(req.user?.id, radioStationId || String(body.id || '').trim())
-    // 允许未收藏的公共台：用请求里的 streamUrl/url 直播放（与先收藏再播等价的取链路径）
-    const directUrl = String(body.streamUrl || body.url || '').trim()
-    const rawUrl = String(station?.url || directUrl || '').trim()
-    if (!rawUrl) throw httpError(404, '电台不存在', { code: 'RADIO_NOT_FOUND' })
-    let streamUrl = rawUrl
-    try {
-      streamUrl = await resolveStreamUrl(rawUrl)
-    } catch (e) {
-      throw httpError(400, e?.message || '电台流解析失败', { code: 'RADIO_RESOLVE_FAILED' })
-    }
-    return { rel: wrapPlayUrl(streamUrl, 'radio'), extra: { radio: true, live: true } }
-  }
   const libraryTrackId = pickLibraryTrackId(body)
   const localFilePath = resolveLocalFilePath(body)
   if (libraryTrackId && !localFilePath) {
@@ -180,7 +158,8 @@ export async function resolvePlayStreamRel(req) {
       : path.resolve(localFilePath)
     const localExt = path.extname(resolvedLocal).toLowerCase()
     const forceDsdSmooth = isDsdExt(localExt)
-    const wantSmooth = forceDsdSmooth || (Boolean(body.smooth)
+    const forceM4aSmooth = m4aNeedsBrowserTranscode(resolvedLocal)
+    const wantSmooth = forceDsdSmooth || forceM4aSmooth || (Boolean(body.smooth)
       && canSmoothOrRepairTranscode(resolvedLocal)
       && localExt !== '.ape')
     const tid = String(libraryTrackId || '').trim()
@@ -277,8 +256,6 @@ function pickLibraryTrackId(body = {}) {
   }
   const src = String(body.source || '').trim()
   if (src && src !== 'local') return ''
-  if (body.podcastEpisodeId || body.episodeId) return ''
-  if (body.radioStationId || src === 'radio') return ''
   return id
 }
 
@@ -433,8 +410,9 @@ function wantsDlnaHeaders(req) {
   return /DLNA|UPnP|Intel Micro|Portable SDK|Linux\/.*UPnP| Lavf|ffmpeg|MiTV|hyperDLNA|AirKan/i.test(ua)
 }
 
-function applyRangeOrFull(res, req, filePath, mime) {
-  const stat = fs.statSync(filePath)
+async function applyRangeOrFull(res, req, filePath, mime) {
+  // 慢速网盘挂载上 statSync 可能阻塞主线程，改为异步 stat
+  const stat = await fs.promises.stat(filePath)
   const total = stat.size
   const range = req.headers.range
   setLocalStreamHeaders(res, req)
@@ -485,7 +463,7 @@ function pipeLocalFile(res, filePath, { start = 0, end } = {}) {
   stream.pipe(res)
 }
 
-function localPlayHandler(req, res) {
+async function localPlayHandler(req, res) {
   try {
     const filePath = resolveStreamLocalFile(req)
     if (!filePath) {
@@ -498,8 +476,19 @@ function localPlayHandler(req, res) {
     }
 
     const resolved = path.resolve(mapToContainerPath(filePath) || filePath)
-    const exists = fs.existsSync(resolved) ? resolved : path.resolve(filePath)
-    const ext = path.extname(exists).toLowerCase()
+    // 网盘挂载上 existsSync 会阻塞主线程，全部改异步探测
+    let exists = resolved
+    try {
+      await fs.promises.access(resolved)
+    } catch {
+      exists = path.resolve(filePath)
+      try {
+        await fs.promises.access(exists)
+      } catch {
+        exists = ''
+      }
+    }
+    const ext = path.extname(exists || filePath).toLowerCase()
     if (ext === '.ape') {
       logPlayError('local', req, 'APE 需转码后播放', { status: 415, filePath: exists, ext })
       return res.status(415).json({
@@ -512,13 +501,37 @@ function localPlayHandler(req, res) {
         error: 'DSD（DSF/DFF）需转码后播放，请使用 /api/play/local-smooth 或重新获取播放链接',
       })
     }
-    if (!fs.existsSync(exists)) {
-      logPlayError('local', req, '本地文件不存在', { status: 404, filePath: exists, ext, exists: false })
+    if (!exists) {
+      logPlayError('local', req, '本地文件不存在', { status: 404, filePath, ext, exists: false })
       return res.status(404).json({ error: '本地文件不存在', code: 'FILE_NOT_FOUND' })
     }
 
+    // ALAC / 杜比 Atmos 等：浏览器无法直出，自动转 AAC（与 /local-smooth 同缓存）
+    if (m4aNeedsBrowserTranscode(exists)) {
+      if (!canSmoothOrRepairTranscode(exists)) {
+        logPlayError('local', req, 'M4A 编码需转码但格式不支持', { status: 415, filePath: exists, ext })
+        return res.status(415).json({
+          error: '该 M4A 含浏览器无法解码的音频（如 ALAC/杜比），请改用转码播放',
+          code: 'NEED_SMOOTH',
+        })
+      }
+      try {
+        const aacPath = await ensureSmoothPlayAac(exists)
+        return applyRangeOrFull(res, req, aacPath, 'audio/mp4')
+      } catch (e) {
+        logPlayError('local', req, e, { status: 415, filePath: exists, ext })
+        if (!res.headersSent) {
+          return res.status(415).json({
+            error: formatUserError(e, '该 M4A 需转码后播放，但转码失败'),
+            code: 'NEED_SMOOTH',
+          })
+        }
+        return
+      }
+    }
+
     const mime = AUDIO_MIME[ext] || 'application/octet-stream'
-    applyRangeOrFull(res, req, exists, mime)
+    await applyRangeOrFull(res, req, exists, mime)
   } catch (e) {
     logPlayError('local', req, e, { status: 500 })
     if (!res.headersSent) {
@@ -547,7 +560,7 @@ async function localApeHandler(req, res) {
     }
 
     const wavPath = await ensureApePlayWav(exists)
-    applyRangeOrFull(res, req, wavPath, 'audio/wav')
+    await applyRangeOrFull(res, req, wavPath, 'audio/wav')
   } catch (e) {
     logPlayError('local-ape', req, e, { status: 500 })
     if (!res.headersSent) {
@@ -580,7 +593,7 @@ async function localSmoothHandler(req, res) {
     }
 
     const aacPath = await ensureSmoothPlayAac(exists)
-    applyRangeOrFull(res, req, aacPath, 'audio/mp4')
+    await applyRangeOrFull(res, req, aacPath, 'audio/mp4')
   } catch (e) {
     logPlayError('local-smooth', req, e, { status: 500 })
     if (!res.headersSent) {
@@ -616,7 +629,7 @@ async function localDlnaMp3Handler(req, res) {
     } else {
       mime = 'audio/mpeg'
     }
-    applyRangeOrFull(res, req, out, mime)
+    await applyRangeOrFull(res, req, out, mime)
   } catch (e) {
     logPlayError('dlna-mp3', req, e, { status: 500 })
     if (!res.headersSent) {
@@ -639,7 +652,7 @@ async function castAudioHandler(req, res) {
     }
 
     if (slot.preparedMp3 && fs.existsSync(slot.preparedMp3)) {
-      return applyRangeOrFull(res, req, slot.preparedMp3, 'audio/mpeg')
+      return await applyRangeOrFull(res, req, slot.preparedMp3, 'audio/mpeg')
     }
     if (slot.localPath) {
       const resolved = path.resolve(mapToContainerPath(slot.localPath) || slot.localPath)
@@ -649,7 +662,7 @@ async function castAudioHandler(req, res) {
       if (path.extname(exists).toLowerCase() !== '.mp3') {
         out = await ensureDlnaPlayMp3(exists)
       }
-      return applyRangeOrFull(res, req, out, 'audio/mpeg')
+      return await applyRangeOrFull(res, req, out, 'audio/mpeg')
     }
 
     const remote = resolveCastRemoteUrl(slot)

@@ -61,7 +61,7 @@ function entryLooksLikeFile(entry, fullPath) {
  * 快速递归列出音频文件（迭代扫描，避免深层目录栈溢出）
  * maxFiles 默认 30 万：旧默认 5 万会截断大曲库入库（实测可超 14 万）
  */
-export function listAudioFiles(rootDir, { maxDepth = Infinity, maxFiles = 300000 } = {}) {
+export function listAudioFiles(rootDir, { maxDepth = Infinity, maxFiles = 300000, onDir = null } = {}) {
   const files = []
   const errors = []
   if (!rootDir) {
@@ -80,6 +80,11 @@ export function listAudioFiles(rootDir, { maxDepth = Infinity, maxFiles = 300000
   while (stack.length && files.length < maxFiles) {
     const { dir, depth } = stack.pop()
     if (depth > maxDepth) continue
+
+    // 记录目录 mtime 供增量快照使用（stat 极快，不增加 readdir 负担）
+    if (typeof onDir === 'function') {
+      try { onDir(dir, fs.statSync(dir).mtimeMs || 0) } catch {}
+    }
 
     let entries
     try {
@@ -136,8 +141,12 @@ listAudioFiles.lastErrors = []
 /**
  * 异步版枚举：规则与 listAudioFiles 一致；目录仍用同步 readdir（NAS 小文件并发 promise 更慢），
  * 每处理约 32 个目录让出一次事件循环，避免大库堵死 HTTP（#60）。
+ *
+ * 关键教训（OS20 WebDAV 慢挂载实测）：对网盘/FUSE 挂载做并发 readdir/stat，会让多个
+ * 请求同时打到同一个 WebDAV 后端，反而把它打满——所有目录列举一起变慢甚至超时，
+ * 顶层 ls 都要数秒。串行 + 定期让出才是上游验证过的方案。
  */
-export async function listAudioFilesAsync(rootDir, { maxDepth = Infinity, maxFiles = 300000 } = {}) {
+export async function listAudioFilesAsync(rootDir, { maxDepth = Infinity, maxFiles = 300000, onDir = null } = {}) {
   const files = []
   const errors = []
   const yieldNow = () => new Promise((resolve) => setImmediate(resolve))
@@ -158,6 +167,11 @@ export async function listAudioFilesAsync(rootDir, { maxDepth = Infinity, maxFil
   while (stack.length && files.length < maxFiles) {
     const { dir, depth } = stack.pop()
     if (depth > maxDepth) continue
+
+    // 记录目录 mtime 供增量快照使用（stat 极快，不增加 readdir 负担）
+    if (typeof onDir === 'function') {
+      try { onDir(dir, fs.statSync(dir).mtimeMs || 0) } catch {}
+    }
 
     let entries
     try {
@@ -313,6 +327,113 @@ export function probeDir(dirPath) {
     result.sampleNames = entries.slice(0, 8).map((e) => e.name + (e.isDirectory() ? '/' : ''))
     const listed = listDirEntries(dirPath)
     result.audioCount = listed.audioFiles.length
+  } catch (e) {
+    result.error = e.message
+  }
+
+  return result
+}
+
+/**
+ * listDirEntries 的异步版本：全部使用 fs.promises，避免慢挂载阻塞主线程。
+ * 供标签编辑目录树、单次目录扫描等交互式接口使用。
+ */
+export async function listDirEntriesAsync(dirPath) {
+  const dirs = []
+  const audioFiles = []
+  let error = ''
+
+  if (!dirPath) return { dirs, audioFiles, error: '路径为空' }
+
+  let entries
+  try {
+    entries = await fs.promises.readdir(dirPath, { withFileTypes: true })
+  } catch (e) {
+    return { dirs, audioFiles, error: e.message }
+  }
+
+  for (const entry of entries) {
+    const fullPath = path.join(dirPath, entry.name)
+    if (entry.isDirectory() && !entry.isSymbolicLink()) {
+      if (!shouldSkipDirectory(entry.name, fullPath)) {
+        dirs.push({ name: entry.name, path: fullPath })
+      }
+      continue
+    }
+    if (entry.isSymbolicLink()) {
+      try {
+        const st = await fs.promises.stat(fullPath)
+        if (st.isDirectory()) {
+          if (!shouldSkipDirectory(entry.name, fullPath)) {
+            dirs.push({ name: entry.name, path: fullPath })
+          }
+          continue
+        }
+        if (st.isFile() && isAudioName(entry.name) && !isTransientOrCacheName(entry.name)) {
+          audioFiles.push(fullPath)
+        }
+      } catch (e) {
+        error = error || e.message
+      }
+      continue
+    }
+    let looksLikeFile = entry.isFile()
+    if (!looksLikeFile && entry.isDirectory() === false) {
+      try {
+        looksLikeFile = (await fs.promises.stat(fullPath)).isFile()
+      } catch {}
+    }
+    if (looksLikeFile && isAudioName(entry.name) && !isTransientOrCacheName(entry.name)) {
+      audioFiles.push(fullPath)
+    }
+  }
+
+  dirs.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+  audioFiles.sort((a, b) => a.localeCompare(b, 'zh-CN'))
+  return { dirs, audioFiles, error }
+}
+
+/** probeDir 的异步版本：用于路径探测类接口，慢挂载不会卡住整个服务 */
+export async function probeDirAsync(dirPath, { countAudio = true } = {}) {
+  const result = {
+    path: dirPath,
+    exists: false,
+    readable: false,
+    isDirectory: false,
+    entryCount: 0,
+    audioCount: 0,
+    sampleNames: [],
+    error: '',
+  }
+
+  if (!dirPath) {
+    result.error = '路径为空'
+    return result
+  }
+
+  try {
+    const st = await fs.promises.stat(dirPath)
+    result.exists = true
+    result.isDirectory = st.isDirectory()
+    if (!st.isDirectory()) {
+      result.error = '不是目录'
+      return result
+    }
+  } catch (e) {
+    result.error = e.message
+    return result
+  }
+
+  try {
+    const entries = await fs.promises.readdir(dirPath, { withFileTypes: true })
+    result.readable = true
+    result.entryCount = entries.length
+    result.sampleNames = entries.slice(0, 8).map((e) => e.name + (e.isDirectory() ? '/' : ''))
+    // countAudio=false 时跳过第二次完整 readdir：网盘慢挂载上这一步会拖垮列表接口
+    if (countAudio) {
+      const listed = await listDirEntriesAsync(dirPath)
+      result.audioCount = listed.audioFiles.length
+    }
   } catch (e) {
     result.error = e.message
   }

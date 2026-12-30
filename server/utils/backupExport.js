@@ -1,5 +1,4 @@
 import { getDB } from '../db.js'
-import { listFeeds } from './podcastStore.js'
 
 function stampDate() {
   return new Date().toISOString().slice(0, 10)
@@ -39,29 +38,6 @@ export function buildSourcesExportPayload() {
       version: 1,
       exportedAt: new Date().toISOString(),
       data: { sources },
-    },
-  }
-}
-
-/** 单用户播客订阅导出，格式与备份导入的 data.podcastFeeds 兼容 */
-export function buildPodcastExportPayload(userId) {
-  const podcastFeeds = listFeeds(userId).map((f) => ({
-    id: f.id,
-    url: f.url,
-    title: f.title || '',
-    author: f.author || '',
-    imageUrl: f.imageUrl || '',
-    imageCustom: Boolean(f.imageCustom),
-    siteUrl: f.siteUrl || '',
-  }))
-  return {
-    filename: `lemon-podcasts-${stampDate()}.json`,
-    payload: {
-      app: 'lemon-music',
-      type: 'podcast-backup',
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      data: { podcastFeeds },
     },
   }
 }

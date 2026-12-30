@@ -31,7 +31,6 @@ const PREFIX_MAP = [
   ['/playlist', 'playlist'],
   ['/library', 'library'],
   ['/discover', 'discover'],
-  ['/podcasts', 'podcast'],
   ['/dlna', 'dlna'],
   ['/album', 'album'],
   ['/settings', 'settings'],

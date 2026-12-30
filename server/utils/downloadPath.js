@@ -1,6 +1,7 @@
 import path from 'path'
 import { splitArtists } from './artistTag.js'
 import { isPlaceholderName } from './filenameParse.js'
+import { pinyinInitial } from './pinyinInitial.js'
 
 export function sanitizePathSegment(name) {
   return String(name || '').replace(/[\\/:*?"<>|]/g, '_').trim()
@@ -25,7 +26,7 @@ function usablePathSegment(raw) {
 
 export function resolveDownloadGroupMode(settings = {}) {
   const mode = String(settings['download.savePathGroupBy'] || '').trim()
-  if (mode === 'artist' || mode === 'album' || mode === 'artist-album') return mode
+  if (mode === 'artist' || mode === 'album' || mode === 'artist-album' || mode === 'pinyin') return mode
   if (settings['download.isSavePathGroupByListName'] === 'true') return 'album'
   return 'none'
 }
@@ -34,10 +35,20 @@ function resolveGroupMode(settings = {}) {
   return resolveDownloadGroupMode(settings)
 }
 
-/** 多歌手归档到群星；单歌手取唯一署名（占位歌手视为无） */
-function pickArtistSegment(task = {}) {
+/**
+ * 多歌手归属模式：与「文件管理 → 整理 → 多歌手归属」同一口径。
+ *   primary = 取第一位歌手（合唱归主唱专辑，推荐）
+ *   various = 多歌手归档到「群星 (Various Artists)」（旧行为，默认）
+ * 设置项 download.artistGroupMode，缺省 various 保持老行为不影响已有配置。
+ */
+export function resolveDownloadArtistMode(settings = {}) {
+  return String(settings['download.artistGroupMode'] || '').trim() === 'primary' ? 'primary' : 'various'
+}
+
+/** 按归属模式挑选歌手目录段；单歌手始终取唯一署名（占位歌手视为无） */
+function pickArtistSegment(task = {}, settings = {}) {
   const artists = splitArtists(task.singer || task.albumArtist || '')
-  if (artists.length >= 2) return VARIOUS_ARTISTS_DIR
+  if (artists.length >= 2 && resolveDownloadArtistMode(settings) === 'various') return VARIOUS_ARTISTS_DIR
   const one = String(artists[0] || '').trim()
   if (!one || isPlaceholderName(one)) return ''
   return one
@@ -49,9 +60,9 @@ function pickAlbumSegment(task = {}) {
   return usablePathSegment(task.album || meta.album || '')
 }
 
-function pickGroupSegment(mode, task = {}) {
+function pickGroupSegment(mode, task = {}, settings = {}) {
   if (mode === 'album') return pickAlbumSegment(task)
-  if (mode === 'artist') return pickArtistSegment(task)
+  if (mode === 'artist') return pickArtistSegment(task, settings)
   return ''
 }
 
@@ -134,8 +145,21 @@ export function resolveDownloadGroupDir(savePath, settings, task) {
 
   const mode = resolveGroupMode(settings)
 
+  if (mode === 'pinyin') {
+    // 拼音归类：歌手名拼音首字母大写 / 歌手 / 专辑；只影响新下载，不搬动已有文件
+    // 多歌手归属 various 时用简短的「群星」（Q），primary 时用第一位歌手；无歌手归 other
+    const rawArtist = pickArtistSegment(task, settings)
+    const artist = rawArtist === VARIOUS_ARTISTS_DIR ? '群星' : usablePathSegment(rawArtist)
+    const album = pickAlbumSegment(task)
+    const initial = artist ? pinyinInitial(artist) : 'other'
+    const segs = [initial]
+    if (artist) segs.push(artist)
+    if (album) segs.push(album)
+    return joinDownloadGroupSegments(base, segs)
+  }
+
   if (mode === 'artist-album') {
-    const artist = usablePathSegment(pickArtistSegment(task))
+    const artist = usablePathSegment(pickArtistSegment(task, settings))
     const album = pickAlbumSegment(task)
     // 有专辑无歌手：仍按专辑落一层，避免再落到「未知专辑」
     if (artist && album) return joinDownloadGroupSegments(base, [artist, album])
@@ -144,7 +168,7 @@ export function resolveDownloadGroupDir(savePath, settings, task) {
     return base
   }
 
-  const segment = usablePathSegment(pickGroupSegment(mode, task))
+  const segment = usablePathSegment(pickGroupSegment(mode, task, settings))
   if (!segment) return base
   return joinDownloadGroupSegments(base, [segment])
 }

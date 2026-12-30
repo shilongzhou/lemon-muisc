@@ -57,6 +57,7 @@ import { readEmbeddedCover } from '../meta.js'
 import { getLibraryUserData, setItemRating, setLibraryUserData } from '../utils/libraryUserData.js'
 import { notifyLibraryUserDataChanged } from '../utils/libraryNotify.js'
 import { ensureDlnaPlayMp3 } from '../utils/dlnaTranscode.js'
+import { m4aNeedsBrowserTranscode } from '../utils/audioFormat.js'
 import { getLibraryScanStatus, startLibraryScanJob } from '../utils/libraryScanJob.js'
 import {
   artistFavoriteIdentityKeys,
@@ -96,34 +97,6 @@ import {
   streamOnlineTrack,
   toChildOnlineSong,
 } from '../utils/subsonicOnline.js'
-import {
-  coverArtForPodcast,
-  createBookmark,
-  createPodcastChannel,
-  deleteBookmark,
-  deletePodcastChannel,
-  getPodcastChannel,
-  getPodcastEpisodeChild,
-  isPodcastChannelId,
-  isPodcastEpisodeId,
-  listBookmarks,
-  listNewestPodcastEpisodes,
-  listPodcastChannels,
-  refreshPodcastChannels,
-  streamPodcastEpisode,
-} from '../utils/subsonicPodcast.js'
-import {
-  coverArtForInternetRadio,
-  createInternetRadioStation,
-  deleteInternetRadioStation,
-  getPublicRadioStations,
-  isInternetRadioId,
-  isPublicRadioId,
-  listInternetRadioStations,
-  searchPublicRadioStations,
-  streamInternetRadio,
-  updateInternetRadioStation,
-} from '../utils/subsonicRadio.js'
 import { findLyricsByArtistTitle, lyricsListForSongId } from '../utils/subsonicLyrics.js'
 import { fetchTrackLyric } from '../utils/trackMeta.js'
 import { lookupArtistBioByName } from '../utils/artistBio.js'
@@ -137,7 +110,6 @@ import {
   avatarUpdatedAtMs,
 } from '../utils/userAvatar.js'
 import { findUserByUsername } from '../utils/auth.js'
-import { queryMoodCatalog, queryMoodSongsPage } from '../utils/moodCatalog.js'
 
 export const subsonicRouter = Router()
 
@@ -197,10 +169,12 @@ const SUBSONIC_OPTIONAL_TRANSCODE_EXTS = new Set([
   '.flac', '.wav', '.aiff', '.aif', '.ape', '.dsf', '.dff', '.wv', '.tak',
 ])
 
-function shouldTranscodeLocal(ext, params = {}) {
+function shouldTranscodeLocal(ext, params = {}, filePath = '') {
   const format = String(params.format || '').toLowerCase()
   const maxBitRate = Number(params.maxBitRate) || 0
   if (SUBSONIC_FORCE_TRANSCODE_EXTS.has(ext)) return true
+  // ALAC / 杜比 M4A：多数客户端与浏览器无法直出
+  if (filePath && m4aNeedsBrowserTranscode(filePath)) return true
   if (format === 'mp3' || format === 'raw') return format === 'mp3'
   if (maxBitRate > 0 && maxBitRate < 500 && SUBSONIC_OPTIONAL_TRANSCODE_EXTS.has(ext)) return true
   return false
@@ -214,12 +188,13 @@ async function streamLocalFile(req, res, filePath) {
   }
   const params = mergeParams(req)
   const ext = path.extname(exists).toLowerCase()
-  if (shouldTranscodeLocal(ext, params)) {
+  const forceM4a = m4aNeedsBrowserTranscode(exists)
+  if (shouldTranscodeLocal(ext, params, exists)) {
     try {
       exists = await ensureDlnaPlayMp3(exists)
     } catch (e) {
       console.warn('[subsonic] transcode', e?.message || e)
-      if (SUBSONIC_FORCE_TRANSCODE_EXTS.has(ext)) {
+      if (SUBSONIC_FORCE_TRANSCODE_EXTS.has(ext) || forceM4a) {
         return sendSubsonicError(res, req, 0, e?.message || 'Transcode failed')
       }
     }
@@ -747,11 +722,6 @@ const handlers = {
 
   async getSong(req, res) {
     const id = String(mergeParams(req).id || '')
-    if (isPodcastEpisodeId(id)) {
-      const song = getPodcastEpisodeChild(req.user.id, id)
-      if (!song) return sendSubsonicError(res, req, 70, 'Song not found')
-      return sendSubsonicOk(res, req, { song })
-    }
     if (isOnlineTrackId(id)) {
       const key = parseOnlineTrackId(id)
       if (!key) return sendSubsonicError(res, req, 70, 'Song not found')
@@ -1057,16 +1027,6 @@ const handlers = {
 
   async stream(req, res) {
     const id = String(mergeParams(req).id || '')
-    if (isPodcastEpisodeId(id)) {
-      const result = await streamPodcastEpisode(req, res, id)
-      if (result?.ok) return undefined
-      return sendSubsonicError(res, req, result?.code || 70, result?.message || 'Song not found')
-    }
-    if (isInternetRadioId(id) || isPublicRadioId(id)) {
-      const result = await streamInternetRadio(req, res, id)
-      if (result?.ok) return undefined
-      return sendSubsonicError(res, req, result?.code || 70, result?.message || 'Station not found')
-    }
     if (isOnlineTrackId(id)) {
       const result = await streamOnlineTrack(req, res, id)
       if (result?.ok) return undefined
@@ -1093,22 +1053,6 @@ const handlers = {
       res.set('Cache-Control', cacheControl)
       res.type(out.mime || 'image/jpeg')
       return res.send(out.buffer)
-    }
-    if (isPodcastChannelId(id) || isPodcastEpisodeId(id)) {
-      try {
-        const cover = await coverArtForPodcast(req.user.id, id, params.size)
-        return await sendCover(cover)
-      } catch {
-        return res.status(404).end()
-      }
-    }
-    if (isInternetRadioId(id) || isPublicRadioId(id)) {
-      try {
-        const cover = await coverArtForInternetRadio(req.user.id, id, params.size)
-        return await sendCover(cover)
-      } catch {
-        return res.status(404).end()
-      }
     }
     if (isOnlineTrackId(id) || isOnlineAlbumId(id) || isOnlineArtistId(id)) {
       try {
@@ -1779,7 +1723,6 @@ const handlers = {
         playlistRole: true,
         coverArtRole: true,
         commentRole: false,
-        podcastRole: true,
         streamRole: true,
         jukeboxRole: false,
         shareRole: false,
@@ -1789,68 +1732,6 @@ const handlers = {
         folder: listMusicFolders(target.id).map((f) => f.id),
       },
     })
-  },
-
-  /**
-   * 柠檬扩展 getMoodMap：情绪分类 + 标签（含歌曲数）
-   * OpenSubsonic 扩展名 moodMap
-   */
-  getMoodMap(req, res) {
-    const dirs = userMusicDirs(req.user.id)
-    const catalog = queryMoodCatalog({ dirs })
-    return sendSubsonicOk(res, req, {
-      moodMap: {
-        analyzedCount: catalog.analyzedCount,
-        category: catalog.categories.map((c) => ({
-          id: c.id,
-          name: c.name,
-          songCount: c.songCount,
-        })),
-        tag: catalog.tags.map((t) => ({
-          id: t.id,
-          name: t.name,
-          songCount: t.songCount,
-        })),
-      },
-    })
-  },
-
-  /**
-   * 柠檬扩展 getMoodSongs：按分类或标签分页取曲
-   * 参数：category 或 tag（二选一）、offset、size
-   */
-  getMoodSongs(req, res) {
-    const params = mergeParams(req)
-    const category = String(params.category || '').trim()
-    const tag = String(params.tag || '').trim()
-    const offset = Number.parseInt(params.offset, 10)
-    const size = Number.parseInt(params.size, 10)
-    try {
-      const page = queryMoodSongsPage({
-        category,
-        tag,
-        offset: Number.isFinite(offset) ? offset : 0,
-        size: Number.isFinite(size) ? size : 50,
-        dirs: userMusicDirs(req.user.id),
-      })
-      const songs = withUserRatings(
-        req.user.id,
-        page.items.map((t) => toChildSong(t)),
-      )
-      return sendSubsonicOk(res, req, {
-        moodSongs: {
-          category: page.category || undefined,
-          tag: page.tag || undefined,
-          offset: page.offset,
-          size: page.size,
-          total: page.total,
-          song: songs,
-        },
-      })
-    } catch (e) {
-      const code = Number(e?.code) || 0
-      return sendSubsonicError(res, req, code || 0, e?.message || 'getMoodSongs failed')
-    }
   },
 
   /**
@@ -2206,247 +2087,6 @@ handlers.startScan = (req, res) => {
       count: Number(st.trackCount || st.scanned || 0),
     },
   })
-}
-
-handlers.getPodcasts = (req, res) => {
-  const params = mergeParams(req)
-  const includeEpisodes = String(params.includeEpisodes ?? 'true').toLowerCase() !== 'false'
-  const id = String(params.id || '').trim()
-  if (id) {
-    const channel = getPodcastChannel(req.user.id, id)
-    if (!channel) return sendSubsonicError(res, req, 70, 'Podcast not found')
-    return sendSubsonicOk(res, req, { podcasts: { channel: [channel] } })
-  }
-  const channel = listPodcastChannels(req.user.id, { includeEpisodes })
-  return sendSubsonicOk(res, req, { podcasts: { channel } })
-}
-
-/** OpenSubsonic 扩展：按单集 id 返回 podcastEpisode（见 getOpenSubsonicExtensions → getPodcastEpisode） */
-handlers.getPodcastEpisode = (req, res) => {
-  const id = String(mergeParams(req).id || '').trim()
-  if (!id) return sendSubsonicError(res, req, 10, 'Required parameter is missing: id')
-  const podcastEpisode = getPodcastEpisodeChild(req.user.id, id)
-  if (!podcastEpisode) return sendSubsonicError(res, req, 70, 'Podcast episode not found')
-  return sendSubsonicOk(res, req, { podcastEpisode })
-}
-
-handlers.getNewestPodcasts = (req, res) => {
-  const count = Number(mergeParams(req).count) || 20
-  const episode = listNewestPodcastEpisodes(req.user.id, count)
-  return sendSubsonicOk(res, req, { newestPodcasts: { episode } })
-}
-
-handlers.createPodcastChannel = async (req, res) => {
-  const url = String(mergeParams(req).url || '').trim()
-  if (!url) return sendSubsonicError(res, req, 10, 'Required parameter is missing: url')
-  try {
-    await createPodcastChannel(req.user.id, url)
-    return sendSubsonicOk(res, req, {})
-  } catch (e) {
-    return sendSubsonicError(res, req, 0, e?.message || 'Subscribe failed')
-  }
-}
-
-handlers.deletePodcastChannel = (req, res) => {
-  const id = String(mergeParams(req).id || '').trim()
-  if (!id) return sendSubsonicError(res, req, 10, 'Required parameter is missing: id')
-  const ok = deletePodcastChannel(req.user.id, id)
-  if (!ok) return sendSubsonicError(res, req, 70, 'Podcast not found')
-  return sendSubsonicOk(res, req, {})
-}
-
-handlers.refreshPodcasts = async (req, res) => {
-  const id = String(mergeParams(req).id || '').trim()
-  try {
-    await refreshPodcastChannels(req.user.id, id)
-    return sendSubsonicOk(res, req, {})
-  } catch (e) {
-    return sendSubsonicError(res, req, 0, e?.message || 'Refresh failed')
-  }
-}
-
-/** 柠檬播客为在线流，无需本地下载；接口占位成功即可 */
-handlers.downloadPodcastEpisode = (req, res) => sendSubsonicOk(res, req, {})
-handlers.deletePodcastEpisode = (req, res) => sendSubsonicOk(res, req, {})
-
-handlers.getBookmarks = (req, res) => {
-  const bookmark = listBookmarks(req.user.id)
-  return sendSubsonicOk(res, req, { bookmarks: { bookmark } })
-}
-
-handlers.createBookmark = (req, res) => {
-  const params = mergeParams(req)
-  const id = String(params.id || '').trim()
-  if (!id) return sendSubsonicError(res, req, 10, 'Required parameter is missing: id')
-  if (!isPodcastEpisodeId(id)) {
-    return sendSubsonicError(res, req, 70, 'Bookmark only supported for podcast episodes')
-  }
-  const position = Number(params.position) || 0
-  const comment = String(params.comment || '')
-  const bookmark = createBookmark(req.user.id, id, position, comment)
-  if (!bookmark) return sendSubsonicError(res, req, 70, 'Song not found')
-  return sendSubsonicOk(res, req, {})
-}
-
-handlers.deleteBookmark = (req, res) => {
-  const id = String(mergeParams(req).id || '').trim()
-  if (!id) return sendSubsonicError(res, req, 10, 'Required parameter is missing: id')
-  deleteBookmark(req.user.id, id)
-  return sendSubsonicOk(res, req, {})
-}
-
-/** OpenSubsonic / Subsonic 网络电台（映射柠檬「我的电台」） */
-handlers.getInternetRadioStations = (req, res) => {
-  const internetRadioStation = listInternetRadioStations(req.user.id)
-  return sendSubsonicOk(res, req, {
-    internetRadioStations: { internetRadioStation },
-  })
-}
-
-handlers.createInternetRadioStation = async (req, res) => {
-  const params = mergeParams(req)
-  const streamUrl = String(params.streamUrl || '').trim()
-  const name = String(params.name || '').trim()
-  const radioId = String(params.id || params.stationId || '').trim()
-  const stationUuid = String(
-    params.stationUuid || params.stationuuid || params.externalId || '',
-  ).trim().replace(/^rb-/i, '')
-    || (isPublicRadioId(radioId) ? String(radioId).slice(3) : '')
-  // 官方必填 streamUrl+name；柠檬扩展可用 id=rb-… / stationUuid 由服务端补全
-  if (!streamUrl && !stationUuid) {
-    return sendSubsonicError(res, req, 10, 'Required parameter is missing: streamUrl')
-  }
-  if (!name && !stationUuid) {
-    return sendSubsonicError(res, req, 10, 'Required parameter is missing: name')
-  }
-  try {
-    const payload = {
-      streamUrl,
-      name,
-      id: radioId || undefined,
-      stationUuid: stationUuid || undefined,
-    }
-    if (Object.prototype.hasOwnProperty.call(params, 'homepageUrl')) {
-      payload.homepageUrl = String(params.homepageUrl || '').trim()
-    }
-    {
-      const coverKeys = ['favicon', 'faviconUrl', 'cover', 'coverUrl', 'imageUrl']
-      const hitCover = coverKeys.find((k) => Object.prototype.hasOwnProperty.call(params, k))
-      if (hitCover) {
-        payload.favicon = String(params[hitCover] || '').trim()
-      }
-    }
-    if (params.tags) payload.tags = String(params.tags || '').trim()
-    if (params.source) payload.source = String(params.source || '').trim()
-    await createInternetRadioStation(req.user.id, payload)
-    import('../utils/autoUserBackup.js')
-      .then(({ scheduleAutoBackupAfterUserDataChange }) => scheduleAutoBackupAfterUserDataChange())
-      .catch(() => {})
-    return sendSubsonicOk(res, req, {})
-  } catch (e) {
-    return sendSubsonicError(res, req, 0, e?.message || 'Create internet radio station failed')
-  }
-}
-
-handlers.updateInternetRadioStation = async (req, res) => {
-  const params = mergeParams(req)
-  const id = String(params.id || '').trim()
-  const streamUrl = String(params.streamUrl || '').trim()
-  const name = String(params.name || '').trim()
-  if (!id) return sendSubsonicError(res, req, 10, 'Required parameter is missing: id')
-  if (!streamUrl) return sendSubsonicError(res, req, 10, 'Required parameter is missing: streamUrl')
-  if (!name) return sendSubsonicError(res, req, 10, 'Required parameter is missing: name')
-  try {
-    const payload = { id, streamUrl, name }
-    if (Object.prototype.hasOwnProperty.call(params, 'homepageUrl')) {
-      payload.homepageUrl = String(params.homepageUrl || '').trim()
-    }
-    // 封面图 URL：与 create 对称；兼容 cover / coverUrl / imageUrl / favicon / faviconUrl
-    const coverKeys = ['favicon', 'faviconUrl', 'cover', 'coverUrl', 'imageUrl']
-    const hitCover = coverKeys.find((k) => Object.prototype.hasOwnProperty.call(params, k))
-    if (hitCover) {
-      payload.favicon = String(params[hitCover] || '').trim()
-    }
-    if (Object.prototype.hasOwnProperty.call(params, 'tags')) {
-      payload.tags = String(params.tags || '').trim()
-    }
-    await updateInternetRadioStation(req.user.id, payload)
-    import('../utils/autoUserBackup.js')
-      .then(({ scheduleAutoBackupAfterUserDataChange }) => scheduleAutoBackupAfterUserDataChange())
-      .catch(() => {})
-    return sendSubsonicOk(res, req, {})
-  } catch (e) {
-    const msg = e?.message || 'Update internet radio station failed'
-    if (/不存在/.test(msg)) return sendSubsonicError(res, req, 70, msg)
-    return sendSubsonicError(res, req, 0, msg)
-  }
-}
-
-handlers.deleteInternetRadioStation = (req, res) => {
-  const id = String(mergeParams(req).id || '').trim()
-  if (!id) return sendSubsonicError(res, req, 10, 'Required parameter is missing: id')
-  const ok = deleteInternetRadioStation(req.user.id, id)
-  if (!ok) return sendSubsonicError(res, req, 70, 'Internet radio station not found')
-  import('../utils/autoUserBackup.js')
-    .then(({ scheduleAutoBackupAfterUserDataChange }) => scheduleAutoBackupAfterUserDataChange())
-    .catch(() => {})
-  return sendSubsonicOk(res, req, {})
-}
-
-/**
- * 柠檬扩展 getPublicRadioStations：公共目录快捷列表（Radio Browser）
- * OpenSubsonic 扩展名 radioBrowser
- * 参数：scope=hot|cn（默认 hot）；size（默认 40，最大 100）；offset（换页）
- */
-handlers.getPublicRadioStations = async (req, res) => {
-  const params = mergeParams(req)
-  const scope = String(params.scope || 'hot').toLowerCase() === 'cn' ? 'cn' : 'hot'
-  const size = Math.min(100, Math.max(1, Number(params.size || params.limit) || 40))
-  const offset = Math.max(0, Math.min(5000, Number(params.offset) || 0))
-  try {
-    const station = await getPublicRadioStations({ scope, size, offset })
-    return sendSubsonicOk(res, req, {
-      publicRadioStations: { station, scope, offset, count: station.length },
-    })
-  } catch (e) {
-    return sendSubsonicError(res, req, 0, e?.message || '公共目录加载失败')
-  }
-}
-
-/**
- * 柠檬扩展 searchPublicRadio：公共目录搜索
- * 参数：query / q、tag、countrycode / country、size / limit、offset
- */
-handlers.searchPublicRadio = async (req, res) => {
-  const params = mergeParams(req)
-  const query = String(params.query || params.q || params.name || '').trim()
-  const tag = String(params.tag || '').trim()
-  const countrycode = String(params.countrycode || params.cc || '').trim()
-  const country = String(params.country || '').trim()
-  const size = Math.min(100, Math.max(1, Number(params.size || params.limit) || 40))
-  const offset = Math.max(0, Math.min(5000, Number(params.offset) || 0))
-  try {
-    const station = await searchPublicRadioStations({
-      query,
-      tag,
-      countrycode,
-      country,
-      size,
-      offset,
-    })
-    return sendSubsonicOk(res, req, {
-      publicRadioStations: {
-        station,
-        query,
-        tag: tag || undefined,
-        countryCode: countrycode || undefined,
-        offset,
-        count: station.length,
-      },
-    })
-  } catch (e) {
-    return sendSubsonicError(res, req, 0, e?.message || '公共目录搜索失败')
-  }
 }
 
 /** 大小写不敏感查找 handler（箭头 / Astiga 会用 getMostplayedSongs 等） */

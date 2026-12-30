@@ -17,6 +17,184 @@ export function isM4aQuality(quality) {
   return q.includes('atmos') || q === 'm4a' || q === 'aac' || q.includes('dolby')
 }
 
+/** 浏览器 <audio> 通常无法直出的 ISO BMFF 编码 / 品牌 */
+const M4A_UNPLAYABLE_CODECS = new Set([
+  'alac', // Apple Lossless
+  'ec-3', // Dolby Digital Plus（Atmos 常用）
+  'ac-3', // Dolby Digital
+  'mlpa', // TrueHD
+  'dtsc', 'dtsh', 'dtse', 'dtsl', // DTS 族
+])
+const M4A_UNPLAYABLE_BRANDS = new Set(['dby1', 'db4h', 'db4a'])
+const M4A_CONTAINER_ATOMS = new Set([
+  'moov', 'trak', 'mdia', 'minf', 'stbl', 'stsd', 'mp4a', 'enca', 'wave',
+])
+
+function readAscii4(buf, offset) {
+  if (offset + 4 > buf.length) return ''
+  return buf.toString('ascii', offset, offset + 4)
+}
+
+/** 解析 ftyp 品牌，避免封面二进制误伤 */
+function readFtypBrands(buf) {
+  if (buf.length < 16 || readAscii4(buf, 4) !== 'ftyp') return []
+  const size = buf.readUInt32BE(0)
+  if (size < 16) return []
+  const end = Math.min(size, buf.length)
+  const brands = [readAscii4(buf, 8)]
+  for (let i = 16; i + 4 <= end; i += 4) {
+    brands.push(readAscii4(buf, i))
+  }
+  return brands.filter(Boolean)
+}
+
+/**
+ * 浅解析 ISO BMFF：只认「size + type」原子，不扫封面 JPEG 里的偶然四字节。
+ * moov 被截断时仍进入容器，避免大封面把 alac 挤出首包探测窗口。
+ */
+function findUnplayableM4aCodec(buf) {
+  const brands = readFtypBrands(buf)
+  for (const b of brands) {
+    if (M4A_UNPLAYABLE_BRANDS.has(b) || M4A_UNPLAYABLE_CODECS.has(b)) return b
+  }
+
+  const stack = [{ start: 0, end: buf.length, depth: 0 }]
+  while (stack.length) {
+    const { start, end, depth } = stack.pop()
+    if (depth > 12) continue
+    let i = start
+    while (i + 8 <= end) {
+      let size = buf.readUInt32BE(i)
+      const type = readAscii4(buf, i + 4)
+      let header = 8
+      if (size === 1) {
+        if (i + 16 > end) break
+        const high = buf.readUInt32BE(i + 8)
+        const low = buf.readUInt32BE(i + 12)
+        size = high > 0 ? (end - i) : low
+        header = 16
+      } else if (size === 0) {
+        size = end - i
+      }
+      if (size < header) break
+
+      const truncated = i + size > end
+      const boxEnd = truncated ? end : i + size
+
+      if (M4A_UNPLAYABLE_CODECS.has(type)) return type
+
+      if (M4A_CONTAINER_ATOMS.has(type)) {
+        let child = i + header
+        // stsd: version/flags(4) + entry_count(4)
+        if (type === 'stsd') child = Math.min(i + header + 8, boxEnd)
+        // mp4a/enca 样本描述：跳过固定头再看子原子（可能挂 wave/alac）
+        if (type === 'mp4a' || type === 'enca') child = Math.min(i + header + 28, boxEnd)
+        if (child < boxEnd) stack.push({ start: child, end: boxEnd, depth: depth + 1 })
+      }
+
+      // mdat 无编码信息；截断盒也无法再跳到下一兄弟
+      if (type === 'mdat' || truncated) break
+      i += size
+    }
+  }
+  return ''
+}
+
+function readFileSlice(filePath, offset, length) {
+  const buf = Buffer.alloc(length)
+  const fd = fs.openSync(filePath, 'r')
+  try {
+    const n = fs.readSync(fd, buf, 0, length, offset)
+    return n === length ? buf : buf.subarray(0, n)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+/** 按 ftyp 后的 moov 声明大小读全（含大内嵌封面），上限 2MB */
+function readM4aProbeBuffer(filePath, fileSize) {
+  const headLen = Math.min(fileSize, 64 * 1024)
+  const head = readFileSlice(filePath, 0, headLen)
+  let offset = 0
+  let sawMdatBeforeMoov = false
+  while (offset + 8 <= head.length) {
+    let boxSize = head.readUInt32BE(offset)
+    const type = readAscii4(head, offset + 4)
+    let header = 8
+    if (boxSize === 1) {
+      if (offset + 16 > head.length) break
+      const high = head.readUInt32BE(offset + 8)
+      const low = head.readUInt32BE(offset + 12)
+      boxSize = high > 0 ? (fileSize - offset) : low
+      header = 16
+    } else if (boxSize === 0) {
+      boxSize = fileSize - offset
+    }
+    if (boxSize < header) break
+
+    if (type === 'moov') {
+      const want = Math.min(boxSize, 2 * 1024 * 1024, fileSize - offset)
+      if (want <= head.length - offset) return head.subarray(offset, offset + want)
+      return readFileSlice(filePath, offset, want)
+    }
+    if (type === 'mdat') {
+      sawMdatBeforeMoov = true
+      break
+    }
+    if (offset + boxSize > head.length) break
+    offset += boxSize
+  }
+
+  // moov 在文件尾：扫最后 1MB
+  if (sawMdatBeforeMoov && fileSize > headLen) {
+    const tailLen = Math.min(fileSize, 1024 * 1024)
+    const tail = readFileSlice(filePath, fileSize - tailLen, tailLen)
+    const needle = Buffer.from('moov')
+    let idx = 0
+    while (idx >= 0) {
+      idx = tail.indexOf(needle, idx)
+      if (idx < 0) break
+      if (idx >= 4) {
+        const size = tail.readUInt32BE(idx - 4)
+        if (size >= 8 && size <= 2 * 1024 * 1024) {
+          return tail.subarray(idx - 4)
+        }
+      }
+      idx += 1
+    }
+    return Buffer.concat([head, tail])
+  }
+
+  // 回退：扩大首包到 2MB（覆盖「moov 很大 + 封面」）
+  const fallbackLen = Math.min(fileSize, 2 * 1024 * 1024)
+  if (fallbackLen > head.length) return readFileSlice(filePath, 0, fallbackLen)
+  return head
+}
+
+/**
+ * M4A/MP4 是否含浏览器难直出的编码（需 ffmpeg 转 AAC）。
+ * 浅解析 box，不跑 ffprobe；避免内嵌封面导致误判。
+ */
+export function m4aNeedsBrowserTranscode(filePath) {
+  const p = String(filePath || '')
+  if (!p) return false
+  const lower = p.toLowerCase()
+  if (!(/\.(m4a|mp4|m4b)$/i.test(lower))) return false
+  let size = 0
+  try {
+    size = fs.statSync(p).size || 0
+  } catch {
+    return false
+  }
+  if (size < 16) return false
+  try {
+    const buf = readM4aProbeBuffer(p, size)
+    return Boolean(findUnplayableM4aCodec(buf))
+  } catch {
+    return false
+  }
+}
+
 export function createFakeLosslessError(detail = '') {
   const hint = detail ? `（${String(detail).slice(0, 120)}）` : ''
   const err = new Error(`音源返回了假无损文件${hint}，已拒绝保存`)

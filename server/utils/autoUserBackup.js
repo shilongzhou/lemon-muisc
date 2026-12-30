@@ -17,7 +17,6 @@ import { getLibraryUserData } from './libraryUserData.js'
 import { getUserSettings, setGlobalSettings, USER_SETTING_KEYS } from './userSettings.js'
 import { getSharedDownloadSavePath } from './filePaths.js'
 import { getAppVersion } from './version.js'
-import { ensurePodcastTables, listFeeds } from './podcastStore.js'
 
 /** @deprecated 已取消「检测新版本即备份」，保留键名仅兼容旧数据清理 */
 const STAMP_KEY = 'backup.autoForLatestVersion'
@@ -120,20 +119,8 @@ function listSourceScripts() {
   }
 }
 
-function listUserPodcastFeeds(userId) {
-  try {
-    ensurePodcastTables()
-    return listFeeds(userId).map((f) => ({
-      id: f.id,
-      url: f.url,
-      title: f.title,
-      author: f.author,
-      imageUrl: f.imageUrl,
-      siteUrl: f.siteUrl,
-    }))
-  } catch {
-    return []
-  }
+function listUserPodcastFeeds() {
+  return []
 }
 
 /**
@@ -287,39 +274,9 @@ export function restoreSourceScripts(sources, { mode = 'replace' } = {}) {
   return result
 }
 
-/** 从备份恢复播客订阅：按 user_id + url 去重，仅写入元数据，不联网拉取 */
-export function restorePodcastFeeds(userId, feeds) {
-  const result = { added: 0, skipped: 0 }
-  if (!Array.isArray(feeds) || !feeds.length) return result
-  const db = getDB()
-  if (!db) return result
-  ensurePodcastTables()
-  const exists = db.prepare('SELECT 1 FROM podcast_feeds WHERE user_id = ? AND url = ?')
-  const insert = db.prepare(`
-    INSERT INTO podcast_feeds (id, user_id, url, title, author, description, image_url, site_url, last_error, last_fetched_at)
-    VALUES (?, ?, ?, ?, ?, '', ?, ?, '', 0)
-  `)
-  const tx = db.transaction((list) => {
-    for (const f of list) {
-      const url = String(f?.url || '').trim()
-      if (!/^https?:\/\//i.test(url) || exists.get(userId, url)) {
-        result.skipped += 1
-        continue
-      }
-      insert.run(
-        crypto.randomUUID(),
-        userId,
-        url,
-        String(f?.title || ''),
-        String(f?.author || ''),
-        String(f?.imageUrl || ''),
-        String(f?.siteUrl || ''),
-      )
-      result.added += 1
-    }
-  })
-  tx(feeds)
-  return result
+/** 播客订阅已移除，保留空实现避免旧备份恢复报错 */
+export function restorePodcastFeeds() {
+  return { added: 0, skipped: 0 }
 }
 
 /**

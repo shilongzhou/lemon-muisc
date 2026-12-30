@@ -1,7 +1,6 @@
 import fs from 'fs'
 import path from 'path'
 import { dlnaPlay, getAdvertisedBaseUrl, ensureDlnaDevice, isXiaomiDlnaDevice, getCachedDevice } from './dlna.js'
-import { getEpisodeForUser } from './podcastStore.js'
 import { createStreamTicket } from './streamTicket.js'
 import { resolvePlayStreamRel } from '../routes/play.js'
 import { ensureDlnaPlayMp3 } from './dlnaTranscode.js'
@@ -287,15 +286,6 @@ export async function playTrackOnDlnaDevice(req, udn) {
   const remoteUrl = remoteUrlFromPlayRel(rel)
   const coverUrl = pickCoverUrl(req.body || {}, req, nearHost)
   let duration = parseDurationSeconds(req.body?.interval || req.body?.duration)
-  const episodeId = String(req.body?.podcastEpisodeId || '').trim()
-  // 播客 RSS 时长在库里；投屏请求体常丢 duration，这里强制回填
-  if (duration < 1 && episodeId) {
-    try {
-      const ep = getEpisodeForUser(req.user.id, episodeId)
-      const epDur = Number(ep?.duration) || 0
-      if (epDur > 1) duration = epDur
-    } catch {}
-  }
   const slot = createDlnaCastSlot({
     userId: req.user.id,
     title,

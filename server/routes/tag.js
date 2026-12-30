@@ -11,10 +11,11 @@ import {
   setCachedCover,
 } from '../utils/coverCache.js'
 import { getMusicPaths, getMusicPathsForUser, addMusicPath, removeMusicPath, isUnderConfiguredMusicDir, isAllowedMediaPath } from '../utils/filePaths.js'
-import { listAudioFiles, listDirEntries, probeDir } from '../utils/audioScan.js'
+import { probeDirAsync } from '../utils/audioScan.js'
+import { safeListAudioFilesAsync, safeListDirEntriesAsync } from '../utils/safeDirScan.js'
 import { mapWithConcurrency } from '../utils/asyncPool.js'
 import { notifyLibraryChanged } from '../utils/libraryNotify.js'
-import { enrichFilesFromCache, readBatchFromCacheOrScan, getAllCachedTracks, refreshCacheAfterTagWrite } from '../utils/libraryCache.js'
+import { enrichFilesFromCache, getCacheMetaBatch, enrichFilesFromDbMeta, listDirFromDb, listAudioFilesFromDb, readBatchFromCacheOrScan, getAllCachedTracks, refreshCacheAfterTagWrite } from '../utils/libraryCache.js'
 import { getMergedSettings } from '../utils/userSettings.js'
 import { preferDownloadWordLyric } from '../utils/lyric.js'
 import {
@@ -70,11 +71,14 @@ function keepRewriteFields(meta, fields) {
   return out
 }
 
-function buildFileStub(fp) {
+function buildFileStub(fp, dbMeta = null) {
   const fileName = path.basename(fp)
   const parsed = parseFilename(fileName)
-  let mtime = 0
-  try { mtime = fs.statSync(fp).mtimeMs || 0 } catch {}
+  // 库内文件直接用 library_index 的 mtime，免去 FUSE 上逐文件 stat；库外文件兜底 stat
+  let mtime = Number(dbMeta?.mtime) || 0
+  if (!mtime) {
+    try { mtime = fs.statSync(fp).mtimeMs || 0 } catch {}
+  }
   return {
     filePath: fp,
     fileName,
@@ -95,14 +99,20 @@ function buildFileStub(fp) {
   }
 }
 
-function assertMusicDirAccess(dirPath, userId = null) {
-  if (!dirPath || !fs.existsSync(dirPath)) {
+async function assertMusicDirAccess(dirPath, userId = null, { countAudio = true } = {}) {
+  if (!dirPath) {
+    return { ok: false, status: 400, error: `目录不存在：${dirPath || ''}` }
+  }
+  // 网盘挂载上 existsSync 可能很慢，改用异步 access，避免阻塞主线程
+  try {
+    await fs.promises.access(dirPath)
+  } catch {
     return { ok: false, status: 400, error: `目录不存在：${dirPath || ''}` }
   }
   if (!isUnderConfiguredMusicDir(dirPath, userId)) {
     return { ok: false, status: 400, error: '该目录未在音乐库路径中配置，请先在设置中添加' }
   }
-  const probe = probeDir(dirPath)
+  const probe = await probeDirAsync(dirPath, { countAudio })
   if (!probe.readable) {
     return {
       ok: false,
@@ -315,22 +325,45 @@ tagRouter.post('/write-batch', async (req, res) => {
 /** 列出单层目录（子文件夹 + 当前层音频），用于标签编辑目录树 */
 tagRouter.post('/list-dir', async (req, res) => {
   try {
-    const { dirPath } = req.body
-    const access = assertMusicDirAccess(dirPath, req.user?.id)
+    const { dirPath, force = false } = req.body
+    const access = await assertMusicDirAccess(dirPath, req.user?.id, { countAudio: false })
     if (!access.ok) {
       return res.status(access.status).json({ error: access.error, probe: access.probe })
     }
 
-    const { dirs, audioFiles, error } = listDirEntries(dirPath)
-    if (error) {
-      return res.status(400).json({ error: `读取目录失败：${error}` })
+    let dirs = []
+    let audioFiles = []
+    let fromDb = false
+    let scanTimedOut = false
+    if (!force) {
+      const dbList = listDirFromDb(dirPath)
+      if (dbList.covered) {
+        dirs = dbList.dirs
+        audioFiles = dbList.audioFiles
+        fromDb = true
+      }
+    }
+    if (!fromDb) {
+      // 病根修复：真实磁盘枚举必须走 worker 线程，主线程绝不递归/同步 readdir。
+      // 慢挂载（WebDAV/FUSE）上单次 readdir 卡住会阻塞 Node 事件循环导致全站假死。
+      const listed = await safeListDirEntriesAsync(dirPath)
+      if (listed.error) {
+        return res.status(400).json({ error: `读取目录失败：${listed.error}` })
+      }
+      dirs = listed.dirs
+      audioFiles = listed.audioFiles
+      fromDb = listed.fromDb
+      scanTimedOut = listed.timedOut
     }
 
-    const fileStubs = audioFiles.map(buildFileStub)
-    const enriched = enrichFilesFromCache(fileStubs)
+    const metaMap = getCacheMetaBatch(audioFiles)
+    const fileStubs = audioFiles.map((fp) => buildFileStub(fp, metaMap.get(fp)))
+    const enriched = enrichFilesFromDbMeta(fileStubs, metaMap)
 
     res.json({
       ok: true,
+      fromDb,
+      scanTimedOut,
       data: {
         dirs,
         files: enriched,
@@ -345,30 +378,55 @@ tagRouter.post('/list-dir', async (req, res) => {
 /** 快速扫描：只列出文件，不读标签（大目录秒开） */
 tagRouter.post('/scan', async (req, res) => {
   try {
-    const { dirPath, recursive = true } = req.body
-    const access = assertMusicDirAccess(dirPath, req.user?.id)
+    const { dirPath, recursive = true, force = false } = req.body
+    const access = await assertMusicDirAccess(dirPath, req.user?.id, { countAudio: false })
     if (!access.ok) {
       return res.status(access.status).json({ error: access.error, probe: access.probe })
     }
     const probe = access.probe
 
     let filePaths = []
-    if (recursive) {
-      filePaths = listAudioFiles(dirPath)
-    } else {
-      const listed = listDirEntries(dirPath)
-      if (listed.error) {
-        return res.status(400).json({ error: `读取目录失败：${listed.error}` })
+    let fromDb = false
+    let scanTimedOut = false
+    let scanErrors = []
+    if (!force) {
+      const dbList = listAudioFilesFromDb(dirPath)
+      if (dbList.covered) {
+        filePaths = recursive
+          ? dbList.filePaths
+          : dbList.filePaths.filter((fp) => !fp.slice(dirPath.replace(/\/+$/, '').length + 1).includes('/'))
+        fromDb = true
       }
-      filePaths = listed.audioFiles
+    }
+    if (!fromDb) {
+      // 病根修复：递归枚举改走 worker 线程（内部同步 readdirSync 递归整棵子树），
+      // 主线程零递归、零阻塞。worker 超时/失败时用 library_index 兜底并返回提示，
+      // 杜绝慢挂载上一次 readdir 卡住整个 Web/WS 服务（OS20 WebDAV 假死事故）。
+      if (recursive) {
+        const safe = await safeListAudioFilesAsync(dirPath)
+        filePaths = safe.filePaths
+        fromDb = safe.fromDb
+        scanTimedOut = safe.timedOut
+        scanErrors = safe.errors || []
+      } else {
+        const listed = await safeListDirEntriesAsync(dirPath)
+        if (listed.error) {
+          return res.status(400).json({ error: `读取目录失败：${listed.error}` })
+        }
+        filePaths = listed.audioFiles
+        fromDb = listed.fromDb
+        scanTimedOut = listed.timedOut
+      }
     }
 
-    const results = filePaths.map(buildFileStub)
-
-    const enriched = enrichFilesFromCache(results)
+    const metaMap = getCacheMetaBatch(filePaths)
+    const results = filePaths.map((fp) => buildFileStub(fp, metaMap.get(fp)))
+    const enriched = enrichFilesFromDbMeta(results, metaMap)
 
     let tip = ''
-    if (!results.length) {
+    if (scanTimedOut) {
+      tip = `磁盘扫描超时，已显示曲库索引中已收录的文件。若刚新增网盘歌曲，请先到「更新曲库」完成一次全量扫描后再试。`
+    } else if (!results.length) {
       if (probe.entryCount === 0) {
         if (dirPath === '/downloads') {
           tip = `下载目录是空的。若这是下载保存位置属正常；请改点左侧音乐库目录扫描。若音乐库也为空，请到「运行设置」重新保存路径。`
@@ -383,11 +441,13 @@ tagRouter.post('/scan', async (req, res) => {
     recordTagVolume(enriched.length)
     res.json({
       ok: true,
+      fromDb,
+      scanTimedOut,
       data: enriched,
       total: enriched.length,
       tip,
       probe,
-      scanErrors: listAudioFiles.lastErrors?.slice(0, 5) || [],
+      scanErrors,
     })
   } catch (e) {
     res.status(500).json({ error: e.message })

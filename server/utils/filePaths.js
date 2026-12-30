@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { getDB } from '../db.js'
-import { probeDir } from './audioScan.js'
+import { probeDirAsync } from './audioScan.js'
 import { getUserSettings, setUserSettings } from './userSettings.js'
 
 const FILE_PATHS_KEY = 'file.paths'
@@ -1021,12 +1021,22 @@ function isAuthorizedPath(dirPath) {
   return authorized.some(root => dirPath === root || dirPath.startsWith(`${root}/`))
 }
 
-/** 首次使用：尚未配置可用的音乐库目录 */
-export function getSetupStatus() {
+/**
+ * 首次使用：尚未配置可用的音乐库目录。
+ * 全部路径探测改异步：网盘 WebDAV 挂载上 stat/readdir 可能很慢，
+ * 同步探测会让「设置 → 文件路径」打开时把整个服务卡住。
+ */
+export async function getSetupStatus() {
   const configRoot = getConfigRoot()
   const flagConfigured = fs.existsSync(path.join(configRoot, '.user-paths-configured'))
   const paths = getMusicPaths()
-  const readablePaths = paths.filter((p) => fs.existsSync(p))
+  const readablePaths = []
+  for (const p of paths) {
+    try {
+      await fs.promises.access(p)
+      readablePaths.push(p)
+    } catch {}
+  }
   const native = isNativeHostMode()
   const isContainer = isContainerRuntime()
   const musicPath = native
@@ -1035,8 +1045,17 @@ export function getSetupStatus() {
   const downloadsPath = native
     ? (process.env.DOWNLOADS_HOST_PATH || '')
     : DEFAULT_DOWNLOAD_DIR
-  const musicProbe = musicPath && fs.existsSync(musicPath) ? probeDir(musicPath) : null
-  const downloadsProbe = downloadsPath && fs.existsSync(downloadsPath) ? probeDir(downloadsPath) : null
+  const probeIfExists = async (p) => {
+    if (!p) return null
+    try {
+      await fs.promises.access(p)
+    } catch {
+      return null
+    }
+    return probeDirAsync(p)
+  }
+  const musicProbe = await probeIfExists(musicPath)
+  const downloadsProbe = await probeIfExists(downloadsPath)
   const musicMounted = Boolean(musicProbe?.exists)
   const dockerReady = isContainer && (musicMounted || readablePaths.length > 0)
   const userConfigured = flagConfigured || dockerReady || readablePaths.length > 0
