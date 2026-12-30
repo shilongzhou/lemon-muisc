@@ -468,11 +468,16 @@ const LOCAL_SMOOTH_EXTS = new Set([
   'flac', 'wav', 'aiff', 'aif', 'ape', 'dsf', 'dff', 'wv', 'tak',
 ])
 /** 浏览器无法直出，始终走服务端转码（与「本地转码」开关无关） */
-const LOCAL_FORCE_TRANSCODE_EXTS = new Set(['ape', 'dsf', 'dff'])
+const LOCAL_FORCE_TRANSCODE_EXTS = new Set(['ape', 'dsf', 'dff', 'alac'])
+/**
+ * 直出失败后即使关了「本地转码」也允许转 AAC 修复。
+ * M4A 常装 ALAC/杜比，浏览器解不了；WMA 同理。
+ */
+const LOCAL_ALWAYS_REPAIR_EXTS = new Set(['m4a', 'aac', 'alac', 'mp4', 'wma'])
 /** 直出失败后可走服务端转码修复（含浏览器 FFmpegDemuxer 不认的 MP3） */
 const LOCAL_REPAIR_EXTS = new Set([
   ...LOCAL_SMOOTH_EXTS,
-  'mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'wma',
+  'mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'wma', 'mp4', 'alac',
 ])
 export const showFullscreenPlayer = ref(false)
 export const playerError = ref('')
@@ -515,12 +520,7 @@ export const activeDynamicList = ref(null)
 export const playMode = ref('list')
 export const showQueuePanel = ref(false)
 
-export const queuePanelTitle = computed(() => {
-  if (queueSource.value === 'mood') return '心情试听'
-  if (queueSource.value === 'podcast') return '播客试听'
-  if (queueSource.value === 'radio') return '网络电台'
-  return '试听列表'
-})
+export const queuePanelTitle = computed(() => '试听列表')
 
 const PARKED_MAIN_QUEUE_KEY = 'lx-music-nas:play-queue-main-parked'
 const PARKED_PODCAST_QUEUE_KEY = 'lx-music-nas:play-queue-podcast-parked'
@@ -537,19 +537,16 @@ function cloneQueueEntries(list) {
   }))
 }
 
-function isPodcastItem(item, source = '') {
-  const src = String(source || item?.source || '')
-  return src === 'podcast' || Boolean(item?.podcastEpisodeId)
+function isPodcastItem() {
+  return false
 }
 
-function isRadioItem(item, source = '') {
-  const src = String(source || item?.source || '')
-  return src === 'radio' || Boolean(item?.radioStationId) || Boolean(item?.isLive)
+function isRadioItem() {
+  return false
 }
 
 export function isLiveRadioPlaying() {
-  return queueSource.value === 'radio'
-    || isRadioItem(currentPlaying.value, currentPlaying.value?.source)
+  return false
 }
 
 function persistParkedMainQueue() {
@@ -666,148 +663,22 @@ function clearActiveQueueMeta() {
   activeDynamicList.value = null
 }
 
-function stopMoodRadioQuiet() {
-  import('./moodRadio.js').then((m) => { try { m.stopMoodRadio() } catch {} }).catch(() => {})
-}
+// 电台 / 播客 / 心情电台功能已移除；以下导出保留为空操作以兼容旧引用。
+function stopMoodRadioQuiet() {}
 
-/** 进入心情试听：暂存普通列表，改用独立心情列表 */
-export function enterMoodQueueMode() {
-  if (queueSource.value === 'mood') return
-  if (queueSource.value === 'podcast') {
-    exitPodcastQueueMode({ restore: true })
-  } else if (queueSource.value === 'radio') {
-    exitRadioQueueMode({ restore: true })
-  }
-  parkCurrentAsMain()
-  clearActiveQueueMeta()
-  queueSource.value = 'mood'
-  saveQueueState({ immediate: true })
-}
+export function enterMoodQueueMode() {}
+export function exitMoodQueueMode() {}
+export function isMoodQueueMode() { return false }
+export function enterPodcastQueueMode() {}
+export function exitPodcastQueueMode() {}
+export function isPodcastQueueMode() { return false }
+export function enterRadioQueueMode() {}
+export function exitRadioQueueMode() {}
+export function isRadioQueueMode() { return false }
 
-/** 退出心情试听：恢复普通试听列表 */
-export function exitMoodQueueMode({ restore = true } = {}) {
-  const wasMood = queueSource.value === 'mood'
-  const snap = parkedMainQueue || loadParkedMainQueue()
-  parkedMainQueue = null
-  persistParkedMainQueue()
-  queueSource.value = 'main'
-  if (!wasMood && !snap) return
-  if (restore && snap) {
-    applyQueueSnapshot(snap)
-  } else if (wasMood) {
-    clearActiveQueueMeta()
-  }
-  saveQueueState({ immediate: true })
-}
-
-export function isMoodQueueMode() {
-  return queueSource.value === 'mood'
-}
-
-/** 进入播客试听：暂存歌曲列表，改用独立播客列表 */
-export function enterPodcastQueueMode() {
-  if (queueSource.value === 'podcast') return
-  if (queueSource.value === 'mood') {
-    stopMoodRadioQuiet()
-    exitMoodQueueMode({ restore: true })
-  } else if (queueSource.value === 'radio') {
-    exitRadioQueueMode({ restore: true })
-  }
-  parkCurrentAsMain()
-  const snap = parkedPodcastQueue || loadParkedPodcastQueue()
-  parkedPodcastQueue = null
-  persistParkedPodcastQueue()
-  activeDynamicList.value = null
-  if (snap?.queue?.length) {
-    applyQueueSnapshot(snap)
-  } else {
-    clearActiveQueueMeta()
-  }
-  queueSource.value = 'podcast'
-  saveQueueState({ immediate: true })
-}
-
-/** 退出播客试听：暂存播客列表，恢复歌曲试听列表 */
-export function exitPodcastQueueMode({ restore = true } = {}) {
-  const wasPodcast = queueSource.value === 'podcast'
-  if (wasPodcast) {
-    parkCurrentAsPodcast()
-  }
-  const snap = parkedMainQueue || loadParkedMainQueue()
-  parkedMainQueue = null
-  persistParkedMainQueue()
-  queueSource.value = 'main'
-  if (!wasPodcast && !snap) return
-  if (restore && snap) {
-    applyQueueSnapshot(snap)
-  } else if (wasPodcast) {
-    clearActiveQueueMeta()
-  }
-  saveQueueState({ immediate: true })
-}
-
-export function isPodcastQueueMode() {
-  return queueSource.value === 'podcast'
-}
-
-/** 进入网络电台：暂存歌曲列表，改用电台列表（直播流） */
-export function enterRadioQueueMode() {
-  if (queueSource.value === 'radio') return
-  if (queueSource.value === 'mood') {
-    stopMoodRadioQuiet()
-    exitMoodQueueMode({ restore: true })
-  } else if (queueSource.value === 'podcast') {
-    exitPodcastQueueMode({ restore: true })
-  }
-  parkCurrentAsMain()
-  clearActiveQueueMeta()
-  activeDynamicList.value = null
-  queueSource.value = 'radio'
-  saveQueueState({ immediate: true })
-}
-
-/** 退出网络电台：恢复歌曲试听列表 */
-export function exitRadioQueueMode({ restore = true } = {}) {
-  const wasRadio = queueSource.value === 'radio'
-  const snap = parkedMainQueue || loadParkedMainQueue()
-  parkedMainQueue = null
-  persistParkedMainQueue()
-  queueSource.value = 'main'
-  if (!wasRadio && !snap) return
-  if (restore && snap) {
-    applyQueueSnapshot(snap)
-  } else if (wasRadio) {
-    clearActiveQueueMeta()
-  }
-  saveQueueState({ immediate: true })
-}
-
-export function isRadioQueueMode() {
-  return queueSource.value === 'radio'
-}
-
-/** 按曲目类型切入对应试听列表（歌曲 / 播客 / 电台 / 心情互斥） */
+/** 按曲目类型切入对应试听列表（电台/播客/心情已移除，仅保留普通歌曲路径） */
 function ensureQueueModeForItem(item, source, { mood = false } = {}) {
-  if (mood) {
-    enterMoodQueueMode()
-    return
-  }
-  if (isRadioItem(item, source)) {
-    enterRadioQueueMode()
-    return
-  }
-  if (isPodcastItem(item, source)) {
-    enterPodcastQueueMode()
-    return
-  }
-  if (queueSource.value === 'podcast') {
-    exitPodcastQueueMode({ restore: true })
-  } else if (queueSource.value === 'radio') {
-    exitRadioQueueMode({ restore: true })
-  } else if (queueSource.value === 'mood') {
-    stopMoodRadioQuiet()
-    exitMoodQueueMode({ restore: true })
-  }
+  if (queueSource.value !== 'main') queueSource.value = 'main'
 }
 
 
@@ -879,81 +750,11 @@ let audio = null
 let lastPodcastProgressSaveAt = 0
 let podcastProgressRestoreToken = 0
 
-function getPodcastEpisodeId(track) {
-  if (!track) return ''
-  if (track.podcastEpisodeId) return String(track.podcastEpisodeId)
-  if (track.source === 'podcast' && track.id) return String(track.id)
-  const key = String(track.key || '')
-  if (key.startsWith('podcast:')) return key.slice('podcast:'.length)
-  return ''
-}
-
-function flushPodcastProgress({ completed = false, force = false, reset = false } = {}) {
-  const track = currentPlaying.value
-  const episodeId = getPodcastEpisodeId(track)
-  if (!episodeId) return
-  // 投屏时本机 audio 已暂停，进度以 currentTime（跟随电视）为准
-  const live = Number(audio?.currentTime)
-  const positionSec = dlnaCastingUdn.value
-    ? (Number(currentTime.value) || 0)
-    : (Number.isFinite(live) ? live : (Number(currentTime.value) || 0))
-  const durationSec = Number(duration.value)
-    || Number(displayDuration.value)
-    || Number(audio?.duration)
-    || Number(track?.duration)
-    || 0
-  // 开播即记一条历史；之后有实际进度再更新
-  if (!force && !completed && !reset && positionSec < 1 && lastPodcastProgressSaveAt) return
-  lastPodcastProgressSaveAt = Date.now()
-  api.podcasts.saveProgress({
-    episodeId,
-    positionSec,
-    durationSec,
-    completed: Boolean(completed),
-    reset: Boolean(reset),
-  }).catch(() => {})
-}
-
-/**
- * 开播时写入/刷新播放历史。
- * - resumeSec>0：按续播点上报，避免 audio 尚未 seek 时用 0 覆盖旧进度
- * - reset：重新播放，允许进度回退到 0
- */
-function touchPodcastHistory(track, { resumeSec = 0, reset = false } = {}) {
-  const episodeId = getPodcastEpisodeId(track)
-  if (!episodeId) return
-  const live = Number(audio?.currentTime)
-  const fromAudio = Number.isFinite(live) ? live : 0
-  const positionSec = reset
-    ? 0
-    : Math.max(Number(resumeSec) || 0, fromAudio, Number(currentTime.value) || 0)
-  lastPodcastProgressSaveAt = Date.now()
-  api.podcasts.saveProgress({
-    episodeId,
-    positionSec,
-    durationSec: Number(audio?.duration) || Number(track?.duration) || 0,
-    completed: false,
-    reset: Boolean(reset),
-  }).catch(() => {})
-}
-
-async function restorePodcastProgress(track) {
-  const episodeId = getPodcastEpisodeId(track)
-  if (!episodeId) return
-  const token = ++podcastProgressRestoreToken
-  try {
-    const res = await api.podcasts.getProgress(episodeId)
-    if (token !== podcastProgressRestoreToken) return
-    const data = res?.data
-    if (!data || data.completed) return
-    const pos = Number(data.positionSec) || 0
-    if (pos < 5) return
-    const dur = Number(audio?.duration) || Number(data.durationSec) || Number(track?.duration) || 0
-    if (dur > 0 && pos >= dur * 0.92) return
-    if (!audio || getPodcastEpisodeId(currentPlaying.value) !== episodeId) return
-    seekTo(pos)
-  } catch {}
-}
+// 播客进度上报功能已随播客一同移除
+function getPodcastEpisodeId() { return '' }
+function flushPodcastProgress() {}
+function touchPodcastHistory() {}
+async function restorePodcastProgress() {}
 
 /** 音频元素实时进度（逐字扫光用，比 timeupdate 更密） */
 export function peekPlaybackTime() {
@@ -3021,18 +2822,7 @@ function loadQueueState() {
     if (data.playMode && ['list', 'loop', 'single', 'random'].includes(data.playMode)) {
       playMode.value = data.playMode
     }
-    if (data.queueSource === 'mood' && loadParkedMainQueue()) {
-      queueSource.value = 'mood'
-    } else if (data.queueSource === 'podcast') {
-      queueSource.value = 'podcast'
-      loadParkedMainQueue()
-    } else if (data.queueSource === 'radio') {
-      queueSource.value = 'radio'
-      loadParkedMainQueue()
-    } else {
-      queueSource.value = 'main'
-      loadParkedPodcastQueue()
-    }
+    queueSource.value = 'main'
     activeDynamicList.value = data.activeDynamicList === ROAM_PLAYLIST_ID ? ROAM_PLAYLIST_ID : null
   } catch {}
 }
@@ -4899,13 +4689,6 @@ function scheduleMediaErrorAutoSkip(reason = '') {
 }
 
 async function playNextAuto() {
-  try {
-    const { isMoodRadioActive, playMoodRadioNext } = await import('./moodRadio.js')
-    if (isMoodRadioActive()) {
-      const ok = await playMoodRadioNext()
-      if (ok) return
-    }
-  } catch {}
   if (!playQueue.value.length) {
     isPaused.value = true
     return
@@ -5259,11 +5042,26 @@ function fileExtOf(filePath) {
  * 「本地转码」开关是否作用于当前本地文件。
  * 局域网内直出原文件（带宽足够）；APE/DSD 等浏览器无法直出仍转码。
  */
+function localTrackNeedsForcedSmooth(item, ext = '') {
+  const e = String(ext || fileExtOf(getTrackFilePath(item)) || '').toLowerCase()
+  if (LOCAL_FORCE_TRANSCODE_EXTS.has(e)) return true
+  const hint = [
+    item?.format,
+    item?.quality,
+    item?.codec,
+    item?.container,
+  ].map((v) => String(v || '').toLowerCase()).join(' ')
+  // 杜比 / ALAC：扩展名仍是 m4a，但浏览器解不了
+  if (/alac|atmos|dolby|truehd|\bdts\b|ec-3|eac3|ac-3/.test(hint)) return true
+  return false
+}
+
 function shouldTranscodeLocalExt(ext, { forceDirectLocal = false, forceSmoothLocal = false } = {}) {
   if (!ext || forceDirectLocal) return false
   if (LOCAL_FORCE_TRANSCODE_EXTS.has(ext)) return true
   if (forceSmoothLocal) {
-    return Boolean(smoothStreamEnabled.value && LOCAL_REPAIR_EXTS.has(ext))
+    // 强制修复（含 M4A 解码失败）：不依赖「本地转码」开关
+    return LOCAL_REPAIR_EXTS.has(ext)
   }
   if (!smoothStreamEnabled.value) return false
   // 本机开发页 / 局域网：带宽够，优先直出（APE/DSD 仍强制转码）
@@ -6788,10 +6586,6 @@ export async function playTrackAt(index, { fromHistory = false, resumeTime = 0, 
     updateActiveLyric(audio?.currentTime || 0)
     saveQueueState()
     updateMediaSession()
-    try {
-      const { isMoodRadioActive, syncMoodRadioFromPlaying } = await import('./moodRadio.js')
-      if (isMoodRadioActive()) syncMoodRadioFromPlaying(currentPlaying.value)
-    } catch {}
     await handoffToDlnaIfCasting()
     if (getPodcastEpisodeId(cleaned)) {
       const restart = podcastProgress === 'skip' && !(resumeTime > 0)
@@ -6819,10 +6613,11 @@ export async function playTrackAt(index, { fromHistory = false, resumeTime = 0, 
       let usedSmoothFallback = false
       let usedDecodeSmoothRetry = false
       const localExt = fileExtOf(filePath)
-      const forceFormatTranscode = LOCAL_FORCE_TRANSCODE_EXTS.has(localExt)
+      const forceFormatTranscode = localTrackNeedsForcedSmooth(enrichedItem || item, localExt)
       const wantLocalSmooth = preferLocalSmoothTranscode()
-      const canRepairThisFile = (wantLocalSmooth || forceFormatTranscode)
-        && LOCAL_REPAIR_EXTS.has(localExt)
+      const canAlwaysRepair = LOCAL_ALWAYS_REPAIR_EXTS.has(localExt)
+      const canRepairThisFile = LOCAL_REPAIR_EXTS.has(localExt)
+        && (wantLocalSmooth || forceFormatTranscode || canAlwaysRepair)
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
         if (intent !== playIntentToken) return
         if (attempt > 0 || audioBrokenAtStart) {
@@ -6832,10 +6627,13 @@ export async function playTrackAt(index, { fromHistory = false, resumeTime = 0, 
         try {
           // 开转码：默认转码，转码失败再直出，直出仍失败可再强制转码修复。关转码：始终直出
           // 局域网：即使开关开启也优先直出（强制转码格式除外）
+          // M4A/ALAC/杜比解码失败：可无视开关改走 /local-smooth
           const forceDirectLocal = !forceFormatTranscode
+            && !usedDecodeSmoothRetry
             && (!wantLocalSmooth || usedSmoothFallback)
           const forceSmoothLocal = Boolean(
             forceFormatTranscode
+            || usedDecodeSmoothRetry
             || (wantLocalSmooth && usedDecodeSmoothRetry && !usedSmoothFallback),
           )
           await tryPlayAtQuality(enrichedItem, source, quality, {
@@ -6881,21 +6679,21 @@ export async function playTrackAt(index, { fromHistory = false, resumeTime = 0, 
           })
           recoverPlaybackPipeline(trackKey, item, source, quality)
           const msg = String(e?.message || '')
-          // 关转码：不偷偷切 AAC，同源直出重试后交给外层跳曲（强制转码格式除外）
-          if (!wantLocalSmooth && !forceFormatTranscode) {
+          if (
+            !usedDecodeSmoothRetry
+            && canRepairThisFile
+            && /解码|无法播放|链接失效|NotSupported|MEDIA_ERR_SRC|DEMUXER|PTS is not defined|本地文件暂时|NEED_SMOOTH|无法解码/i.test(msg)
+          ) {
+            usedDecodeSmoothRetry = true
+            continue
+          }
+          // 关转码：普通格式不偷偷切 AAC；M4A 等 always-repair 已在上方处理
+          if (!wantLocalSmooth && !forceFormatTranscode && !canAlwaysRepair) {
             if (attempt + 1 >= maxAttempts || !isRetryablePlayError(e)) throw e
             continue
           }
           if (!forceFormatTranscode && !usedSmoothFallback && /ffmpeg|转码|流畅/i.test(msg)) {
             usedSmoothFallback = true
-            continue
-          }
-          if (
-            !usedDecodeSmoothRetry
-            && canRepairThisFile
-            && /解码|无法播放|链接失效|NotSupported|MEDIA_ERR_SRC|DEMUXER|PTS is not defined|本地文件暂时/i.test(msg)
-          ) {
-            usedDecodeSmoothRetry = true
             continue
           }
           if (attempt + 1 >= maxAttempts || !isRetryablePlayError(e)) throw e
@@ -7417,13 +7215,6 @@ function waitForAudioReady(expectedUrl = '', {
 }
 
 export async function playNext() {
-  try {
-    const { isMoodRadioActive, playMoodRadioNext } = await import('./moodRadio.js')
-    if (isMoodRadioActive()) {
-      const ok = await playMoodRadioNext()
-      if (ok) return
-    }
-  } catch {}
   if (!playQueue.value.length) return
   // 电台队列：切下一台（若只有一台则重连）
   if (queueSource.value === 'radio' && playQueue.value.length <= 1) {
